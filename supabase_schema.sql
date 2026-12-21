@@ -2296,3 +2296,25 @@ from anon, authenticated;
 -- and signed menu-image uploads. Not done here to avoid breaking
 -- customer status / merchant board / backup export in one step.
 -- ============================================================
+-- daily_closings + storage writes; serve reads via
+-- get_customer_order(id,session_token) / merchant_list_orders(token)
+-- and signed menu-image uploads. Not done here to avoid breaking
+-- customer status / merchant board / backup export in one step.
+-- ============================================================
+
+-- Table count setting (2026-12-22): merchant Settings 1-50, default 14.
+create or replace function public.merchant_save_table_count(
+  p_merchant_token text, p_count int)
+returns int language plpgsql security definer set search_path = public as $$
+declare v_count int := least(50,greatest(1,coalesce(p_count,14)));
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  insert into public.shop_settings(key,value)
+  values ('table_count',jsonb_build_object('count',v_count))
+  on conflict (key) do update set value=excluded.value,updated_at=now();
+  return v_count;
+end $$;
+grant execute on function public.merchant_save_table_count(text,int)
+  to anon, authenticated;
