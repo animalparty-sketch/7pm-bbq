@@ -1,0 +1,33 @@
+{
+  "name": "7PM BBQ Merchant 商家",
+  "short_name": "7PM 商家",
+  "description": "7PM BBQ 商家后台 Merchant admin",
+  "id": "./?app=merchant",
+  "start_url": "./?app=merchant",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#1c130e",
+  "theme_color": "#1c130e",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "icons/merchant-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/merchant-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/merchant-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

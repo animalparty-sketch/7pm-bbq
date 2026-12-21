@@ -1,0 +1,33 @@
+{
+  "name": "7PM BBQ Order",
+  "short_name": "7PM Order",
+  "description": "7PM BBQ 七点烧烤 · 扫码点餐 Scan to order",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#1c130e",
+  "theme_color": "#1c130e",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "icons/customer-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/customer-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/customer-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

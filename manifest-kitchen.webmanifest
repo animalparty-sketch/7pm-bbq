@@ -1,0 +1,33 @@
+{
+  "name": "7PM BBQ Kitchen 后厨",
+  "short_name": "7PM 后厨",
+  "description": "7PM BBQ 后厨屏 Kitchen display",
+  "id": "./?app=kitchen",
+  "start_url": "./?app=kitchen",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#1c130e",
+  "theme_color": "#1c130e",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "icons/kitchen-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/kitchen-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/kitchen-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

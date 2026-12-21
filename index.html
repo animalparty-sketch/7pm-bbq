@@ -5,6 +5,41 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>7PM BBQ 七点烧烤 · 扫码点餐</title>
 <meta name="theme-color" content="#1c130e">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<script>
+/* PWA entry: customer (?table=N or /) · merchant (?app=merchant or #/admin)
+   · kitchen (?app=kitchen, locked KDS). Picks manifest/title/icon per entry
+   so each installs as its own app. Relative paths = GitHub Pages subpath safe. */
+(function(){
+  var q=new URLSearchParams(location.search), app=q.get('app');
+  var entry = app==='kitchen' ? 'kitchen'
+            : (app==='merchant' || location.hash.indexOf('#/admin')===0) ? 'merchant'
+            : 'customer';
+  window.QR_APP_ENTRY=entry;
+  var meta={
+    customer:{title:'7PM BBQ Order · 七点烧烤',name:'7PM BBQ Order'},
+    merchant:{title:'7PM BBQ Merchant 商家',name:'7PM BBQ Merchant 商家'},
+    kitchen:{title:'7PM BBQ Kitchen 后厨',name:'7PM BBQ Kitchen 后厨'}
+  }[entry];
+  document.title=meta.title;
+  function link(rel,href,extra){
+    var l=document.createElement('link'); l.rel=rel; l.href=href;
+    if(extra) for(var k in extra) l.setAttribute(k,extra[k]);
+    document.head.appendChild(l); return l;
+  }
+  link('manifest','manifest-'+entry+'.webmanifest');
+  link('icon','icons/'+entry+'-192.png',{type:'image/png',sizes:'192x192'});
+  link('apple-touch-icon','icons/'+entry+'-180.png');
+  var m=document.createElement('meta');
+  m.name='apple-mobile-web-app-title'; m.content=meta.name;
+  document.head.appendChild(m);
+  if(entry==='kitchen'){
+    try{ sessionStorage.setItem('qr_kitchen_mode','1'); }catch(e){}
+  }
+})();
+</script>
 <script src="config.js"></script>
 <!-- qrcodejs 1.0.0 (MIT) 本地内嵌，生成桌号二维码不依赖第三方服务 -->
 <script src="qrcode.min.js"></script>
@@ -245,6 +280,21 @@ background:#2b2118;color:#fff8ec;padding:13px 22px;border-radius:999px;font-weig
 transition:transform .32s cubic-bezier(.3,1.2,.4,1);box-shadow:0 14px 32px rgba(0,0,0,.32);
 max-width:92vw;text-align:center;white-space:nowrap}
 .toast.show{transform:translate(-50%,0)}
+/* PWA install banner */
+.install-bar{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));
+z-index:85;max-width:536px;margin:0 auto;display:flex;align-items:center;gap:10px;
+background:linear-gradient(135deg,#241812,#1c130e);color:#fff8ec;border:1px solid #6b4d1f;
+border-radius:18px;padding:12px 14px;box-shadow:0 18px 44px -12px rgba(20,12,4,.65);
+transform:translateY(140%);transition:transform .38s cubic-bezier(.3,1.15,.4,1)}
+.install-bar.show{transform:translateY(0)}
+.install-bar.ib-customer{bottom:calc(96px + env(safe-area-inset-bottom))}
+.install-bar img{width:40px;height:40px;border-radius:11px;flex:0 0 auto}
+.install-bar .ib-text{flex:1;min-width:0;line-height:1.35}
+.install-bar .ib-text b{font-size:14px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.install-bar .ib-text span{font-size:11px;color:#e8cf9f;display:block;line-height:1.35}
+.install-bar .ib-go{flex:0 0 auto;background:linear-gradient(145deg,#f0a51c,#d98a08);color:#241505;
+font-weight:900;font-size:13.5px;border-radius:999px;padding:10px 14px;min-height:44px;white-space:nowrap}
+.install-bar .ib-x{flex:0 0 auto;color:#cbba97;width:30px;height:44px;font-size:20px;line-height:1}
 /* skeleton + empty */
 .skel{border-radius:var(--radius);background:linear-gradient(100deg,#f6ecda 40%,#fdf8ee 55%,#f6ecda 70%);
 background-size:220% 100%;animation:shimmer 1.25s infinite;margin-bottom:12px}
@@ -3654,7 +3704,14 @@ function collectRemarkForm(){
 function adminSettingsHTML(){
   const conn = LS.get('qr_conn',null) || {};
   const rc = receiptSettings();
-  return '<div class="card"><h3 style="margin-top:0">店铺设置</h3>' +
+  const baseUrl = location.origin + location.pathname;
+  return '<div class="card"><h3 style="margin-top:0">Apps 安装到主屏幕</h3>' +
+    '<p style="color:var(--mut);line-height:1.7;font-size:14px;margin:6px 0">' +
+    'Merchant 商家：<b>' + esc(baseUrl + '?app=merchant') + '</b><br>' +
+    'Kitchen 后厨：<b>' + esc(baseUrl + '?app=kitchen') + '</b><br>' +
+    '用手机浏览器打开链接，点底部「Install 安装」即可装成独立 App；' +
+    '后厨 App 打开就是锁定后厨屏，退出要 PIN。</p></div>' +
+    '<div class="card"><h3 style="margin-top:0">店铺设置</h3>' +
     '<div class="field"><label>店名</label><input id="s-shop" value="'+esc(CFG.shopName)+'"></div>' +
     '<button class="big-btn" id="s-shop-save">保存店名</button></div>' +
     '<div class="card"><h3 style="margin-top:0">小票打印</h3>' +
@@ -4216,13 +4273,82 @@ async function boot(){
   const route = ()=>{
     clearInterval(custPoll); clearInterval(adminPoll); clearInterval(kdsTimer);
     stopActiveOrderTimers();
-    if(location.hash.startsWith('#/admin')) renderAdmin();
+    if(location.hash.startsWith('#/admin') ||
+       window.QR_APP_ENTRY==='merchant' || window.QR_APP_ENTRY==='kitchen')
+      renderAdmin();
     else renderCustomer();
   };
   window.addEventListener('hashchange',route);
   route();
 }
 boot();
+
+/* ================= PWA: install banner + service worker ================= */
+(function(){
+  const entry = window.QR_APP_ENTRY || 'customer';
+  const names = {customer:'7PM BBQ Order', merchant:'7PM Merchant 商家',
+                 kitchen:'7PM Kitchen 后厨'};
+  const standalone = matchMedia('(display-mode: standalone)').matches ||
+                     navigator.standalone === true;
+  const dismissKey = 'qr_install_dismiss_' + entry;
+  let dismissed = 0;
+  try{ dismissed = +localStorage.getItem(dismissKey) || 0; }catch(e){}
+  const snoozed = Date.now() - dismissed < 30*24*3600*1000;
+  let deferred = null, bar = null;
+  function hide(remember){
+    if(bar) bar.classList.remove('show');
+    if(remember){ try{ localStorage.setItem(dismissKey, String(Date.now())); }catch(e){} }
+  }
+  function show(){
+    if(standalone || snoozed || bar) return;
+    bar = document.createElement('div');
+    bar.className = 'install-bar' + (entry==='customer' ? ' ib-customer' : ''); bar.id = 'install-bar';
+    bar.setAttribute('role','dialog');
+    bar.setAttribute('aria-label','Install app 安装应用');
+    bar.innerHTML =
+      '<img src="icons/' + entry + '-192.png" alt="">' +
+      '<div class="ib-text"><b>' + names[entry] + '</b>' +
+      '<span>Add to home screen 添加到主屏幕</span></div>' +
+      '<button type="button" class="ib-go" id="install-go" aria-label="Install 安装">安装</button>' +
+      '<button type="button" class="ib-x" id="install-x" aria-label="Dismiss 关闭">×</button>';
+    document.body.appendChild(bar);
+    requestAnimationFrame(()=>requestAnimationFrame(()=>bar.classList.add('show')));
+    bar.querySelector('#install-x').onclick = ()=>hide(true);
+    bar.querySelector('#install-go').onclick = async ()=>{
+      if(deferred){
+        deferred.prompt();
+        try{ const r = await deferred.userChoice;
+             if(r && r.outcome === 'accepted') hide(true); else hide(true);
+        }catch(e){ hide(true); }
+        deferred = null;
+      }else{
+        /* iOS Safari / no prompt event: manual instructions */
+        const t = bar.querySelector('.ib-text span');
+        t.textContent = /iphone|ipad/i.test(navigator.userAgent)
+          ? 'Tap Share, then "Add to Home Screen" 点分享→添加到主屏幕'
+          : 'Browser menu ⋮ → "Add to Home screen" 浏览器菜单→添加到主屏幕';
+      }
+    };
+  }
+  window.addEventListener('beforeinstallprompt', e=>{
+    e.preventDefault(); deferred = e;
+    setTimeout(show, entry === 'customer' ? 2500 : 600);
+  });
+  window.addEventListener('appinstalled', ()=>hide(true));
+  /* Merchant/kitchen devices: show even without the prompt event (manual hint).
+     Customer QR scans stay clean unless the browser offers install / iOS. */
+  if(entry !== 'customer') setTimeout(show, 1500);
+  else if(/iphone|ipad/i.test(navigator.userAgent) && !standalone)
+    setTimeout(show, 4000);
+
+  if('serviceWorker' in navigator &&
+     (location.protocol === 'https:' || location.hostname === 'localhost' ||
+      location.hostname === '127.0.0.1')){
+    window.addEventListener('load', ()=>{
+      navigator.serviceWorker.register('sw.js').catch(()=>{});
+    });
+  }
+})();
 </script>
 </body>
 </html>
