@@ -275,7 +275,7 @@ box-shadow:var(--shadow);padding:19px;margin-bottom:14px}
 .order-line{display:flex;justify-content:space-between;gap:12px;padding:7px 0;font-size:15.5px;
 font-variant-numeric:tabular-nums}
 .order-line .r{color:var(--warn);font-size:13.5px;font-weight:700}
-.toast{position:fixed;left:50%;top:18px;transform:translate(-50%,-90px);z-index:90;
+.toast{pointer-events:none;position:fixed;left:50%;top:18px;transform:translate(-50%,-90px);z-index:90;
 background:#2b2118;color:#fff8ec;padding:13px 22px;border-radius:999px;font-weight:800;font-size:15px;
 transition:transform .32s cubic-bezier(.3,1.2,.4,1);box-shadow:0 14px 32px rgba(0,0,0,.32);
 max-width:92vw;text-align:center;white-space:nowrap}
@@ -545,7 +545,7 @@ border-color:var(--gold);box-shadow:0 8px 18px -12px rgba(150,110,30,.8)}
 .topping-edit-row .nm{flex:1}.topping-admin-row{display:grid;grid-template-columns:1fr 1fr 92px auto auto;
 gap:8px;align-items:center;margin-top:9px}.topping-admin-row input{width:100%;padding:10px;
 border:1px solid var(--line);border-radius:10px;background:#fff}
-@media(max-width:640px){.topping-admin-row{grid-template-columns:1fr 1fr}.topping-admin-row .tp-price{grid-column:span 1}}
+@media(max-width:640px){.topping-admin-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.topping-admin-row>*{min-width:0}.topping-admin-row .tp-price{grid-column:span 1}}
 .modify-order-btn{width:100%;background:#fbf5e6;border:1px solid var(--gold);color:var(--ink);
 font-weight:700;font-size:15.5px;padding:14px;border-radius:12px;margin-top:11px;letter-spacing:.5px}
 .edit-line{display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:13px 0;border-bottom:1px dashed var(--line)}
@@ -1047,6 +1047,31 @@ color:#e8d9b8;font-size:18px;font-weight:800;padding:0 2px 12px}
 @media(max-width:640px){.table-card{padding:11px}.table-rounds{grid-template-columns:1fr}
 .table-card-totals{text-align:left}.kds-group{padding:10px}.kds-group-grid{grid-template-columns:1fr}}
 
+
+/* round4: merchant tables never overlap/clip on narrow screens */
+table.menu-tbl{table-layout:fixed;width:100%}
+table.menu-tbl th,table.menu-tbl td{box-sizing:border-box;min-width:0;overflow:hidden;overflow-wrap:anywhere;word-break:break-word}
+table.menu-tbl td:nth-child(2){overflow-wrap:break-word}
+table.menu-tbl th{white-space:normal!important;line-height:1.25}
+table.menu-tbl .stock-badge{display:inline-block;max-width:100%;white-space:normal;line-height:1.3}
+table.menu-tbl .menu-actions .mini-btn{display:block;width:100%;box-sizing:border-box;white-space:normal}
+@media(max-width:720px){
+ table.menu-tbl th,table.menu-tbl td{padding:8px 4px}
+ table.menu-tbl th:nth-child(2),table.menu-tbl td:nth-child(2){width:27%}
+ table.menu-tbl th:nth-child(3),table.menu-tbl td:nth-child(3){width:15%;white-space:normal}
+ table.menu-tbl th:nth-child(4),table.menu-tbl td:nth-child(4){width:25%}
+ table.menu-tbl th:nth-child(5),table.menu-tbl td:nth-child(5){width:15%;white-space:normal}
+ table.menu-tbl th:nth-child(6),table.menu-tbl td:nth-child(6){width:18%}
+ table.menu-tbl.inv-tbl th:nth-child(2),table.menu-tbl.inv-tbl td:nth-child(2){width:28%}
+ table.menu-tbl.inv-tbl th:nth-child(3),table.menu-tbl.inv-tbl td:nth-child(3){width:24%}
+ table.menu-tbl.inv-tbl th:nth-child(4),table.menu-tbl.inv-tbl td:nth-child(4){width:20%}
+ table.menu-tbl.inv-tbl th:nth-child(5),table.menu-tbl.inv-tbl td:nth-child(5){width:28%}
+ .switch{min-width:36px;min-height:28px;touch-action:manipulation}
+ .switch input{pointer-events:auto}
+}
+.customer-history-btn{margin:10px 0 2px}
+.history-row{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px dashed var(--line)}
+
 /* ---------- receipt printing (58/80mm thermal) ---------- */
 #print-area{display:none}
 .btn-print{background:#fff;color:var(--teal-d)!important;border:2px solid var(--teal);
@@ -1078,6 +1103,24 @@ flex:0 0 auto!important;padding-left:18px!important;padding-right:18px!important
  .receipt .rc-round{font-size:15px;font-weight:900;margin-top:6px}
  .receipt .rc-zh{font-size:.72em;font-weight:600}
  .receipt .rc-table .rc-zh{font-size:18px}
+}
+
+@media(max-width:560px){
+ table.menu-tbl:not(.inv-tbl) th{font-size:11px;padding:10px 3px;white-space:nowrap;overflow-wrap:normal;word-break:normal}
+ table.menu-tbl:not(.inv-tbl) td{padding:10px 4px}
+ table.menu-tbl:not(.inv-tbl) td:nth-child(3){white-space:nowrap;font-size:13px}
+ table.menu-tbl .stock-badge{font-size:11px;padding:3px 6px}
+ table.menu-tbl .avail-label{display:none}
+ table.menu-tbl.inv-tbl,table.menu-tbl.inv-tbl tbody{display:block;width:100%}
+ table.menu-tbl.inv-tbl tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;align-items:center;padding:10px 4px;border-bottom:1px solid var(--line)}
+ table.menu-tbl.inv-tbl tr:first-child{display:none}
+ table.menu-tbl.inv-tbl td{display:block;width:auto!important;border-bottom:0;padding:2px}
+ table.menu-tbl.inv-tbl td:nth-child(1){display:none}
+ table.menu-tbl.inv-tbl td:nth-child(2){grid-column:1}
+ table.menu-tbl.inv-tbl td:nth-child(3){grid-column:2;text-align:right}
+ table.menu-tbl.inv-tbl td:nth-child(4){grid-column:1}
+ table.menu-tbl.inv-tbl td:nth-child(5){grid-column:2;text-align:right}
+ table.menu-tbl.inv-tbl .stock-set{justify-content:flex-end}
 }
 </style>
 </head>
@@ -1124,7 +1167,17 @@ const LANG_ZH2EN={'商家后台':'Merchant','菜单管理':'Menu','新增 / 编�
  '刷新':'Refresh','锁定':'Lock','进行中':'In progress','已结束':'Finished','暂无进行中的订单':'No active orders',
  '顾客扫码下单后这里会响铃提醒':'New QR orders ring here','号桌':'','合计':'Total','打印小票':'Print',
  '演示模式':'Demo','本机数据':'Local data','结账':'Closing','桌号二维码':'Table QR','设置':'Settings',
- '订单':'Orders','后厨':'Kitchen','全部':'All','菜单':'Menu','备注':'Note','数量':'Qty'};
+ '订单':'Orders','后厨':'Kitchen','全部':'All','菜单':'Menu','备注':'Note','数量':'Qty',
+ '生成桌号二维码':'Table QR codes','每桌一个码，打印出来贴桌上。顾客扫码直接进入对应桌号的菜单。':'One code per table. Print and stick on the table; customers scan to open that table menu.',
+ '桌子数量':'Number of tables','起始桌号':'Starting table','生成二维码':'Generate QR codes',
+ '打印二维码页':'Print QR page','店铺设置':'Shop settings','店名':'Shop name','保存店名':'Save shop name',
+ '小票打印':'Receipt printing','纸宽':'Paper width','保存打印设置':'Save print settings',
+ '修改后台 PIN':'Change Admin PIN','保存 PIN':'Save PIN','后端连接（Supabase）':'Backend (Supabase)',
+ '保存并切换到正式模式':'Save & switch to live','清除本机连接（回到演示模式）':'Clear local connection (demo)',
+ '正式模式 · 已连接 Supabase':'Live · Supabase connected','演示模式 · 本机数据':'Demo · local data',
+ '正式模式（已连接）':'Live (connected)','演示模式（未连接）':'Demo (not connected)',
+ '当前状态':'Current status','正在编辑':'Editing','已上架':'listed','已设为售罄':'marked sold out',
+ '已删除':'Deleted','保存菜品':'Save dish','清空表单（新增）':'Clear form (new)'};
 const LANG_EN2ZH={'Merchant':'商家后台','Menu':'菜单','Order':'订单','Orders':'订单','Table':'桌',
  'Demo':'演示','Ready':'已完成','Total':'合计','Items':'明细','Print':'打印','Skip':'跳过',
  'Back':'返回','Save':'保存','Cancel':'取消','Modify':'修改','Kitchen':'后厨','Settings':'设置',
@@ -1154,13 +1207,18 @@ function langTransformText(orig){
          .replace(/\bDemo\b/g,'演示');
     }
   }
-  t=t.replace(/(\b\d+)\s*·\s*\1\b/g,'$1')
-     .replace(/\bTable\s+(\d+)\s+\1\b/g,'Table $1')
+  t=t.replace(/(?<!\d)(\d+)\s*·\s*\1(?!\d)/g,'$1')
+     .replace(/\b(Table|Portion|Round|Order)\s+(\d+)(?!\d)\s*·?\s*\2(?!\d)/gi,'$1 $2')
+     .replace(/(?<!\d)(\d+)(?!\d)\s+(minutes?|min)\s+\1(?!\d)/gi,'$1 $2')
+     .replace(/\b(PIN|Table|Portion|Round|Order|Closing|Merchant|Kitchen|Menu|Settings|Inventory|Available|Actions|Dish|Price|Stock|Edit|Delete|Refresh|Lock|Total|Note|Qty|minutes?|min)\s+\1\b/gi,'$1')
+     .replace(/(?<!\d)(\d+(?:\.\d+)?)\s+\1(?!\d)/g,'$1')
      .replace(/\s+/g,' ')
      .replace(/\s*·\s*(·\s*)+/g,' · ')
      .replace(/^\s*[·\-–—]\s*/,'').replace(/\s*[·\-–—]\s*$/,'')
-     .replace(/\(\s*\)/g,'').replace(/\s+([,.!?%])/g,'$1');
+     .replace(/\(\s*\)/g,'').replace(/\s+([,.!?%:])/g,'$1')
   /* preserve leading/trailing space of inline fragments */
+  if(!/^\s/.test(orig)) t=t.replace(/^\s+/,'');
+  if(!/\s$/.test(orig)) t=t.replace(/\s+$/,'');
   if(/^\s/.test(orig) && t && !/^\s/.test(t)) t=' '+t;
   if(/\s$/.test(orig) && t && !/\s$/.test(t)) t=t+' ';
   return t;
@@ -1262,7 +1320,7 @@ function customerErrorText(e){
   console.error(e);
   return 'Something went wrong 出了点问题，请重试或找店员';
 }
-const STATUS = {pending:'待接单',cooking:'制作中',served:'制作中',done:'已完成',cancelled:'已取消'};
+const STATUS = {pending:'Pending 待接单',cooking:'Cooking 制作中',served:'Cooking 制作中',done:'Done 已完成',cancelled:'Cancelled 已取消'};
 const STATUS_FLOW = ['pending','cooking','done'];
 const ORDER_FLOW_STEPS = [
   {key:'accept',en:'Accept',zh:'接单'},
@@ -1763,6 +1821,63 @@ async function initBackend(){
   await loadSupabase();
   sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey);
 }
+/* Server-priced items (demo mirror of security_fix.sql): ignore client
+   names/prices/total; validate dish + toppings against the menu. */
+function pricedOrderItems(items,menu){
+  return (items||[]).map(it=>{
+    const dish=(menu||[]).find(m=>String(m.id)===String(it.menu_item_id));
+    if(!dish) throw new Error('INVALID_ITEM');
+    const qty=parseInt(it.qty);
+    if(!(qty>=1&&qty<=99)) throw new Error('INVALID_QTY');
+    const defs=normalizeToppings(dish.toppings);
+    const tops=normalizeToppings(it.toppings).filter(t=>t.qty>0).map(t=>{
+      const def=defs.find(d=>d.id===t.id)||
+        defs.find(d=>d.name===t.name&&t.name)||
+        defs.find(d=>d.name_en===t.name_en&&t.name_en);
+      if(!def||!def.available) throw new Error('INVALID_TOPPING');
+      return {id:def.id,name:def.name,name_en:def.name_en,
+        price:def.price,available:true,qty:Math.min(9,t.qty)};
+    });
+    const price=Math.round((Number(dish.price)+toppingUnitTotal(tops))*100)/100;
+    return {menu_item_id:dish.id,name:dish.name,name_en:dish.name_en||dishEn(dish),
+      price,qty,remark:String(it.remark||'').slice(0,200),toppings:tops};
+  });
+}
+function pricedTotal(items){
+  return Math.round((items||[]).reduce((sum,it)=>sum+it.price*it.qty,0)*100)/100;
+}
+/* Merchant server auth (security_fix.sql): Admin PIN -> short-lived
+   server token. Pre-migration / demo falls back to legacy paths. */
+function merchantToken(){
+  try{ return sessionStorage.getItem('qr_merchant_token')||''; }catch(e){ return ''; }
+}
+function setMerchantToken(t){
+  try{ t?sessionStorage.setItem('qr_merchant_token',t)
+        :sessionStorage.removeItem('qr_merchant_token'); }catch(e){}
+}
+function rpcMissing(error){
+  const m=String((error&&(error.message||error.code))||error||'');
+  return /PGRST202|42883|Could not find the function|function .* does not exist/i.test(m);
+}
+async function merchantRpc(name,args){
+  const {data,error}=await sb.rpc(name,
+    Object.assign({},args,{p_merchant_token:merchantToken()}));
+  if(error){
+    if(rpcMissing(error)) return {missing:true,data:null};
+    throw error;
+  }
+  return {missing:false,data};
+}
+async function merchantLogin(pin){
+  if(!LIVE||!sb) return {ok:true,demo:true};
+  const {data,error}=await sb.rpc('merchant_login',{p_pin:String(pin||'')});
+  if(error){
+    if(rpcMissing(error)) return {ok:true,legacy:true};
+    throw error;
+  }
+  if(data&&data.ok&&data.token){ setMerchantToken(data.token); return data; }
+  return data||{ok:false};
+}
 const DB = {
   async getMenu(){
     if(!LIVE){
@@ -1803,12 +1918,16 @@ const DB = {
       default_stock:(item.default_stock===undefined?null:item.default_stock),
       toppings:normalizeToppings(item.toppings).map(t=>({id:t.id,name:t.name,name_en:t.name_en,price:t.price,available:t.available}))};
     if(item.id && !String(item.id).startsWith('new-')) row.id=item.id;
+    const rpc=await merchantRpc('merchant_upsert_menu_item',{p_item:row});
+    if(!rpc.missing) return rpc.data;
     const {data,error} = await sb.from('menu_items').upsert(row).select().single();
     if(error) throw error;
     return data;
   },
   async deleteMenuItem(id){
     if(!LIVE){ LS.set('qr_menu',LS.get('qr_menu',[]).filter(x=>x.id!==id)); return; }
+    const rpc=await merchantRpc('merchant_delete_menu_item',{p_id:id});
+    if(!rpc.missing) return;
     const {error} = await sb.from('menu_items').delete().eq('id',id);
     if(error) throw error;
   },
@@ -1865,6 +1984,9 @@ const DB = {
       sessions[String(table)]=s; LS.set('qr_table_sessions',sessions);
       return true;
     }
+    const rpc=await merchantRpc('merchant_release_table_session',
+      {p_table_no:String(table||'')});
+    if(!rpc.missing) return rpc.data===true;
     const {data,error}=await sb.rpc('release_table_session',
       {p_table_no:String(table||'')});
     if(error) throw error;
@@ -1892,6 +2014,8 @@ const DB = {
           throw new Error('SOLD_OUT:'+(dishEn(m)||m.name)+'|'+m.name);
       }
       authorizeDemoTableOrder(order.table_no,token);
+      const priced=pricedOrderItems(items,menu);
+      order.items=priced; order.total=pricedTotal(priced);
       Object.keys(want).forEach(id=>{
         const m = menu.find(x=>String(x.id)===String(id));
         if(m && stockOf(m)!==null) m.stock = stockOf(m)-want[id];
@@ -1967,21 +2091,31 @@ const DB = {
       LS.set('qr_orders',orders);
       return;
     }
-    const cur=await sb.from('orders').select('status').eq('id',id).maybeSingle();
-    if(cur.error) throw cur.error;
-    if(!cur.data || !(allowed[cur.data.status]||[]).includes(status)) throw flowError();
     if(status==='cancelled'){
+      const rpc=await merchantRpc('merchant_cancel_order',{p_order_id:id});
+      if(!rpc.missing){
+        if(rpc.data!==true) throw flowError();
+        return;
+      }
       const {data:cancelled,error} = await sb.rpc('cancel_order',{p_order_id:id});
       if(error) throw error;
       if(cancelled===false) throw flowError();
       return;
     }
+    const rpc=await merchantRpc('merchant_set_order_status',
+      {p_order_id:id,p_status:status});
+    if(!rpc.missing){
+      if(rpc.data!==true) throw flowError();
+      return;
+    }
+    const cur=await sb.from('orders').select('status').eq('id',id).maybeSingle();
+    if(cur.error) throw cur.error;
+    if(!cur.data || !(allowed[cur.data.status]||[]).includes(status)) throw flowError();
     const patch={status};
     if(status==='cooking') patch.accepted_at=new Date().toISOString();
     let {data,error} = await sb.from('orders').update(patch)
       .eq('id',id).eq('status',cur.data.status).select('id');
     if(error && patch.accepted_at && /accepted_at/.test(String(error.message||''))){
-      /* pre-migration fallback until accepted_at SQL runs */
       const r=await sb.from('orders').update({status})
         .eq('id',id).eq('status',cur.data.status).select('id');
       data=r.data; error=r.error;
@@ -1999,13 +2133,14 @@ const DB = {
       const orders=LS.get('qr_orders',[]);
       const o=orders.find(x=>x.id===id);
       if(!o) return {ok:false,status:null};
-      if(o.session_token && o.session_token!==deviceToken())
+      if(!o.session_token || o.session_token!==deviceToken())
         return {ok:false,status:o.status,reason:'table_in_use'};
       if(o.status!=='pending') return {ok:false,status:o.status};
       const menu=LS.get('qr_menu',[]);
+      const priced=pricedOrderItems(clean,menu);
       const agg=list=>{ const m={}; list.forEach(it=>{ if(it.menu_item_id)
         m[it.menu_item_id]=(m[it.menu_item_id]||0)+Number(it.qty||0); }); return m; };
-      const oldQty=agg(o.items||[]), newQty=agg(clean);
+      const oldQty=agg(o.items||[]), newQty=agg(priced);
       for(const mid of Object.keys(newQty)){
         const dish=menu.find(x=>String(x.id)===String(mid));
         if(!dish) continue;
@@ -2021,7 +2156,7 @@ const DB = {
           dish.stock=stockOf(dish)+(oldQty[mid]||0)-(newQty[mid]||0);
       });
       LS.set('qr_menu',menu);
-      o.items=clean; o.total=Math.round(Number(total)*100)/100;
+      o.items=priced; o.total=pricedTotal(priced);
       o.modified_at=new Date().toISOString(); o.updated_at=o.modified_at;
       LS.set('qr_orders',orders);
       return {ok:true,status:o.status,order:o};
@@ -2048,9 +2183,10 @@ const DB = {
       if(!['pending','cooking'].includes(o.status) || isPaid(o))
         return {ok:false,status:o.status};
       const menu=LS.get('qr_menu',[]);
+      const priced=pricedOrderItems(clean,menu);
       const agg=list=>{ const m={}; list.forEach(it=>{ if(it.menu_item_id)
         m[it.menu_item_id]=(m[it.menu_item_id]||0)+Number(it.qty||0); }); return m; };
-      const oldQty=agg(o.items||[]), newQty=agg(clean);
+      const oldQty=agg(o.items||[]), newQty=agg(priced);
       for(const mid of Object.keys(newQty)){
         const dish=menu.find(x=>String(x.id)===String(mid));
         if(!dish) continue;
@@ -2065,10 +2201,17 @@ const DB = {
           dish.stock=stockOf(dish)+(oldQty[mid]||0)-(newQty[mid]||0);
       });
       LS.set('qr_menu',menu);
-      o.items=clean; o.total=Math.round(Number(total)*100)/100;
+      o.items=priced; o.total=pricedTotal(priced);
       o.modified_at=new Date().toISOString(); o.updated_at=o.modified_at;
       LS.set('qr_orders',orders);
       return {ok:true,status:o.status,order:o};
+    }
+    const rpc=await merchantRpc('merchant_modify_order_v2',
+      {p_order_id:id,p_items:clean,p_total:total});
+    if(!rpc.missing){
+      if(rpc.data) return {ok:true,status:rpc.data.status,order:rpc.data};
+      const current=await DB.getOrder(id);
+      return {ok:false,status:current?current.status:null};
     }
     const {data,error}=await sb.rpc('merchant_modify_order',
       {p_order_id:id,p_items:clean,p_total:total});
@@ -2082,7 +2225,7 @@ const DB = {
       const orders = LS.get('qr_orders',[]);
       const o = orders.find(x=>x.id===id);
       if(!o) return {ok:false,status:null};
-      if(o.session_token && o.session_token!==deviceToken())
+      if(!o.session_token || o.session_token!==deviceToken())
         return {ok:false,status:o.status,reason:'table_in_use'};
       if(o.status!=='pending') return {ok:false,status:o.status};
       const menu=LS.get('qr_menu',[]);
@@ -2109,6 +2252,8 @@ const DB = {
       if(m && stockOf(m)!==null){ m.stock=Math.max(0,stockOf(m)+delta); LS.set('qr_menu',menu); }
       return m ? stockOf(m) : null;
     }
+    const rpc=await merchantRpc('merchant_adjust_stock',{p_id:id,p_delta:delta});
+    if(!rpc.missing) return rpc.data;
     const {data,error} = await sb.rpc('adjust_stock',{p_id:id,p_delta:delta});
     if(error) throw error;
     return data;
@@ -2120,6 +2265,8 @@ const DB = {
       menu.forEach(m=>{ if(stockOf(m)!==null || defaultStockOf(m)!==null){ m.stock=qty; n++; } });
       LS.set('qr_menu',menu); return n;
     }
+    const rpc=await merchantRpc('merchant_restock_all',{p_qty:qty});
+    if(!rpc.missing) return rpc.data;
     const {data,error} = await sb.rpc('restock_all',{p_qty:qty});
     if(error) throw error;
     return data;
@@ -2130,6 +2277,8 @@ const DB = {
       menu.forEach(m=>{ const d=defaultStockOf(m); if(d!==null){ m.stock=d; n++; } });
       LS.set('qr_menu',menu); return n;
     }
+    const rpc=await merchantRpc('merchant_reset_daily_stock',{});
+    if(!rpc.missing) return rpc.data;
     const {data,error} = await sb.rpc('reset_daily_stock');
     if(error) throw error;
     return data;
@@ -2166,6 +2315,12 @@ const DB = {
          (expectedPaid!==undefined && isPaid(o)!==!!expectedPaid)) throw flowError();
       o.paid=paid; o.paid_method=paid?'cash':'';
       o.updated_at=new Date().toISOString(); LS.set('qr_orders',orders);
+      return;
+    }
+    const rpc=await merchantRpc('merchant_set_paid',
+      {p_order_id:id,p_paid:paid,p_expected_paid:expectedPaid===undefined?null:!!expectedPaid});
+    if(!rpc.missing){
+      if(rpc.data!==true) throw flowError();
       return;
     }
     let q=sb.from('orders')
@@ -2221,6 +2376,13 @@ const DB = {
       LS.set('qr_orders',orders);
       return;
     }
+    const rpc=await merchantRpc('merchant_undo_order_status',{
+      p_order_id:id,p_expected_status:action.expectedStatus,
+      p_restore_status:action.restoreStatus});
+    if(!rpc.missing){
+      if(rpc.data!==true) throw undoError();
+      return;
+    }
     const {data,error}=await sb.rpc('undo_order_status',{
       p_order_id:id,p_expected_status:action.expectedStatus,
       p_restore_status:action.restoreStatus});
@@ -2245,6 +2407,9 @@ const DB = {
       LS.set('qr_closings',all);
       return all[dateStr];
     }
+    const rpc=await merchantRpc('merchant_save_closing',
+      {p_business_date:dateStr,p_totals:totals});
+    if(!rpc.missing) return rpc.data;
     const {data,error}=await sb.from('daily_closings')
       .upsert({business_date:dateStr,totals},{onConflict:'business_date'})
       .select().single();
@@ -2276,9 +2441,12 @@ const DB = {
     remarkSettings=normalizeRemarkSettings(v);
     LS.set('qr_remark_settings',remarkSettings);
     if(!LIVE) return remarkSettings;
+    const rpc=await merchantRpc('merchant_save_remark_settings',
+      {p_value:remarkSettings});
+    if(!rpc.missing) return remarkSettings;
     const {error}=await sb.from('shop_settings')
       .upsert({key:'remark_presets',value:remarkSettings},{onConflict:'key'});
-    if(error) throw new Error('已存本机，但云端同步失败（请先运行 shop_settings SQL）：'+error.message);
+    if(error) throw new Error('Saved locally, cloud sync failed 已存本机，但云端同步失败：'+error.message);
     return remarkSettings;
   },
   /* 本地备份：导出全部菜单/订单/结账/店铺设置（不含 PIN/密钥/密码） */
@@ -2324,6 +2492,20 @@ const DB = {
       const byDate={}; closings.forEach(c=>{ if(c.business_date) byDate[c.business_date]=c; });
       LS.set('qr_closings',byDate);
     }else{
+      const rpc=await merchantRpc('merchant_restore_backup',{p_backup:data});
+      if(!rpc.missing){
+        if(data.settings&&data.settings.remark){
+          remarkSettings=normalizeRemarkSettings(data.settings.remark);
+          LS.set('qr_remark_settings',remarkSettings);
+        }
+        if(data.settings&&data.settings.shopName){
+          CFG.shopName=data.settings.shopName;
+          localStorage.setItem('qr_shop',data.settings.shopName);
+        }
+        if(data.settings&&data.settings.receipt)
+          saveReceiptSettings(data.settings.receipt);
+        return rpc.data||{menu:menu.length,orders:orders.length,closings:closings.length};
+      }
       const pick=(row,cols)=>{ const o={}; cols.forEach(k=>{ if(row[k]!==undefined) o[k]=row[k]; }); return o; };
       const chunk=async(rows,fn)=>{ for(let i=0;i<rows.length;i+=500) await fn(rows.slice(i,i+500)); };
       const menuRows=menu.map(m=>pick(m,['id','name','name_en','price','category',
@@ -2698,6 +2880,82 @@ function rememberCustomerOrder(table,id){
 function forgetCustomerOrder(table,id){
   saveTrackedOrderIds(table,trackedOrderIds(table).filter(x=>x!==String(id)));
 }
+/* Customer order history (this device/table): cancelled/paid orders stay
+   reachable for Reorder after leaving the status page. Snapshots only. */
+function customerHistory(table){
+  const list=LS.get('qr_customer_history_'+(table||'x'),[]);
+  return Array.isArray(list)?list.filter(o=>o&&o.id&&Array.isArray(o.items)):[];
+}
+function rememberCustomerHistory(order){
+  if(!order||!order.id||!order.table_no) return;
+  const snap={id:String(order.id),table_no:String(order.table_no),
+    status:order.status,total:Number(order.total||0),paid:isPaid(order),
+    created_at:order.created_at,items:(order.items||[]).map(it=>({
+      menu_item_id:it.menu_item_id||null,name:it.name,name_en:it.name_en||'',
+      price:Number(it.price||0),qty:Number(it.qty||0),remark:it.remark||'',
+      toppings:normalizeToppings(it.toppings).filter(t=>t.qty>0)}))};
+  const list=customerHistory(order.table_no)
+    .filter(o=>String(o.id)!==snap.id);
+  list.unshift(snap);
+  LS.set('qr_customer_history_'+order.table_no,list.slice(0,10));
+}
+async function refillCartFromOrder(order){
+  tableNo=String(order.table_no||tableNo);
+  try{ menuCache=await DB.getMenu(); await DB.getRemarkSettings(); }catch(e){}
+  const norm=v=>String(v||'').trim().toLowerCase().replace(/\s+/g,' ');
+  cart={}; cartRemarkChips=[]; cartRemarkText='';
+  let added=0, skipped=0;
+  aggregateOrderItems(order.items).forEach(it=>{
+    const dish=menuCache.find(m=>String(m.id)===String(it.menu_item_id)) ||
+      menuCache.find(m=>norm(m.name_en)===norm(it.name_en)&&norm(it.name_en)) ||
+      menuCache.find(m=>norm(m.name)===norm(it.name)&&norm(it.name));
+    if(!dish||!dish.available){ skipped+=Number(it.qty||0); return; }
+    let qty=Number(it.qty||0);
+    const st=stockOf(dish);
+    if(st!==null) qty=Math.min(qty,st);
+    if(qty<=0){ skipped+=Number(it.qty||0); return; }
+    if(qty<Number(it.qty||0)) skipped+=Number(it.qty||0)-qty;
+    const line={menu_item_id:dish.id,qty,remark:'',chips:[],
+      toppings:[],portions:portionsOf(Object.assign({},it,{qty}))};
+    syncPortions(line);
+    cart[String(dish.id)]=line; added+=qty;
+    if(it.remark&&!cartRemarkText&&!cartRemarkChips.length){
+      if(remarkSettings.mode==='presets')
+        cartRemarkChips=String(it.remark).split(/[、；;]/).map(x=>x.trim()).filter(Boolean);
+      else if(remarkSettings.mode==='custom') cartRemarkText=it.remark;
+    }
+  });
+  saveCart();
+  try{ history.replaceState(null,'','?table='+encodeURIComponent(tableNo)); }catch(e){}
+  await renderCustomer();
+  if(added&&cartCount()) openDrawer();
+  toast(added?('Cart refilled 已加入购物车'+(skipped?' · '+skipped+' unavailable 不可用':''))
+             :'Items unavailable 菜品已下架/售罄');
+  return added;
+}
+function openCustomerHistory(){
+  const list=customerHistory(tableNo);
+  const d=document.getElementById('drawer');
+  if(!d) return;
+  document.getElementById('drawer-mask').classList.add('open');
+  d.classList.add('open');
+  d.innerHTML='<button class="x" onclick="closeDrawer()">✕</button>'+
+    '<h2>Order history 历史订单</h2>'+
+    (list.length?list.map((o,i)=>
+      '<div class="history-row"><div><b>#'+esc(shortOrderNo(o))+'</b> · '+
+      esc(STATUS[o.status]||o.status)+(o.paid?' · Paid 已付款':'')+'<br>'+
+      '<span style="color:var(--mut);font-size:13px">'+
+      esc(fmtDateTime(o.created_at))+' · '+money(o.total)+'<br>'+
+      esc((o.items||[]).map(it=>(it.name_en||it.name)+' ×'+it.qty).join(', '))+
+      '</span></div>'+
+      '<button type="button" class="mini-btn" data-history-reorder="'+i+'">Reorder 再来一单</button></div>'
+    ).join(''):'<div class="empty">No history yet 暂无历史订单</div>')+
+    '<button class="ghost-btn" onclick="closeDrawer()">Menu 菜单</button>';
+  d.querySelectorAll('[data-history-reorder]').forEach(b=>b.onclick=()=>{
+    const o=list[Number(b.dataset.historyReorder)];
+    if(o) refillCartFromOrder(o);
+  });
+}
 function customerOrderState(o){
   if(!o) return '';
   if(o.status==='done' && isPaid(o)) return 'paid';
@@ -2901,8 +3159,8 @@ async function renderCustomer(){
   if(tableInvalid){
     document.getElementById('cust-main').innerHTML=
       '<div class="invalid-table">Invalid table 无效桌号<br>'+
-      'Table '+esc(tableNo)+' does not exist (tables 1–14). Please scan the QR on your table.'+
-      '<br>本店只有 1–14 桌，请扫桌上的二维码。</div>';
+      'Table '+esc(tableNo)+' does not exist. Please scan the QR code on your table.'+
+      '<br>桌号不存在，请扫桌上的二维码。</div>';
     const bar=document.getElementById('cartbar'); if(bar) bar.style.display='none';
     return;
   }
@@ -2964,7 +3222,9 @@ function drawMenu(){
   if(!main) return;
   const locked=tableOrderingBlocked();
   const cats = categories();
-  let html = '<div class="cats">' +
+  let html = (customerHistory(tableNo).length
+    ? '<button type="button" class="mini-btn customer-history-btn" id="customer-history">Order history 历史订单 · Reorder 再来一单</button>' : '') +
+    '<div class="cats">' +
     ['全部'].concat(cats).map(c=>
       '<button class="cat'+(c===curCat?' on':'')+'" data-cat="'+esc(c)+'"'+
         '>'+catLabelHTML(c)+'</button>').join('') +
@@ -2996,6 +3256,8 @@ function drawMenu(){
   });
   main.innerHTML = html || '<div class="empty"><span class="big">7</span>No dishes 暂无菜品</div>';
   main.querySelectorAll('[data-cat]').forEach(b=>b.onclick=()=>{curCat=b.dataset.cat;drawMenu();});
+  const histBtn=document.getElementById('customer-history');
+  if(histBtn) histBtn.onclick=openCustomerHistory;
   bindSteppers(main);
   main.querySelectorAll('[data-dish-photo]').forEach(b=>b.onclick=()=>{
     const dish=menuCache.find(m=>String(m.id)===String(b.dataset.dishPhoto));
@@ -3337,6 +3599,7 @@ async function renderOrderStatus(orderId){
       Math.floor(Date.now()/60000)]);
     if(drawSig===lastDrawSig && main.innerHTML) return;
     lastDrawSig=drawSig;
+    rememberCustomerHistory(o);
     if(o.status==='cancelled') forgetCustomerOrder(o.table_no,o.id);
     const idx = o.status==='served' ? 1 : STATUS_FLOW.indexOf(o.status);
     const icons = {pending:'01',cooking:'02',done:'03'};
@@ -3367,7 +3630,7 @@ async function renderOrderStatus(orderId){
         '</div></div>' +
         '<div class="status-steps" style="--p:'+(idx<=0?0:idx>=2?1:.5)+'">' + STATUS_FLOW.map((s,i)=>
           '<div class="step-dot '+(i<idx?'done':i===idx?'now':'')+'">'+
-          '<div class="dot">'+icons[s]+'</div>'+STATUS_EN[s]+'<br>'+STATUS[s]+'</div>').join('') +
+          '<div class="dot">'+icons[s]+'</div>'+STATUS_EN[s]+'<br>'+STATUS[s].split(' ').slice(1).join(' ')+'</div>').join('') +
         '</div></div>';
     }
     if(o.status!=='cancelled' && tableSessionStatus.active && tableSessionStatus.mine)
@@ -3388,7 +3651,8 @@ async function renderOrderStatus(orderId){
         '</span><span>'+money(it.price*it.qty)+'</span></div>'+toppingsHTML(it,o.items)).join('') +
       '<div class="sum-row grand"><span>Total 合计</span><span>'+money(o.total)+'</span></div></div>';
     if(o.status==='cancelled'){
-      html += '<button class="big-btn" id="new-order">Order again 重新点餐</button>';
+      html += '<button class="big-btn" id="reorder">Reorder 再来一单</button>' +
+        '<button class="modify-order-btn" id="new-order">Order again 重新点餐</button>';
     }else{
       html += '<button class="big-btn" id="add-more">+ Add 加菜</button>' +
         '<button class="modify-order-btn" id="reorder">Reorder 再来一单</button>';
@@ -3416,22 +3680,7 @@ async function renderOrderStatus(orderId){
       forgetCustomerOrder(o.table_no,o.id); goMenu();
     };
     const reorderBtn=document.getElementById('reorder');
-    if(reorderBtn) reorderBtn.onclick=()=>{
-      cart={}; cartRemarkChips=[]; cartRemarkText='';
-      aggregateOrderItems(o.items).forEach(it=>{
-        if(!it.menu_item_id) return;
-        cart[String(it.menu_item_id)]={menu_item_id:it.menu_item_id,qty:it.qty,
-          remark:'',chips:[],toppings:it.toppings,portions:it.portions};
-        if(it.remark && !cartRemarkText){
-          if(remarkSettings.mode==='presets')
-            cartRemarkChips=String(it.remark).split(/[、；;]/).map(x=>x.trim()).filter(Boolean);
-          else cartRemarkText=it.remark;
-        }
-      });
-      saveCart(); goMenu();
-      setTimeout(()=>{ if(cartCount()) openDrawer(); },600);
-      toast('Cart refilled 已加入购物车');
-    };
+    if(reorderBtn) reorderBtn.onclick=()=>refillCartFromOrder(o);
     const modifyBtn=document.getElementById('modify-order');
     if(modifyBtn) modifyBtn.onclick=()=>renderModifyOrder(o.id);
     const cancelBtn=document.getElementById('cancel-order');
@@ -3842,7 +4091,8 @@ function closingStats(orders,dateStr){
   done.forEach(o=>(o.items||[]).forEach(it=>{
     const qty=Number(it.qty||0), amt=r2(Number(it.price||0)*qty);
     itemsSold+=qty;
-    const key=it.menu_item_id?('id:'+it.menu_item_id):('nm:'+String(it.name_en||dishEn(it)||it.name||'').trim().toLowerCase());
+    const norm=v=>String(v||'').trim().toLowerCase().replace(/\s+/g,' ');
+    const key='nm:'+(norm(it.name_en||dishEn(it))||norm(it.name));
     if(!dishMap[key]) dishMap[key]={name:it.name||'',name_en:it.name_en||dishEn(it),
       qty:0,revenue:0};
     dishMap[key].qty+=qty; dishMap[key].revenue=r2(dishMap[key].revenue+amt);
@@ -4117,8 +4367,8 @@ function closingPinGateHTML(){
     'placeholder="••••" autocomplete="new-password"></div>' +
     '<div class="closing-pin-error" id="closing-pin-error" role="alert"></div>' +
     '<button type="button" class="big-btn" id="closing-pin-set">Set PIN &amp; Enter 设置并进入</button>' +
-    '<p class="closing-pin-note">Stored hashed on this device only. Auto-lock: ' +
-    closingTimeoutLabel()+'. 只以哈希存在本机，自动锁定：'+closingTimeoutLabel()+'。</p></div>';
+    '<p class="closing-pin-note">Stored hashed on this device only 只以哈希存在本机 · Auto-lock 自动锁定: ' +
+    closingTimeoutLabel()+'.</p></div>';
   return '<div class="closing-pin-gate card" id="closing-pin-gate">' +
     '<div class="lock-mark" aria-hidden="true">§</div>' +
     '<h3>Closing PIN 结账专用 PIN</h3>' +
@@ -4133,8 +4383,8 @@ function closingPinGateHTML(){
         '</span> 秒后再试。':'')+'</div>' +
     '<button type="button" class="big-btn" id="closing-pin-enter"'+disabled+'>' +
     'Unlock Closing 解锁结账</button>' +
-    '<p class="closing-pin-note">Different from the Admin PIN · Auto-lock: ' +
-    closingTimeoutLabel()+'<br>与后台 PIN 不同 · 自动锁定：'+closingTimeoutLabel()+'</p></div>';
+    '<p class="closing-pin-note">Different from the Admin PIN 与后台 PIN 不同 · Auto-lock 自动锁定: ' +
+    closingTimeoutLabel()+'</p></div>';
 }
 /* Backup files contain orders/revenue, and restore overwrites live data, so
    both use the same Closing PIN unlock session as the Closing tab. */
@@ -4271,9 +4521,13 @@ function promptAdminPin(){
     document.body.appendChild(mask);
     const input=mask.querySelector('#kitchen-exit-pin');
     const done=v=>{ mask.remove(); document.removeEventListener('keydown',onKey); resolve(v); };
-    const submit=()=>{
-      if(pinHash(input.value.trim())===storedPinHash()) done(true);
-      else { toast('Wrong PIN, try again PIN 不对，再试一次'); input.value=''; input.focus(); }
+    const submit=async()=>{
+      const v=input.value.trim();
+      if(pinHash(v)!==storedPinHash()){
+        toast('Wrong PIN, try again PIN 不对，再试一次'); input.value=''; input.focus(); return;
+      }
+      try{ await merchantLogin(v); }catch(e){}
+      done(true);
     };
     const onKey=e=>{ if(e.key==='Escape') done(false); if(e.key==='Enter') submit(); };
     document.addEventListener('keydown',onKey);
@@ -4472,8 +4726,9 @@ async function beep(){
 function renderAdmin(){
   const app = document.getElementById('app');
   app.className='wide';
-  if(sessionStorage.getItem('qr_admin_ok')!=='1' && !kitchenMode){
-    app.innerHTML = headerHTML('<span class="pill">商家后台</span>') + demoBanner() +
+  if(sessionStorage.getItem('qr_admin_ok')!=='1' &&
+     (!kitchenMode || (LIVE && !merchantToken()))){
+    app.innerHTML = headerHTML('<span class="pill">Merchant 商家后台</span>') + demoBanner() +
       '<main class="no-cart"><div class="pin-wrap card">' +
       '<div class="dish-mono" style="font-size:40px;color:var(--brass)">7</div><h2>Merchant 商家后台</h2>' +
       '<p style="color:var(--mut)">Enter your PIN 请输入密码<br>Default 1234, change in Settings 默认密码进去后在设置里改</p>' +
@@ -4481,19 +4736,29 @@ function renderAdmin(){
       '<button class="big-btn pin-go-btn" id="pin-go">Enter 进入后台</button>' +
       '<button class="ghost-btn" onclick="location.hash=\'\';location.search=\'\'">Back to customer 返回顾客端</button>' +
       '</div></main>';
-    const tryPin = ()=>{
+    const tryPin = async ()=>{
       const v = document.getElementById('pin').value.trim();
-      if(pinHash(v)===storedPinHash()){
-        sessionStorage.setItem('qr_admin_ok','1'); beep(); renderAdmin();
-      }else toast('Wrong PIN, try again PIN 不对，再试一次');
+      if(pinHash(v)!==storedPinHash()){
+        toast('Wrong PIN, try again PIN 不对，再试一次'); return;
+      }
+      try{
+        const r=await merchantLogin(v);
+        if(r&&r.configured&&!r.ok){
+          toast('Server PIN mismatch 服务器 PIN 不一致，请用设置里的 PIN 同步');
+          return;
+        }
+        if(r&&r.not_configured)
+          toast('Server PIN not set 服务器 PIN 未设置（见 security_fix.sql）');
+      }catch(e){ toast('Login failed 登录失败：'+e.message); return; }
+      sessionStorage.setItem('qr_admin_ok','1'); beep(); renderAdmin();
     };
     document.getElementById('pin-go').onclick = tryPin;
     document.getElementById('pin').onkeydown = e=>{ if(e.key==='Enter') tryPin(); };
     document.getElementById('pin').focus();
     return;
   }
-  app.innerHTML = headerHTML('<span class="pill">商家后台</span>'+
-      '<span>'+(LIVE?'正式模式 · 已连接 Supabase':'演示模式 · 本机数据')+'</span>') +
+  app.innerHTML = headerHTML('<span class="pill">Merchant 商家后台</span>'+
+      '<span>'+(LIVE?'Live 正式模式 · Supabase':'Demo 演示模式 · Local 本机数据')+'</span>') +
     demoBanner() +
     '<main class="no-cart" id="admin-main"><div class="board">'+
     '<div class="skel" style="height:210px"></div><div class="skel" style="height:210px"></div>'+
@@ -4593,7 +4858,7 @@ function drawAdmin(){
   const lockBtn=document.getElementById('admin-lock');
   if(lockBtn) lockBtn.onclick=()=>{
     lockClosing(true);
-    sessionStorage.removeItem('qr_admin_ok'); clearInterval(adminPoll); clearInterval(kdsTimer); renderAdmin(); };
+    sessionStorage.removeItem('qr_admin_ok'); setMerchantToken(''); clearInterval(adminPoll); clearInterval(kdsTimer); renderAdmin(); };
   bindAdminTab(); startOrderTimerTick();
 }
 
@@ -4736,7 +5001,7 @@ function orderCardHTML(o,opts){
   const headTitle=merged
     ? '<span class="round-title">'+(round===1?'Round 1 第一轮'
         :'Add-on Round '+round+' 加菜第'+round+'轮')+'</span>'
-    : '<span class="oc-table">'+esc(o.table_no)+' 号桌</span>';
+   : '<span class="oc-table">Table '+esc(o.table_no)+' · '+esc(o.table_no)+' 号桌</span>';
   return '<div class="order-card '+o.status+(merged?' round-card':'')+
     (o._isAddOn?' add-on':'')+
     (o.status==='done'?(isPaid(o)?' paid':' unpaid'):'')+(o._flash?' flash':'')+
@@ -4757,7 +5022,7 @@ function orderCardHTML(o,opts){
       '<div class="order-line"><span><b>'+dishNameHTML(it)+'</b> × '+it.qty+
       (it.remark?' <span class="r">'+esc(it.remark)+'</span>':'')+
       '</span><span>'+money(it.price*it.qty)+'</span></div>'+toppingsHTML(it,o.items)).join('') + '</div>' +
-    '<div class="sum-row grand"><span>'+(merged?'Round total 本轮合计':'合计')+
+     '<div class="sum-row grand"><span>'+(merged?'Round total 本轮合计':'Total 合计')+
     '</span><span>'+money(o.total)+'</span></div>' +
     (!merged && o.status==='done'
       ? '<div class="pay-row no-print"><button type="button" class="pay-btn'+
@@ -5162,8 +5427,8 @@ function adminOrdersHTML(){
   const closedToday = closingSnapshot &&
     closingSnapshot.business_date===mytDateStr();
   if(finished.length && closedToday && !showFinishedAfterClose)
-    html += '<h3 style="margin:22px 0 12px;color:var(--mut)">已结束（最近 '+finished.length+
-      '）· 今日已结账 Closed</h3>' +
+    html += '<h3 style="margin:22px 0 12px;color:var(--mut)">Finished 已结束（'+finished.length+
+      '）· Closed today 今日已结账</h3>' +
       '<button class="mini-btn no-print" id="show-finished">Show 显示已结束订单</button>';
   else if(finished.length)
     html += '<section class="finished-section"><h3 style="margin:0 0 12px;color:var(--mut)">'+
@@ -5350,10 +5615,9 @@ function adminClosingHTML(){
       (closingSnapshot?'Re-close 重新结账':'Close day 今日结账')+'</button>' +
     '<button class="mini-btn" id="closing-lock-now">Lock now 立即锁定</button>' +
     '</div><p style="color:var(--mut);font-size:12.5px;margin:10px 0 0">' +
-    '<span class="closing-lock-note">Closing PIN unlocked · auto-lock: ' +
-    closingTimeoutLabel()+' 结账已解锁 · 自动锁定：'+closingTimeoutLabel()+
-    '</span><br>Close day 时自动下载本地备份 '+
-    '7pm-bbq-backup-日期.json（菜单/订单/结账/设置，不含密码）。</p></div>';
+    '<span class="closing-lock-note">Closing PIN unlocked 结账已解锁 · Auto-lock 自动锁定: ' +
+    closingTimeoutLabel()+'</span><br>Close day downloads a local backup 今日结账时自动下载本地备份 '+
+    '7pm-bbq-backup-'+esc(closingDate)+'.json (menu, orders, closing, settings; no passwords 菜单订单结账设置，不含密码)。</p></div>';
   if(closingLoading && !closingOrders)
     return html+'<div class="skel" style="height:150px;margin-top:16px"></div>';
   html += '<div class="stat-grid">' +
@@ -5472,15 +5736,15 @@ function adminMenuHTML(){
     '<td>'+stockBadgeHTML(m)+'<br>'+stockAdjHTML(m)+'</td>' +
     '<td><label class="switch"><input type="checkbox" data-avail="'+m.id+'"'+
       (m.available?' checked':'')+'><i></i></label><br>'+
-      '<span style="font-size:12px;color:var(--mut)">'+(m.available?'在售':'售罄')+'</span></td>' +
-    '<td style="white-space:nowrap"><button class="mini-btn" data-edit="'+m.id+'">编辑</button> ' +
-    '<button class="mini-btn danger" data-del="'+m.id+'">删除</button></td></tr>').join('');
-  return '<div class="card"><h3 style="margin-top:0">新增 / 编辑菜品</h3>' +
+       '<div class="avail-label" style="font-size:12px;color:var(--mut)">'+(m.available?'Available 在售':'Sold out 售罄')+'</span></td>' +
+    '<td class="menu-actions"><button class="mini-btn" data-edit="'+m.id+'">Edit 编辑</button>' +
+    '<button class="mini-btn danger" data-del="'+m.id+'">Delete 删除</button></td></tr>').join('');
+  return '<div class="card"><h3 style="margin-top:0">Add / Edit dish 新增 / 编辑菜品</h3>' +
     '<input type="hidden" id="m-id">' +
     '<div class="form-grid">' +
-    '<div class="field"><label>菜名（中文）*</label><input id="m-name" placeholder="如：椰浆饭"></div>' +
+    '<div class="field"><label>Dish name (Chinese) 菜名（中文）*</label><input id="m-name" placeholder="如：椰浆饭"></div>' +
     '<div class="field"><label>English name 英文名（选填）</label><input id="m-name-en" placeholder="e.g. Nasi Lemak"></div>' +
-    '<div class="field"><label>价格（'+esc(CUR)+'）*</label><input id="m-price" type="number" step="0.10" min="0" placeholder="8.50"></div>' +
+    '<div class="field"><label>Price 价格（'+esc(CUR)+'）*</label><input id="m-price" type="number" step="0.10" min="0" placeholder="8.50"></div>' +
     '<div class="field" style="grid-column:1/-1"><label>Category 分类（点选）</label>' +
     '<input type="hidden" id="m-cat" value="'+esc(dishFormCategory)+'">' +
     '<div class="cat-tiles" id="m-cat-tiles">'+categoryTilesHTML()+'</div>' +
@@ -5498,7 +5762,7 @@ function adminMenuHTML(){
     '<button type="button" class="big-btn" id="new-cat-confirm" style="margin-top:14px">Add category 添加分类</button>' +
     '</div></div>' +
     '<input type="hidden" id="m-emoji">' +
-    '<div class="field"><label>排序（小在前）</label><input id="m-sort" type="number" value="0"></div>' +
+    '<div class="field"><label>Sort order 排序（小在前）</label><input id="m-sort" type="number" value="0"></div>' +
     '<div class="field" style="grid-column:1/-1"><label>Dish photo 商品图（选填，没图显示字母标）</label>' +
     '<div class="img-upload"><div class="img-preview" id="m-img-preview">7</div>' +
     '<div class="img-actions">' +
@@ -5509,7 +5773,7 @@ function adminMenuHTML(){
     '</div></div></div>' +
     '<div class="field" style="grid-column:1/-1"><label>Image URL 图片链接（选填）</label>' +
     '<input id="m-image-url" placeholder="https://..."></div>' +
-    '<div class="field"><label>描述</label><input id="m-desc" placeholder="一句话介绍"></div>' +
+    '<div class="field"><label>Description 描述</label><input id="m-desc" placeholder="一句话介绍"></div>' +
     '<div class="field"><label>Stock 库存（空=不限量）</label>'+
     '<input id="m-stock" type="number" min="0" step="1" placeholder="Unlimited 不限量"></div>' +
     '<div class="field"><label>Daily default 每日默认库存（空=无）</label>'+
@@ -5517,10 +5781,10 @@ function adminMenuHTML(){
     '<div class="field" style="grid-column:1/-1"><label>Toppings 加料（每道菜单独设置）</label>' +
     '<div id="m-toppings">'+toppingAdminRowsHTML()+'</div>' +
     '<button type="button" class="mini-btn" id="m-topping-add" style="margin-top:10px">+ Add topping 添加加料</button>' +
-    '<div style="color:var(--mut);font-size:12.5px;margin-top:7px">Name EN / 中文 / price RM / available. 英文名 / 中文名 / 价格 / 是否供应。</div></div>' +
-    '</div><button class="big-btn" id="m-save">保存菜品</button>' +
-    '<button class="ghost-btn" id="m-clear">清空表单（新增）</button></div>' +
-    '<div style="overflow-x:auto"><table class="menu-tbl"><tr><th></th><th>菜品</th><th>价格</th><th>Stock 库存</th><th>在售</th><th>操作</th></tr>'+
+    '<div style="color:var(--mut);font-size:12.5px;margin-top:7px">English name, Chinese name, price RM, available 英文名、中文名、价格、是否供应</div></div>' +
+    '</div><button class="big-btn" id="m-save">Save dish 保存菜品</button>' +
+    '<button class="ghost-btn" id="m-clear">Clear form 清空表单（新增）</button></div>' +
+    '<div style="overflow-x:auto"><table class="menu-tbl"><tr><th></th><th>Dish 菜品</th><th>Price 价格</th><th>Stock 库存</th><th>Available 在售</th><th>Actions 操作</th></tr>'+
     rows+'</table></div>';
 }
 function stockAdjHTML(m){
@@ -5542,9 +5806,9 @@ function adminInventoryHTML(){
     '<td>'+stockBadgeHTML(m)+'</td>' +
     '<td>'+stockAdjHTML(m)+'</td>' +
     '<td><span class="stock-set"><input type="number" min="0" step="1" data-stock-input="'+m.id+'" '+
-      'placeholder="'+(st===null?'Unlimited 不限量':st)+'" value="'+(st===null?'':st)+'">' +
+      'placeholder="'+(st===null?'∞':st)+'" value="'+(st===null?'':st)+'">' +
       '<button class="mini-btn" data-stock-set="'+m.id+'">Set 设置</button></span>'+
-      '<div style="font-size:11.5px;color:var(--mut);margin-top:3px">Empty = unlimited 空=不限量</div></td></tr>';
+      '<div style="font-size:11.5px;color:var(--mut);margin-top:3px">Empty means unlimited 空表示不限量</div></td></tr>';
   }).join('');
   return '<div class="card"><h3 style="margin-top:0">Inventory 库存</h3>' +
     '<p style="color:var(--mut);line-height:1.6;font-size:14px;margin:0">Stock counts down when an order is placed; '+
@@ -5565,14 +5829,13 @@ function adminInventoryHTML(){
 }
 function adminQRHTML(){
   const base = location.origin + location.pathname;
-  return '<div class="card no-print"><h3 style="margin-top:0">生成桌号二维码</h3>' +
-    '<p style="color:var(--mut);line-height:1.6">每桌一个码，打印出来贴桌上。顾客扫码直接进入对应桌号的菜单。<br>' +
-    '二维码指向：<b>'+esc(base)+'?table=桌号</b></p>' +
-    '<div class="form-grid"><div class="field"><label>桌子数量</label>' +
-    '<input id="qr-count" type="number" min="1" max="100" value="10"></div>' +
-    '<div class="field"><label>起始桌号</label><input id="qr-start" type="number" min="1" value="1"></div></div>' +
-    '<button class="big-btn" id="qr-gen">生成二维码</button>' +
-    '<button class="ghost-btn" id="qr-print">打印二维码页</button></div>' +
+  return '<div class="card no-print"><h3 style="margin-top:0">Table QR codes 生成桌号二维码</h3>' +
+    '<p style="color:var(--mut);line-height:1.6">One code per table. Print and stick on the table; customers scan to open that table menu. 每桌一个码，打印出来贴桌上，顾客扫码进入对应桌号菜单。</p>' +
+    '<div class="form-grid"><div class="field"><label>Number of tables 桌子数量</label>' +
+    '<input id="qr-count" type="number" min="1" max="14" value="14"></div>' +
+    '<div class="field"><label>Starting table 起始桌号</label><input id="qr-start" type="number" min="1" max="14" value="1"></div></div>' +
+    '<button class="big-btn" id="qr-gen">Generate QR codes 生成二维码</button>' +
+    '<button class="ghost-btn" id="qr-print">Print QR page 打印二维码页</button></div>' +
     '<div class="qr-grid" id="qr-grid"></div>';
 }
 function remarkAdminRowHTML(x,i,n){
@@ -5606,28 +5869,28 @@ function adminSettingsHTML(){
     'Kitchen 后厨：<b>' + esc(baseUrl + '?app=kitchen') + '</b><br>' +
     '用手机浏览器打开链接，点底部「Install 安装」即可装成独立 App；' +
     '后厨 App 打开就是锁定后厨屏，退出要 PIN。</p></div>' +
-    '<div class="card"><h3 style="margin-top:0">店铺设置</h3>' +
-    '<div class="field"><label>店名</label><input id="s-shop" value="'+esc(CFG.shopName)+'"></div>' +
-    '<button class="big-btn" id="s-shop-save">保存店名</button></div>' +
-    '<div class="card"><h3 style="margin-top:0">小票打印</h3>' +
+    '<div class="card"><h3 style="margin-top:0">Shop settings 店铺设置</h3>' +
+    '<div class="field"><label>Shop name 店名</label><input id="s-shop" value="'+esc(CFG.shopName)+'"></div>' +
+    '<button class="big-btn" id="s-shop-save">Save shop name 保存店名</button></div>' +
+    '<div class="card"><h3 style="margin-top:0">Receipt printing 小票打印</h3>' +
     '<p style="color:var(--mut);line-height:1.6;font-size:14px">每单打两张：<b>商家联</b>（厨房看菜）+ <b>客户联</b>（给顾客）。' +
     '热敏打印机需先装成系统打印机，打印时在弹窗里选它。</p>' +
-    '<div class="field"><label>纸宽</label><select id="s-rc-width">' +
+    '<div class="field"><label>Paper width 纸宽</label><select id="s-rc-width">' +
     '<option value="80"'+(rc.width===80?' selected':'')+'>80mm（常用）</option>' +
     '<option value="58"'+(rc.width===58?' selected':'')+'>58mm（小票机）</option></select></div>' +
-    '<div class="field"><label>店址（印在客户联，可留空）</label>' +
+    '<div class="field"><label>Address 店址（印在客户联，可留空）</label>' +
     '<input id="s-rc-address" placeholder="如：No. 12, Jalan SS2/24, PJ" value="'+esc(rc.address)+'"></div>' +
-    '<div class="field"><label>电话（印在客户联，可留空）</label>' +
+    '<div class="field"><label>Phone 电话（印在客户联，可留空）</label>' +
     '<input id="s-rc-phone" placeholder="如：012-345 6789" value="'+esc(rc.phone)+'"></div>' +
-    '<div class="field"><label>新订单自动打印</label>' +
+    '<div class="field"><label>Auto-print new orders 新订单自动打印</label>' +
     '<label class="switch"><input type="checkbox" id="s-rc-auto"'+(rc.autoPrint?' checked':'')+'><i></i></label>' +
     '<span style="font-size:13px;color:var(--mut);margin-left:10px">开：新单到自动弹打印（浏览器可能要求点一下确认；' +
     '想完全静默打印见 README 的 --kiosk-printing 说明）</span></div>' +
-    '<div class="field"><label>自动打印联次</label><select id="s-rc-auto-copies">' +
+    '<div class="field"><label>Auto-print copies 自动打印联次</label><select id="s-rc-auto-copies">' +
     '<option value="both"'+(rc.autoPrintCopies!=='merchant'?' selected':'')+'>商家联 + 客户联</option>' +
     '<option value="merchant"'+(rc.autoPrintCopies==='merchant'?' selected':'')+'>只商家联（后厨）</option></select></div>' +
-    '<button class="big-btn" id="s-rc-save">保存打印设置</button>' +
-    '<button class="ghost-btn" id="s-rc-test">打印测试小票（商家联+客户联）</button></div>' +
+    '<button class="big-btn" id="s-rc-save">Save print settings 保存打印设置</button>' +
+    '<button class="ghost-btn" id="s-rc-test">Print test receipt 打印测试小票（商家联+客户联）</button></div>' +
     '<div class="card"><h3 style="margin-top:0">Remark presets 备注选项</h3>' +
     '<p style="color:var(--mut);line-height:1.6;font-size:14px">顾客购物车里的备注按钮由商家控制：' +
     '可新增、编辑、删除、启用/停用和上下排序，保存后所有设备同步（正式模式存云端）。' +
@@ -5679,7 +5942,7 @@ function adminSettingsHTML(){
     '<button type="button" class="big-btn" id="s-alert-test">Test play 试听 + 震动</button></div>' +
     '<div class="card"><h3 style="margin-top:0">Local backup 本地备份</h3>' +
     '<p style="color:var(--mut);line-height:1.6;font-size:14px">每天 <b>Close day 今日结账</b> 时自动下载备份文件 ' +
-    '<b>7pm-bbq-backup-日期.json</b>（全部菜单含加料/库存/图片、全部订单、结账记录、店铺与小票设置；' +
+    '<b>7pm-bbq-backup-YYYY-MM-DD.json</b>（全部菜单含加料/库存/图片、全部订单、结账记录、店铺与小票设置；' +
     '<b>不含 PIN、密钥或密码</b>）。请把文件存到电脑/云盘。换设备或数据丢失时，用 Restore 恢复备份导入即可。' +
     '<br><b>Backup / Restore 需要结账专用 PIN</b>（结账已解锁期间不用重复输入）。</p>' +
     '<div style="display:flex;gap:8px;flex-wrap:wrap">'+backupButtonsHTML()+'</div></div>' +
@@ -5687,8 +5950,8 @@ function adminSettingsHTML(){
     'Closing PIN 结账专用 PIN</h3>' +
     '<p style="color:var(--mut);font-size:13.5px;line-height:1.65">' +
     (closingPinIsSet()
-      ? 'Status: <b>Set 已设置</b>. Entering Closing, exporting backup, and restoring backup ask for this PIN; auto-lock: ' +
-        closingTimeoutLabel()+'. 进入结账页、导出备份、恢复备份都需要此 PIN，自动锁定：'+closingTimeoutLabel()+'。'
+      ? 'Status 状态: <b>Set 已设置</b>. Entering Closing / backup / restore asks for this PIN 进入结账页、导出备份、恢复备份都需要此 PIN · Auto-lock 自动锁定: ' +
+        closingTimeoutLabel()+'.'
       : '<b>Warning: not set yet 尚未设置。</b> Closing and backup/restore will ask you to set it first. ' +
         '进入结账页或备份/恢复前会要求先设置。') +
     '<br>It must differ from the Admin PIN and is stored hashed on this device only. ' +
@@ -5726,23 +5989,23 @@ function adminSettingsHTML(){
     '<p style="color:var(--mut);font-size:13px;line-height:1.6">' +
     'Forgot it? Clearing this browser site data removes it (Admin PIN also resets). ' +
     '忘了：清除浏览器网站数据后可重设（后台 PIN 也会重置）。</p></div>' +
-    '<div class="card"><h3 style="margin-top:0">修改后台 PIN</h3>' +
-    '<div class="field"><label>新 PIN（4-8 位数字）</label>' +
+    '<div class="card"><h3 style="margin-top:0">Change Admin PIN 修改后台 PIN</h3>' +
+    '<div class="field"><label>New PIN 新 PIN（4-8 位数字）</label>' +
     '<input id="s-pin" type="password" inputmode="numeric" maxlength="8" placeholder="••••"></div>' +
-    '<button class="big-btn" id="s-pin-save">保存 PIN</button>' +
+    '<button class="big-btn" id="s-pin-save">Save PIN 保存 PIN</button>' +
     '<p style="color:var(--mut);font-size:13px;line-height:1.6">PIN 只存在这台设备的浏览器里，换设备要重新设。' +
     '忘了 PIN：清除浏览器网站数据后恢复默认 1234。</p></div>' +
-    '<div class="card"><h3 style="margin-top:0">后端连接（Supabase）</h3>' +
-    '<p style="color:var(--mut);line-height:1.6;font-size:14px">当前状态：<b>'+
-    (LIVE?'正式模式（已连接）':'演示模式（未连接）')+'</b><br>' +
+    '<div class="card"><h3 style="margin-top:0">Backend 后端连接（Supabase）</h3>' +
+    '<p style="color:var(--mut);line-height:1.6;font-size:14px">Current status 当前状态：<b>'+
+    (LIVE?'Live 正式模式（已连接）':'Demo 演示模式（未连接）')+'</b><br>' +
     '正式部署时把连接信息写进 config.js；这里填的只存在本机，方便先测试。' +
     '只能填 anon public key，<b>不要填 service_role key 或数据库密码</b>。</p>' +
     '<div class="field"><label>Project URL</label>' +
     '<input id="s-url" placeholder="https://xxxx.supabase.co" value="'+esc(conn.supabaseUrl||CFG.supabaseUrl||'')+'"></div>' +
     '<div class="field"><label>anon public key</label>' +
     '<input id="s-key" placeholder="eyJhbGciOi..." value="'+esc(conn.supabaseAnonKey||'')+'"></div>' +
-    '<button class="big-btn" id="s-conn-save">保存并切换到正式模式</button>' +
-    '<button class="ghost-btn" id="s-conn-clear">清除本机连接（回到演示模式）</button></div>';
+    '<button class="big-btn" id="s-conn-save">Save & switch to live 保存并切换到正式模式</button>' +
+    '<button class="ghost-btn" id="s-conn-clear">Clear local connection 清除本机连接（回到演示模式）</button></div>';
 }
 function setDishFormImage(url){
   dishFormImageUrl = safeImageUrl(url);
@@ -5794,7 +6057,7 @@ function bindDishImageField(){
     }catch(e){ toast(e.message||'图片上传失败'); fileInp.value=''; }
     dishImageUploading=false;
     const btn=document.getElementById('m-save');
-    if(btn){ btn.disabled=false; btn.textContent='保存菜品'; }
+    if(btn){ btn.disabled=false; btn.textContent='Save dish 保存菜品'; }
   };
 }
 function setDishFormCategory(cat,en,emoji){
@@ -5988,8 +6251,12 @@ function bindAdminTab(){
     const delta = b.hasAttribute('data-stock-inc') ? 1 : -1;
     const id = b.dataset.stockInc || b.dataset.stockDec;
     b.disabled=true;
-    try{ await DB.adjustStock(id,delta); }catch(e){ toast('库存调整失败：'+e.message); }
-    refreshAdmin(false);
+    try{ const n=await DB.adjustStock(id,delta);
+      const m=adminMenu.find(x=>String(x.id)===String(id));
+      if(m&&n!==null&&n!==undefined) m.stock=n;
+      else if(m&&stockOf(m)!==null) m.stock=Math.max(0,stockOf(m)+delta);
+    }catch(e){ toast('Stock failed 库存调整失败：'+e.message); }
+    await refreshAdmin(false,true);
   });
   main.querySelectorAll('[data-stock-set]').forEach(b=>b.onclick=async()=>{
     const m = adminMenu.find(x=>String(x.id)===String(b.dataset.stockSet));
@@ -5997,9 +6264,10 @@ function bindAdminTab(){
     if(!m || !inp) return;
     b.disabled=true;
     try{ await DB.saveMenuItem(Object.assign({},m,{stock:parseStockInput(inp.value)}));
+      m.stock=parseStockInput(inp.value);
       toast('Stock updated 库存已更新：'+(dishEn(m)||m.name)); }
-    catch(e){ toast('库存保存失败：'+e.message); }
-    refreshAdmin(false);
+    catch(e){ toast('Stock failed 库存保存失败：'+e.message); }
+    await refreshAdmin(false,true);
   });
 
   main.querySelectorAll('[data-paid-toggle]').forEach(b=>b.onclick=async()=>{
@@ -6231,9 +6499,17 @@ function bindAdminTab(){
     main.querySelectorAll('[data-avail]').forEach(cb=>cb.onchange=async()=>{
       const m = adminMenu.find(x=>String(x.id)===String(cb.dataset.avail));
       if(!m) return;
+      const prev=m.available;
+      m.available=cb.checked;
+      const label=cb.closest('td')&&cb.closest('td').querySelector('.avail-label');
+      if(label) label.textContent=cb.checked?'Available 在售':'Sold out 售罄';
       try{ await DB.saveMenuItem(Object.assign({},m,{available:cb.checked}));
-        toast(m.name+(cb.checked?' 已上架':' 已设为售罄')); }
-      catch(e){ toast('操作失败：'+e.message); }
+        toast((dishEn(m)||m.name)+(cb.checked?' listed 已上架':' sold out 已设为售罄')); }
+      catch(e){
+        m.available=prev; cb.checked=prev;
+        if(label) label.textContent=prev?'Available 在售':'Sold out 售罄';
+        toast('Action failed 操作失败：'+e.message);
+      }
       refreshAdmin(false);
     });
     main.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>{
@@ -6254,8 +6530,8 @@ function bindAdminTab(){
       dishFormToppings=normalizeToppings(m.toppings);
       const topBox=document.getElementById('m-toppings');
       if(topBox){ topBox.innerHTML=toppingAdminRowsHTML(); bindToppingAdmin(); }
-      window.scrollTo({top:0,behavior:'smooth'});
-      toast('正在编辑：'+m.name);
+      window.scrollTo({top:0,behavior:'auto'});
+      toast('Editing 正在编辑：'+m.name);
     });
     main.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{
       const m = adminMenu.find(x=>String(x.id)===String(b.dataset.del));
@@ -6264,6 +6540,11 @@ function bindAdminTab(){
       catch(e){ toast('删除失败：'+e.message); }
       refreshAdmin(false);
     });
+    const priceInp=document.getElementById('m-price');
+    if(priceInp) priceInp.onchange=()=>{
+      if(priceInp.value!=='') priceInp.value=priceInputValue(priceInp.value); };
+    main.querySelectorAll('[data-top-field="price"]').forEach(inp=>{
+      inp.onchange=()=>{ if(inp.value!=='') inp.value=priceInputValue(inp.value); }; });
     document.getElementById('m-clear').onclick=()=>{
       ['m-id','m-name','m-name-en','m-price','m-emoji','m-desc','m-stock','m-default-stock']
         .forEach(id=>document.getElementById(id).value='');
@@ -6538,7 +6819,14 @@ function bindAdminTab(){
         toast('Admin PIN must differ from Closing PIN 后台 PIN 不能和结账 PIN 相同');
         return;
       }
-      localStorage.setItem('qr_pin',pinHash(v)); toast('PIN 已修改，下次进后台用新 PIN');
+      if(LIVE&&merchantToken()){
+        const rpc=await merchantRpc('merchant_change_pin',{p_new_pin:v});
+        if(!rpc.missing&&rpc.data!==true){
+          toast('Server PIN change failed 服务器 PIN 修改失败'); return;
+        }
+      }
+      localStorage.setItem('qr_pin',pinHash(v));
+      toast('PIN changed PIN 已修改，下次进后台用新 PIN');
     };
     document.getElementById('s-conn-save').onclick=()=>{
       const url=document.getElementById('s-url').value.trim().replace(/\/$/,'');
