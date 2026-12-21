@@ -1,0 +1,1398 @@
+-- ============================================================
+-- 扫码点餐 · Supabase 数据库脚本
+-- 用法：Supabase 控制台 → SQL Editor → New query → 粘贴全部 → Run
+-- 可重复执行（幂等）：表/策略已存在时不会报错重建。
+-- ============================================================
+
+create extension if not exists pgcrypto;
+
+-- ---------- 菜单 ----------
+create table if not exists public.menu_items (
+  id          uuid primary key default gen_random_uuid(),
+  name        text not null,
+  name_en     text not null default '',
+  price       numeric(10,2) not null default 0,
+  category    text not null default '主食',
+  category_en text not null default '',
+  category_emoji text not null default '',
+  description text not null default '',
+  emoji       text not null default '🍽️',
+  available   boolean not null default true,
+  sort_order  int not null default 0,
+  image_url   text not null default '',
+  stock       int check (stock is null or stock >= 0),
+  default_stock int check (default_stock is null or default_stock >= 0),
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+
+-- ---------- 订单 ----------
+-- status: pending 待接单 / cooking 制作中 / done 已完成 / cancelled 已取消
+create table if not exists public.orders (
+  id            uuid primary key default gen_random_uuid(),
+  table_no      text not null,
+  total         numeric(10,2) not null default 0,
+  status        text not null default 'pending'
+                check (status in ('pending','cooking','done','cancelled')),
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now()
+);
+
+-- ---------- 订单明细 ----------
+create table if not exists public.order_items (
+  id         uuid primary key default gen_random_uuid(),
+  order_id   uuid not null references public.orders(id) on delete cascade,
+  menu_item_id uuid references public.menu_items(id) on delete set null,
+  name       text not null,
+  name_en    text not null default '',
+  price      numeric(10,2) not null default 0,
+  qty        int not null default 1 check (qty > 0),
+  remark     text not null default '',
+  created_at timestamptz not null default now()
+);
+
+-- 已部署的旧库补列（幂等）
+alter table public.menu_items  add column if not exists name_en text not null default '';
+alter table public.order_items add column if not exists name_en text not null default '';
+alter table public.menu_items add column if not exists stock int check (stock is null or stock >= 0);
+alter table public.menu_items add column if not exists default_stock int check (default_stock is null or default_stock >= 0);
+
+create index if not exists idx_orders_status_created on public.orders (status, created_at desc);
+create index if not exists idx_orders_table on public.orders (table_no, created_at desc);
+create index if not exists idx_order_items_order on public.order_items (order_id);
+create index if not exists idx_menu_sort on public.menu_items (category, sort_order);
+
+-- ---------- updated_at 自动更新 ----------
+create or replace function public.set_updated_at()
+returns trigger language plpgsql as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_menu_updated on public.menu_items;
+create trigger trg_menu_updated before update on public.menu_items
+  for each row execute function public.set_updated_at();
+
+drop trigger if exists trg_orders_updated on public.orders;
+create trigger trg_orders_updated before update on public.orders
+  for each row execute function public.set_updated_at();
+
+-- ---------- 行级安全（RLS） ----------
+-- v1 说明：顾客和商家都通过 anon key 访问，靠前端 PIN 挡商家后台。
+-- 这意味着懂技术的人理论上能绕过 PIN 直接改订单/菜单。
+-- 小店试用可接受；正式长期使用建议 v2 接 Supabase Auth，
+-- 只给登录的商家账号开放 update/delete 策略。
+alter table public.menu_items   enable row level security;
+alter table public.orders       enable row level security;
+alter table public.order_items  enable row level security;
+
+-- 菜单：所有人可读；anon 可增删改（商家后台 v1 用）
+drop policy if exists menu_select on public.menu_items;
+create policy menu_select on public.menu_items for select using (true);
+drop policy if exists menu_insert on public.menu_items;
+create policy menu_insert on public.menu_items for insert with check (true);
+drop policy if exists menu_update on public.menu_items;
+create policy menu_update on public.menu_items for update using (true) with check (true);
+drop policy if exists menu_delete on public.menu_items;
+create policy menu_delete on public.menu_items for delete using (true);
+
+-- 订单：可下单、可按 id 查自己订单（前端只查自己的 id）、商家可改状态
+drop policy if exists orders_select on public.orders;
+create policy orders_select on public.orders for select using (true);
+drop policy if exists orders_insert on public.orders;
+create policy orders_insert on public.orders for insert with check (true);
+drop policy if exists orders_update on public.orders;
+create policy orders_update on public.orders for update using (true) with check (true);
+drop policy if exists orders_delete on public.orders;
+create policy orders_delete on public.orders for delete using (true);
+
+-- 明细：随订单读写
+drop policy if exists items_select on public.order_items;
+create policy items_select on public.order_items for select using (true);
+drop policy if exists items_insert on public.order_items;
+create policy items_insert on public.order_items for insert with check (true);
+drop policy if exists items_update on public.order_items;
+create policy items_update on public.order_items for update using (true) with check (true);
+drop policy if exists items_delete on public.order_items;
+create policy items_delete on public.order_items for delete using (true);
+
+
+-- ---------- Realtime（实时推送新订单/状态变化） ----------
+do $$
+declare t text;
+begin
+  foreach t in array array['menu_items','orders','order_items'] loop
+    if not exists (select 1 from pg_publication_tables
+                   where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
+      execute format('alter publication supabase_realtime add table public.%I', t);
+    end if;
+  end loop;
+end $$;
+
+-- ---------- 示例菜单 7PM BBQ 烧烤串（只在菜单为空时插入，重复执行不会重复加；不会覆盖已上线的商家菜单） ----------
+insert into public.menu_items (name, name_en, price, category, description, emoji, sort_order, stock, default_stock)
+select * from (values
+  ('羊肉串', 'Lamb Skewers', 5.90, '烤串', '孜然辣椒，炭火现烤', '🍢', 1, 50, 50),
+  ('牛肉串', 'Beef Skewers', 5.50, '烤串', '嫩牛肉，黑胡椒孜然', '🍢', 2, 40, 40),
+  ('鸡肉串', 'Chicken Skewers', 3.50, '烤串', '鸡腿肉，蜜汁微辣', '🍢', 3, 60, 60),
+  ('五花肉串', 'Pork Belly Skewers', 4.50, '烤串', '肥瘦相间，焦香流油', '🥓', 4, 40, 40),
+  ('烤鸡翅', 'Chicken Wings', 8.90, '烧烤', '奥尔良风味，外焦里嫩', '🍗', 1, 30, 30),
+  ('烤韭菜', 'Grilled Chives', 6.90, '烧烤', '蒜蓉孜然，配啤酒一绝', '🌿', 2, 20, 20),
+  ('烤香菇', 'Grilled Mushroom', 5.90, '烧烤', '蒜蓉黄油烤香菇', '🍄', 3, 20, 20),
+  ('烤玉米', 'Grilled Corn', 6.90, '烧烤', '黄油蜂蜜烤玉米', '🌽', 4, 20, 20),
+  ('烤茄子', 'Grilled Eggplant', 9.90, '烧烤', '蒜蓉粉丝烤茄子', '🍆', 5, 3, 15),
+  ('烤馒头', 'Grilled Mantou', 4.90, '烧烤', '炼乳烤馒头片', '🍞', 6, 20, 20),
+  ('炒饭', 'Fried Rice', 12.90, '主食', '扬州炒饭，虾仁鸡蛋', '🍚', 1, 30, 30),
+  ('啤酒', 'Beer', 15.90, '饮品', '冰镇啤酒，BBQ 必备', '🍺', 1, 48, 48),
+  ('汽水', 'Soft Drink', 3.50, '饮品', '可乐 / 雪碧 / 芬达', '🥤', 2, null, null),
+  ('柠檬茶', 'Iced Lemon Tea', 5.90, '饮品', '手打柠檬茶，少甜可选', '🍋', 3, null, null)
+) as seed(name, name_en, price, category, description, emoji, sort_order, stock, default_stock)
+where not exists (select 1 from public.menu_items);
+
+-- 已部署库：给现有 14 道示例菜补英文名（幂等，可重复执行；只补空的，不覆盖商家改过的）
+update public.menu_items m set name_en = v.name_en
+from (values
+  ('椰浆饭','Nasi Lemak'),('炒粿条','Char Kway Teow'),('肉骨茶','Bak Kut Teh'),
+  ('海南鸡饭','Hainanese Chicken Rice'),('咖喱面','Curry Mee'),('福建面','Hokkien Mee'),
+  ('沙爹（10串）','Satay (10 skewers)'),('咖喱角（3个）','Curry Puff (3 pcs)'),
+  ('咖椰吐司套餐','Kaya Toast Set'),('罗惹','Rojak'),('拉茶','Teh Tarik'),
+  ('美禄冰','Iced Milo'),('酸柑酸梅水','Calamansi Sour Plum'),('煎蕊','Cendol')
+) as v(name, name_en)
+where m.name = v.name and (m.name_en is null or m.name_en = '');
+
+update public.order_items oi set name_en = v.name_en
+from (values
+  ('椰浆饭','Nasi Lemak'),('炒粿条','Char Kway Teow'),('肉骨茶','Bak Kut Teh'),
+  ('海南鸡饭','Hainanese Chicken Rice'),('咖喱面','Curry Mee'),('福建面','Hokkien Mee'),
+  ('沙爹（10串）','Satay (10 skewers)'),('咖喱角（3个）','Curry Puff (3 pcs)'),
+  ('咖椰吐司套餐','Kaya Toast Set'),('罗惹','Rojak'),('拉茶','Teh Tarik'),
+  ('美禄冰','Iced Milo'),('酸柑酸梅水','Calamansi Sour Plum'),('煎蕊','Cendol')
+) as v(name, name_en)
+where oi.name = v.name and (oi.name_en is null or oi.name_en = '');
+
+-- 完成。回到 Table Editor 应能看到 menu_items / orders / order_items 三张表，
+-- menu_items 里有 14 道示例菜（新装才有）。
+
+-- ---------- 表权限（新项目默认不给 anon 授权，必须显式 GRANT） ----------
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on public.menu_items, public.orders, public.order_items to anon, authenticated;
+
+-- ============================================================
+-- 库存 Inventory（商家库存功能）
+-- stock: 当前库存，NULL = 不限量；default_stock: 每日默认库存（今日重置用）
+-- 上线顺序：先跑本段 SQL，再部署带库存的新版 index.html
+-- （新版下单走 place_order RPC、取消走 cancel_order RPC、存菜写 stock 列）
+-- ============================================================
+alter table public.menu_items add column if not exists stock int check (stock is null or stock >= 0);
+alter table public.menu_items add column if not exists default_stock int check (default_stock is null or default_stock >= 0);
+
+-- 下单：查库存 + 扣库存 + 建订单/明细，同一事务；库存不够整单回滚并报错 SOLD_OUT:<英文名>|<中文名>
+create or replace function public.place_order(p_table_no text, p_total numeric, p_items jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  r record;
+  m public.menu_items;
+  v_order public.orders;
+begin
+  if p_items is null or jsonb_array_length(p_items) = 0 then
+    raise exception 'EMPTY_ORDER';
+  end if;
+  -- 按菜汇总数量并逐行锁定，避免并发超卖
+  for r in
+    select (e->>'menu_item_id') as mid, sum((e->>'qty')::int) as qty
+    from jsonb_array_elements(p_items) e
+    group by 1
+    order by 1
+  loop
+    if r.mid is null or r.mid !~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' then
+      continue;
+    end if;
+    select * into m from public.menu_items where id = r.mid::uuid for update;
+    if not found then
+      continue;
+    end if;
+    if not m.available or (m.stock is not null and m.stock < r.qty) then
+      raise exception 'SOLD_OUT:%|%', coalesce(nullif(m.name_en,''), m.name), m.name;
+    end if;
+    if m.stock is not null then
+      update public.menu_items set stock = stock - r.qty where id = m.id;
+    end if;
+  end loop;
+  insert into public.orders (table_no, total, status)
+  values (p_table_no, p_total, 'pending')
+  returning * into v_order;
+  insert into public.order_items (order_id, menu_item_id, name, name_en, price, qty, remark)
+  select v_order.id,
+         case when (e->>'menu_item_id') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+              then (e->>'menu_item_id')::uuid else null end,
+         e->>'name', coalesce(e->>'name_en',''),
+         (e->>'price')::numeric, (e->>'qty')::int, coalesce(e->>'remark','')
+  from jsonb_array_elements(p_items) e;
+  return to_jsonb(v_order);
+end;
+$$;
+
+-- 取消订单：状态翻转成功才补回库存（重复取消不会重复补）；完成/制作中不补
+create or replace function public.cancel_order(p_order_id uuid)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_id uuid;
+begin
+  update public.orders set status = 'cancelled'
+  where id = p_order_id and status <> 'cancelled'
+  returning id into v_id;
+  if v_id is null then
+    return false;
+  end if;
+  update public.menu_items m
+  set stock = m.stock + agg.qty
+  from (select menu_item_id, sum(qty) as qty
+        from public.order_items
+        where order_id = p_order_id and menu_item_id is not null
+        group by menu_item_id) agg
+  where m.id = agg.menu_item_id and m.stock is not null;
+  return true;
+end;
+$$;
+
+-- 商家快速 +/- 调整库存（不限量的菜返回 NULL，不动）
+create or replace function public.adjust_stock(p_id uuid, p_delta int)
+returns int
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare v_stock int;
+begin
+  update public.menu_items
+  set stock = greatest(0, stock + p_delta)
+  where id = p_id and stock is not null
+  returning stock into v_stock;
+  return v_stock;
+end;
+$$;
+
+-- 一键补满：只动有库存数/每日默认的菜，不限量保持不限量；返回更新道数
+create or replace function public.restock_all(p_qty int)
+returns int
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare v_n int;
+begin
+  update public.menu_items
+  set stock = greatest(0, p_qty)
+  where stock is not null or default_stock is not null;
+  get diagnostics v_n = row_count;
+  return v_n;
+end;
+$$;
+
+-- 今日库存重置：stock = default_stock（只动设了每日默认的菜）；返回更新道数
+create or replace function public.reset_daily_stock()
+returns int
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare v_n int;
+begin
+  update public.menu_items
+  set stock = default_stock
+  where default_stock is not null;
+  get diagnostics v_n = row_count;
+  return v_n;
+end;
+$$;
+
+grant execute on function public.place_order(text, numeric, jsonb) to anon, authenticated;
+grant execute on function public.cancel_order(uuid) to anon, authenticated;
+grant execute on function public.adjust_stock(uuid, int) to anon, authenticated;
+grant execute on function public.restock_all(int) to anon, authenticated;
+grant execute on function public.reset_daily_stock() to anon, authenticated;
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on public.menu_items, public.orders, public.order_items to anon, authenticated;
+
+-- ============================================================
+-- 商品图 Dish photos（商家上传商品图）
+-- menu_items.image_url 存公开图片链接；图片文件放 Supabase Storage
+-- 公开桶 menu-images（前端上传前已压到最长边 800px JPEG）。
+-- 上线顺序：先跑本段 SQL，再部署带商品图的新版 index.html
+-- （新版存菜会写 image_url 列、上传走 menu-images 桶）。
+-- v1 轻安全说明：与全站一致，anon 可上传/替换/删除桶内图片，
+-- 靠前端 PIN 挡商家后台；懂技术的人理论上能往桶里传图。
+-- 桶已限制单文件 5MB + 只收图片类型。长期正式使用建议 v2 接
+-- Supabase Auth，只给登录商家开放写策略。
+-- ============================================================
+alter table public.menu_items add column if not exists image_url text not null default '';
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('menu-images', 'menu-images', true, 5242880,
+        array['image/jpeg','image/png','image/webp','image/gif'])
+on conflict (id) do update
+  set public = true,
+      file_size_limit = 5242880,
+      allowed_mime_types = array['image/jpeg','image/png','image/webp','image/gif'];
+
+drop policy if exists menu_images_public_read on storage.objects;
+create policy menu_images_public_read on storage.objects
+  for select to public
+  using (bucket_id = 'menu-images');
+
+drop policy if exists menu_images_anon_insert on storage.objects;
+create policy menu_images_anon_insert on storage.objects
+  for insert to anon, authenticated
+  with check (bucket_id = 'menu-images');
+
+drop policy if exists menu_images_anon_update on storage.objects;
+create policy menu_images_anon_update on storage.objects
+  for update to anon, authenticated
+  using (bucket_id = 'menu-images')
+  with check (bucket_id = 'menu-images');
+
+drop policy if exists menu_images_anon_delete on storage.objects;
+create policy menu_images_anon_delete on storage.objects
+  for delete to anon, authenticated
+  using (bucket_id = 'menu-images');
+
+-- ============================================================
+-- 视觉分类 Visual categories（商家加菜时点选分类图标）
+-- category 仍存原分类名（兼容旧数据）；category_en/category_emoji
+-- 存自定义分类的英文名和图标，顾客端分类 pill 显示对应图标。
+-- 上线顺序：先跑本段 SQL，再部署新版 index.html。
+-- ============================================================
+alter table public.menu_items add column if not exists category_en text not null default '';
+alter table public.menu_items add column if not exists category_emoji text not null default '';
+
+-- ============================================================
+-- Closing 结账统计（商家每日结账）
+-- orders.paid_method: '' 未付 / cash 现金 / duitnow / tng，
+-- 商家在订单卡手动标记（柜台付款）。place_order 不用改，新单默认 ''。
+-- daily_closings: 每日结账快照，一天一行，重复结账覆盖更新。
+-- 上线顺序：先跑本段 SQL，再部署带 Closing 的新版 index.html。
+-- ============================================================
+alter table public.orders add column if not exists paid_method text not null default ''
+  check (paid_method in ('','cash','duitnow','tng'));
+
+create table if not exists public.daily_closings (
+  id            uuid primary key default gen_random_uuid(),
+  business_date date not null unique,
+  totals        jsonb not null default '{}'::jsonb,
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now()
+);
+
+drop trigger if exists trg_daily_closings_updated on public.daily_closings;
+create trigger trg_daily_closings_updated before update on public.daily_closings
+  for each row execute function public.set_updated_at();
+
+alter table public.daily_closings enable row level security;
+
+drop policy if exists "daily_closings anon read"   on public.daily_closings;
+drop policy if exists "daily_closings anon insert" on public.daily_closings;
+drop policy if exists "daily_closings anon update" on public.daily_closings;
+drop policy if exists "daily_closings anon delete" on public.daily_closings;
+create policy "daily_closings anon read"   on public.daily_closings
+  for select to anon, authenticated using (true);
+create policy "daily_closings anon insert" on public.daily_closings
+  for insert to anon, authenticated with check (true);
+create policy "daily_closings anon update" on public.daily_closings
+  for update to anon, authenticated using (true) with check (true);
+create policy "daily_closings anon delete" on public.daily_closings
+  for delete to anon, authenticated using (true);
+
+grant select, insert, update, delete on public.daily_closings to anon, authenticated;
+
+-- ============================================================
+-- 顾客取消订单 Customer cancel order
+-- 顾客只能取消 pending（待接单）；商家取消仍可取消任何非 cancelled 订单。
+-- 状态翻转成功才补库存，因此与商家接单竞态时只有一个操作成功，
+-- 重复取消也不会重复补库存。上线顺序：先跑本段 SQL，再部署新版 index.html。
+-- ============================================================
+drop function if exists public.cancel_order(uuid);
+
+create or replace function public.cancel_order(
+  p_order_id uuid,
+  p_from_customer boolean default false
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_id uuid;
+begin
+  update public.orders
+  set status = 'cancelled'
+  where id = p_order_id
+    and status <> 'cancelled'
+    and (not coalesce(p_from_customer, false) or status = 'pending')
+  returning id into v_id;
+
+  if v_id is null then
+    return false;
+  end if;
+
+  update public.menu_items m
+  set stock = m.stock + agg.qty
+  from (
+    select menu_item_id, sum(qty) as qty
+    from public.order_items
+    where order_id = p_order_id
+      and menu_item_id is not null
+    group by menu_item_id
+  ) agg
+  where m.id = agg.menu_item_id
+    and m.stock is not null;
+
+  return true;
+end;
+$$;
+
+grant execute on function public.cancel_order(uuid, boolean)
+  to anon, authenticated;
+
+-- ============================================================
+-- 顾客修改订单 Customer modify order
+-- 仅 pending 可改；同一事务校验新数量、补回旧库存、扣新库存、替换明细。
+-- 与商家接单竞态时行锁保证只有一个成功；库存不足整单回滚并报 SOLD_OUT。
+-- 上线顺序：先跑本段 SQL，再部署新版 index.html。
+-- ============================================================
+alter table public.orders
+  add column if not exists modified_at timestamptz;
+
+create or replace function public.modify_order(
+  p_order_id uuid,
+  p_items jsonb,
+  p_total numeric
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_order public.orders;
+  r record;
+  m public.menu_items;
+  v_old_qty int;
+begin
+  if p_items is null or jsonb_array_length(p_items) = 0 then
+    raise exception 'EMPTY_ORDER';
+  end if;
+
+  select * into v_order
+  from public.orders
+  where id = p_order_id
+  for update;
+
+  if not found or v_order.status <> 'pending' then
+    return null;
+  end if;
+
+  -- 先校验所有新增/增加数量；有效库存 = 当前库存 + 本单原数量
+  for r in
+    select (e->>'menu_item_id') as mid, sum((e->>'qty')::int) as qty
+    from jsonb_array_elements(p_items) e
+    where (e->>'menu_item_id') ~
+      '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+    group by 1
+    order by 1
+  loop
+    if r.qty <= 0 then
+      raise exception 'EMPTY_ORDER';
+    end if;
+
+    select * into m
+    from public.menu_items
+    where id = r.mid::uuid
+    for update;
+
+    if not found then
+      continue;
+    end if;
+
+    select coalesce(sum(qty), 0) into v_old_qty
+    from public.order_items
+    where order_id = p_order_id and menu_item_id = r.mid::uuid;
+
+    if (not m.available and r.qty > v_old_qty)
+       or (m.stock is not null and r.qty > m.stock + v_old_qty) then
+      raise exception 'SOLD_OUT:%|%',
+        coalesce(nullif(m.name_en, ''), m.name), m.name;
+    end if;
+  end loop;
+
+  -- 补回旧库存
+  update public.menu_items m
+  set stock = m.stock + agg.qty
+  from (
+    select menu_item_id, sum(qty) as qty
+    from public.order_items
+    where order_id = p_order_id and menu_item_id is not null
+    group by menu_item_id
+  ) agg
+  where m.id = agg.menu_item_id and m.stock is not null;
+
+  -- 扣新库存
+  update public.menu_items m
+  set stock = m.stock - agg.qty
+  from (
+    select (e->>'menu_item_id')::uuid as menu_item_id,
+           sum((e->>'qty')::int) as qty
+    from jsonb_array_elements(p_items) e
+    where (e->>'menu_item_id') ~
+      '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+    group by 1
+  ) agg
+  where m.id = agg.menu_item_id and m.stock is not null;
+
+  delete from public.order_items where order_id = p_order_id;
+
+  insert into public.order_items
+    (order_id, menu_item_id, name, name_en, price, qty, remark)
+  select
+    p_order_id,
+    case when (e->>'menu_item_id') ~
+      '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+      then (e->>'menu_item_id')::uuid else null end,
+    e->>'name',
+    coalesce(e->>'name_en', ''),
+    (e->>'price')::numeric,
+    (e->>'qty')::int,
+    coalesce(e->>'remark', '')
+  from jsonb_array_elements(p_items) e
+  where (e->>'qty')::int > 0;
+
+  update public.orders
+  set total = p_total, modified_at = now()
+  where id = p_order_id
+  returning * into v_order;
+
+  return to_jsonb(v_order);
+end;
+$$;
+
+grant execute on function public.modify_order(uuid, jsonb, numeric)
+  to anon, authenticated;
+
+-- ============================================================
+-- 付款简化 Paid / Unpaid（不再区分 Cash/DuitNow/TNG）
+-- paid=true 已付款；旧 paid_method 非空订单迁移为 paid=true。
+-- 前端仍兼容读取 paid_method，写入时同步 paid_method='cash'/'' 作旧版兜底。
+-- 上线顺序：先跑本段 SQL，再部署新版 index.html。
+-- ============================================================
+alter table public.orders
+  add column if not exists paid boolean not null default false;
+
+update public.orders
+set paid = true
+where paid_method is not null and paid_method <> '' and paid = false;
+
+
+-- ============================================================
+-- 加料 Toppings / add-ons
+-- menu_items.toppings: 商家给每道菜设置的加料列表
+--   [{"id":"cheese","name":"芝士","name_en":"Cheese","price":2,"available":true}]
+-- order_items.toppings: 下单时快照（含每份数量 qty），price 为含加料单价。
+-- 上线顺序：先跑本段 SQL，再部署新版 index.html。
+-- ============================================================
+alter table public.menu_items
+  add column if not exists toppings jsonb not null default '[]'::jsonb;
+alter table public.order_items
+  add column if not exists toppings jsonb not null default '[]'::jsonb;
+
+create or replace function public.place_order(p_table_no text, p_total numeric, p_items jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  r record;
+  m public.menu_items;
+  v_order public.orders;
+begin
+  if p_items is null or jsonb_array_length(p_items) = 0 then
+    raise exception 'EMPTY_ORDER';
+  end if;
+  -- 按菜汇总数量并逐行锁定，避免并发超卖
+  for r in
+    select (e->>'menu_item_id') as mid, sum((e->>'qty')::int) as qty
+    from jsonb_array_elements(p_items) e
+    group by 1
+    order by 1
+  loop
+    if r.mid is null or r.mid !~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' then
+      continue;
+    end if;
+    select * into m from public.menu_items where id = r.mid::uuid for update;
+    if not found then
+      continue;
+    end if;
+    if not m.available or (m.stock is not null and m.stock < r.qty) then
+      raise exception 'SOLD_OUT:%|%', coalesce(nullif(m.name_en,''), m.name), m.name;
+    end if;
+    if m.stock is not null then
+      update public.menu_items set stock = stock - r.qty where id = m.id;
+    end if;
+  end loop;
+  insert into public.orders (table_no, total, status)
+  values (p_table_no, p_total, 'pending')
+  returning * into v_order;
+  insert into public.order_items (order_id, menu_item_id, name, name_en, price, qty, remark, toppings)
+  select v_order.id,
+         case when (e->>'menu_item_id') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+              then (e->>'menu_item_id')::uuid else null end,
+         e->>'name', coalesce(e->>'name_en',''),
+         (e->>'price')::numeric, (e->>'qty')::int, coalesce(e->>'remark',''),
+         coalesce(e->'toppings','[]'::jsonb)
+  from jsonb_array_elements(p_items) e;
+  return to_jsonb(v_order);
+end;
+$$;
+
+grant execute on function public.place_order(text, numeric, jsonb)
+  to anon, authenticated;
+
+create or replace function public.modify_order(
+  p_order_id uuid,
+  p_items jsonb,
+  p_total numeric
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_order public.orders;
+  r record;
+  m public.menu_items;
+  v_old_qty int;
+begin
+  if p_items is null or jsonb_array_length(p_items) = 0 then
+    raise exception 'EMPTY_ORDER';
+  end if;
+
+  select * into v_order
+  from public.orders
+  where id = p_order_id
+  for update;
+
+  if not found or v_order.status <> 'pending' then
+    return null;
+  end if;
+
+  -- 先校验所有新增/增加数量；有效库存 = 当前库存 + 本单原数量
+  for r in
+    select (e->>'menu_item_id') as mid, sum((e->>'qty')::int) as qty
+    from jsonb_array_elements(p_items) e
+    where (e->>'menu_item_id') ~
+      '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+    group by 1
+    order by 1
+  loop
+    if r.qty <= 0 then
+      raise exception 'EMPTY_ORDER';
+    end if;
+
+    select * into m
+    from public.menu_items
+    where id = r.mid::uuid
+    for update;
+
+    if not found then
+      continue;
+    end if;
+
+    select coalesce(sum(qty), 0) into v_old_qty
+    from public.order_items
+    where order_id = p_order_id and menu_item_id = r.mid::uuid;
+
+    if (not m.available and r.qty > v_old_qty)
+       or (m.stock is not null and r.qty > m.stock + v_old_qty) then
+      raise exception 'SOLD_OUT:%|%',
+        coalesce(nullif(m.name_en, ''), m.name), m.name;
+    end if;
+  end loop;
+
+  -- 补回旧库存
+  update public.menu_items m
+  set stock = m.stock + agg.qty
+  from (
+    select menu_item_id, sum(qty) as qty
+    from public.order_items
+    where order_id = p_order_id and menu_item_id is not null
+    group by menu_item_id
+  ) agg
+  where m.id = agg.menu_item_id and m.stock is not null;
+
+  -- 扣新库存
+  update public.menu_items m
+  set stock = m.stock - agg.qty
+  from (
+    select (e->>'menu_item_id')::uuid as menu_item_id,
+           sum((e->>'qty')::int) as qty
+    from jsonb_array_elements(p_items) e
+    where (e->>'menu_item_id') ~
+      '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+    group by 1
+  ) agg
+  where m.id = agg.menu_item_id and m.stock is not null;
+
+  delete from public.order_items where order_id = p_order_id;
+
+  insert into public.order_items
+    (order_id, menu_item_id, name, name_en, price, qty, remark, toppings)
+  select
+    p_order_id,
+    case when (e->>'menu_item_id') ~
+      '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+      then (e->>'menu_item_id')::uuid else null end,
+    e->>'name',
+    coalesce(e->>'name_en', ''),
+    (e->>'price')::numeric,
+    (e->>'qty')::int,
+    coalesce(e->>'remark', ''),
+    coalesce(e->'toppings', '[]'::jsonb)
+  from jsonb_array_elements(p_items) e
+  where (e->>'qty')::int > 0;
+
+  update public.orders
+  set total = p_total, modified_at = now()
+  where id = p_order_id
+  returning * into v_order;
+
+  return to_jsonb(v_order);
+end;
+$$;
+
+grant execute on function public.modify_order(uuid, jsonb, numeric)
+  to anon, authenticated;
+
+-- ============================================================
+-- 商家备注选项 Remark presets（shop_settings key-value，全设备同步）
+-- key='remark_presets'，value={presets:[{id,name,name_en,enabled}],allow_custom:bool}
+-- 上线顺序：先跑本段 SQL，再部署新版 index.html（未跑时前端回退本机 localStorage）。
+-- ============================================================
+create table if not exists public.shop_settings (
+  key        text primary key,
+  value      jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+drop trigger if exists trg_shop_settings_updated on public.shop_settings;
+create trigger trg_shop_settings_updated before update on public.shop_settings
+  for each row execute function public.set_updated_at();
+alter table public.shop_settings enable row level security;
+drop policy if exists "shop_settings anon read"   on public.shop_settings;
+drop policy if exists "shop_settings anon insert" on public.shop_settings;
+drop policy if exists "shop_settings anon update" on public.shop_settings;
+drop policy if exists "shop_settings anon delete" on public.shop_settings;
+create policy "shop_settings anon read"   on public.shop_settings
+  for select to anon, authenticated using (true);
+create policy "shop_settings anon insert" on public.shop_settings
+  for insert to anon, authenticated with check (true);
+create policy "shop_settings anon update" on public.shop_settings
+  for update to anon, authenticated using (true) with check (true);
+create policy "shop_settings anon delete" on public.shop_settings
+  for delete to anon, authenticated using (true);
+grant select, insert, update, delete on public.shop_settings to anon, authenticated;
+insert into public.shop_settings (key, value) values ('remark_presets',
+  '{"presets":[
+    {"id":"less-spicy","name":"少辣","name_en":"Less spicy","enabled":true},
+    {"id":"no-spicy","name":"不要辣","name_en":"No spicy","enabled":true},
+    {"id":"no-coriander","name":"不要香菜","name_en":"No coriander","enabled":true},
+    {"id":"less-sugar","name":"少糖","name_en":"Less sugar","enabled":true},
+    {"id":"less-ice","name":"少冰","name_en":"Less ice","enabled":true},
+    {"id":"no-spring-onion","name":"不要葱","name_en":"No spring onion","enabled":true},
+    {"id":"takeaway","name":"打包","name_en":"Takeaway","enabled":true},
+    {"id":"less-sweet","name":"少甜","name_en":"Less sweet","enabled":true},
+    {"id":"no-ice","name":"去冰","name_en":"No ice","enabled":true}],
+   "allow_custom":true}'::jsonb)
+on conflict (key) do nothing;
+
+-- ============================================================
+-- 商家误触撤销 Merchant misclick undo（10 秒 Undo toast）
+-- 只允许 cooking->pending / done->cooking|served /
+-- cancelled->pending|cooking|served，且订单仍处于预期状态才恢复。
+-- 撤销取消时同一事务重新扣库存；库存不足返回 false，订单不恢复。
+-- 上线顺序：先跑本段 SQL，再部署新版 index.html。
+-- ============================================================
+create or replace function public.undo_order_status(
+  p_order_id uuid,
+  p_expected_status text,
+  p_restore_status text
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_status text;
+  v_short int;
+begin
+  if (p_expected_status, p_restore_status) not in (
+       ('cooking','pending'), ('done','cooking'), ('done','served'),
+       ('cancelled','pending'), ('cancelled','cooking'),
+       ('cancelled','served')) then
+    return false;
+  end if;
+
+  select status into v_status
+  from public.orders where id = p_order_id for update;
+  if v_status is null or v_status <> p_expected_status then
+    return false;
+  end if;
+
+  if p_expected_status = 'cancelled' then
+    -- 先锁相关菜品行并校验有限库存足够，再扣库存
+    perform m.id
+    from public.menu_items m
+    join (select menu_item_id, sum(qty) as qty
+          from public.order_items
+          where order_id = p_order_id and menu_item_id is not null
+          group by menu_item_id) agg on agg.menu_item_id = m.id
+    for update of m;
+
+    select count(*) into v_short
+    from public.menu_items m
+    join (select menu_item_id, sum(qty) as qty
+          from public.order_items
+          where order_id = p_order_id and menu_item_id is not null
+          group by menu_item_id) agg on agg.menu_item_id = m.id
+    where m.stock is not null and m.stock < agg.qty;
+    if v_short > 0 then
+      return false;
+    end if;
+
+    update public.menu_items m
+    set stock = m.stock - agg.qty
+    from (select menu_item_id, sum(qty) as qty
+          from public.order_items
+          where order_id = p_order_id and menu_item_id is not null
+          group by menu_item_id) agg
+    where m.id = agg.menu_item_id and m.stock is not null;
+  end if;
+
+  update public.orders set status = p_restore_status
+  where id = p_order_id and status = p_expected_status;
+  return found;
+end;
+$$;
+
+grant execute on function public.undo_order_status(uuid, text, text)
+  to anon, authenticated;
+
+-- ============================================================
+-- 订单阶段计时 accepted_at（接单时间，商家订单卡 stage timer）
+-- 上线顺序：先跑本段 SQL，再部署新版 index.html
+-- （未跑时前端接单自动回退为只更新 status，stage timer 用 updated_at）。
+-- ============================================================
+alter table public.orders add column if not exists accepted_at timestamptz;
+
+-- 撤销接单时清 accepted_at（更新 undo_order_status）
+create or replace function public.undo_order_status(
+  p_order_id uuid,
+  p_expected_status text,
+  p_restore_status text
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_status text;
+  v_short int;
+begin
+  if (p_expected_status, p_restore_status) not in (
+       ('cooking','pending'), ('done','cooking'), ('done','served'),
+       ('cancelled','pending'), ('cancelled','cooking'),
+       ('cancelled','served')) then
+    return false;
+  end if;
+  select status into v_status
+  from public.orders where id = p_order_id for update;
+  if v_status is null or v_status <> p_expected_status then
+    return false;
+  end if;
+  if p_expected_status = 'cancelled' then
+    perform m.id
+    from public.menu_items m
+    join (select menu_item_id, sum(qty) as qty
+          from public.order_items
+          where order_id = p_order_id and menu_item_id is not null
+          group by menu_item_id) agg on agg.menu_item_id = m.id
+    for update of m;
+    select count(*) into v_short
+    from public.menu_items m
+    join (select menu_item_id, sum(qty) as qty
+          from public.order_items
+          where order_id = p_order_id and menu_item_id is not null
+          group by menu_item_id) agg on agg.menu_item_id = m.id
+    where m.stock is not null and m.stock < agg.qty;
+    if v_short > 0 then
+      return false;
+    end if;
+    update public.menu_items m
+    set stock = m.stock - agg.qty
+    from (select menu_item_id, sum(qty) as qty
+          from public.order_items
+          where order_id = p_order_id and menu_item_id is not null
+          group by menu_item_id) agg
+    where m.id = agg.menu_item_id and m.stock is not null;
+  end if;
+  update public.orders
+  set status = p_restore_status,
+      accepted_at = case when p_restore_status = 'pending'
+                         then null else accepted_at end
+  where id = p_order_id and status = p_expected_status;
+  return found;
+end;
+$$;
+
+grant execute on function public.undo_order_status(uuid, text, text)
+  to anon, authenticated;
+
+-- ============================================================
+-- ============================================================
+-- 桌台会话 Table session（防恶意扫码点餐，无码、商家零额外操作）
+-- 首单自动开桌并开 5 分钟加入窗口：窗口内任何扫码设备下单即加入，
+-- 可与同桌同时下单；窗口后只有已加入设备可加菜，未加入只能看菜单。
+-- 已加入顾客点「允许同桌加入」重开 5 分钟窗口。
+-- 全部轮次完成+付款（或取消）自动关桌；商家 Release 为兜底。
+-- 上线顺序：先跑本段 SQL，再部署新版 index.html。
+-- ============================================================
+alter table public.orders
+  add column if not exists session_token text;
+
+create table if not exists public.table_sessions (
+  table_no          text primary key,
+  owner_token       text not null,
+  authorized_tokens jsonb not null default '[]'::jsonb,
+  join_window_until timestamptz,
+  started_at        timestamptz not null default now(),
+  last_order_at     timestamptz,
+  expires_at        timestamptz not null default (now() + interval '6 hours'),
+  released_at       timestamptz,
+  updated_at        timestamptz not null default now()
+);
+-- 兼容已跑过本桌码草稿的环境：补新列、旧 join_code 放宽为可空。
+alter table public.table_sessions
+  add column if not exists join_window_until timestamptz;
+do $$
+begin
+  if exists (select 1 from information_schema.columns
+             where table_schema='public' and table_name='table_sessions'
+               and column_name='join_code') then
+    alter table public.table_sessions alter column join_code drop not null;
+  end if;
+end $$;
+drop trigger if exists trg_table_sessions_updated on public.table_sessions;
+create trigger trg_table_sessions_updated before update on public.table_sessions
+  for each row execute function public.set_updated_at();
+alter table public.table_sessions enable row level security;
+-- 不给 anon 直接读表：device token 只经 security definer RPC 校验，
+-- 状态接口不返回任何 token。商家后台仍是 v1 PIN 模型。
+revoke all on public.table_sessions from anon, authenticated;
+create index if not exists idx_orders_table_session
+  on public.orders (table_no, session_token, status);
+
+-- token 是设备凭证：禁止 anon 直接 select 该列（前端订单查询已改显式列）。
+-- 表级 SELECT 会覆盖列级 revoke，所以先撤表级再按列授权（除 session_token）。
+revoke select on public.orders from anon, authenticated;
+do $$
+declare cols text;
+begin
+  select string_agg(quote_ident(column_name), ', ' order by ordinal_position)
+    into cols
+  from information_schema.columns
+  where table_schema = 'public' and table_name = 'orders'
+    and column_name <> 'session_token';
+  execute format('grant select (%s) on public.orders to anon, authenticated', cols);
+end $$;
+-- Realtime 行载荷可能带 session_token，移出 orders 订阅；前端已有5秒轮询兜底。
+do $$
+begin
+  if exists (select 1 from pg_publication_tables
+             where pubname = 'supabase_realtime'
+               and schemaname = 'public' and tablename = 'orders') then
+    alter publication supabase_realtime drop table public.orders;
+  end if;
+end $$;
+
+-- 旧本桌码草稿 RPC 全部下线，防止绕过新规则。
+drop function if exists public.claim_table_session(text, text);
+drop function if exists public.join_table_session(text, text, text);
+drop function if exists public.reset_table_code(text);
+
+-- 内部：会话有效 = 未释放 + 未过期 + 有未结清订单（首单才建会话）。
+-- 全部完成+付款/取消时顺手标记 released（自动关桌）。
+create or replace function public.table_session_is_active(p_table_no text)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  s public.table_sessions;
+  v_active boolean;
+begin
+  select * into s from public.table_sessions where table_no = p_table_no;
+  if not found then return false; end if;
+  if s.released_at is not null then return false; end if;
+  if s.expires_at <= now() then
+    update public.table_sessions set released_at = now()
+    where table_no = p_table_no;
+    return false;
+  end if;
+  select bool_or(status in ('pending','cooking','served')
+                 or (status = 'done' and coalesce(paid,false) = false))
+    into v_active
+  from public.orders
+  where table_no = p_table_no
+    and session_token in (
+      select jsonb_array_elements_text(
+        jsonb_build_array(s.owner_token) || coalesce(s.authorized_tokens,'[]'::jsonb)));
+  if not coalesce(v_active,false) then
+    update public.table_sessions set released_at = now()
+    where table_no = p_table_no;
+    return false;
+  end if;
+  return true;
+end;
+$$;
+revoke all on function public.table_session_is_active(text) from public, anon, authenticated;
+
+create or replace function public.table_session_status(
+  p_table_no text, p_session_token text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  s public.table_sessions;
+  v_active boolean;
+  v_mine boolean;
+  v_join_open boolean;
+begin
+  perform pg_advisory_xact_lock(hashtext('table-session:' || coalesce(p_table_no,'')));
+  v_active := public.table_session_is_active(p_table_no);
+  select * into s from public.table_sessions where table_no = p_table_no;
+  v_mine := v_active and s.table_no is not null and (
+    s.owner_token = p_session_token
+    or coalesce(s.authorized_tokens,'[]'::jsonb) @> jsonb_build_array(p_session_token));
+  v_join_open := v_active and s.join_window_until is not null
+                 and s.join_window_until > now();
+  return jsonb_build_object(
+    'table_no', p_table_no,
+    'active', v_active,
+    'mine', coalesce(v_mine,false),
+    'joined', coalesce(v_mine,false),
+    'join_open', coalesce(v_join_open,false),
+    'join_window_until', case when v_active then s.join_window_until else null end,
+    'can_order', (not v_active) or coalesce(v_mine,false) or coalesce(v_join_open,false),
+    'device_count', case when v_active then
+      (select count(distinct t) from jsonb_array_elements_text(
+        jsonb_build_array(s.owner_token) || coalesce(s.authorized_tokens,'[]'::jsonb)) t)
+      else 0 end,
+    'started_at', case when v_active then s.started_at else null end,
+    'last_order_at', case when v_active then s.last_order_at else null end,
+    'expires_at', case when v_active then s.expires_at else null end);
+end;
+$$;
+grant execute on function public.table_session_status(text,text) to anon, authenticated;
+
+-- 已加入顾客重开 5 分钟加入窗口（同桌新手机加入用，无码）。
+create or replace function public.reopen_table_join_window(
+  p_table_no text, p_session_token text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare s public.table_sessions;
+begin
+  if p_session_token is null or length(p_session_token) < 16 then
+    return jsonb_build_object('ok',false);
+  end if;
+  perform pg_advisory_xact_lock(hashtext('table-session:' || coalesce(p_table_no,'')));
+  if not public.table_session_is_active(p_table_no) then
+    return jsonb_build_object('ok',false);
+  end if;
+  select * into s from public.table_sessions where table_no = p_table_no for update;
+  if not (s.owner_token = p_session_token
+          or coalesce(s.authorized_tokens,'[]'::jsonb) @> jsonb_build_array(p_session_token)) then
+    return jsonb_build_object('ok',false);
+  end if;
+  update public.table_sessions
+  set join_window_until = now() + interval '5 minutes'
+  where table_no = p_table_no;
+  return jsonb_build_object('ok',true);
+end;
+$$;
+grant execute on function public.reopen_table_join_window(text,text) to anon, authenticated;
+
+drop function if exists public.list_active_table_sessions();
+create function public.list_active_table_sessions()
+returns table(table_no text, started_at timestamptz,
+              last_order_at timestamptz, join_window_until timestamptz,
+              join_open boolean, device_count int, expires_at timestamptz)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare r record;
+begin
+  for r in select ts.table_no from public.table_sessions ts
+           where ts.released_at is null loop
+    perform public.table_session_is_active(r.table_no);
+  end loop;
+  return query
+    select ts.table_no, ts.started_at, ts.last_order_at, ts.join_window_until,
+           (ts.join_window_until is not null and ts.join_window_until > now()),
+           (select count(distinct t)::int from jsonb_array_elements_text(
+              jsonb_build_array(ts.owner_token)
+              || coalesce(ts.authorized_tokens,'[]'::jsonb)) t),
+           ts.expires_at
+    from public.table_sessions ts
+    where ts.released_at is null and ts.expires_at > now()
+    order by ts.started_at;
+end;
+$$;
+grant execute on function public.list_active_table_sessions() to anon, authenticated;
+
+-- 商家兜底释放（客人换手机/异常占用时）；现有订单保留。
+create or replace function public.release_table_session(p_table_no text)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  perform pg_advisory_xact_lock(hashtext('table-session:' || coalesce(p_table_no,'')));
+  update public.table_sessions set released_at = now()
+  where table_no = p_table_no and released_at is null;
+  return found;
+end;
+$$;
+grant execute on function public.release_table_session(text) to anon, authenticated;
+
+-- 下单 RPC session 守卫；删除旧3参版防止绕过。
+-- advisory lock 串行化同桌首单：第一单开桌+5分钟窗口，
+-- 窗口内并发的同桌订单下单即加入，不互相拦截。
+drop function if exists public.place_order(text, numeric, jsonb);
+drop function if exists public.place_order(text, numeric, jsonb, text);
+create or replace function public.place_order(
+  p_table_no text, p_total numeric, p_items jsonb, p_session_token text,
+  p_order_id uuid default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  r record;
+  m public.menu_items;
+  v_order public.orders;
+  s public.table_sessions;
+begin
+  if p_items is null or jsonb_array_length(p_items) = 0 then
+    raise exception 'EMPTY_ORDER';
+  end if;
+  if p_table_no is null or btrim(p_table_no) = ''
+     or p_session_token is null or length(p_session_token) < 16 then
+    raise exception 'TABLE_IN_USE';
+  end if;
+  perform pg_advisory_xact_lock(hashtext('table-session:' || p_table_no));
+  -- 幂等：网络超时重试同一 p_order_id 返回原订单，不重复扣库存/下单
+  if p_order_id is not null then
+    select * into v_order from public.orders where id = p_order_id for update;
+    if found then
+      if v_order.session_token is distinct from p_session_token then
+        raise exception 'TABLE_IN_USE';
+      end if;
+      return to_jsonb(v_order) - 'session_token';
+    end if;
+  end if;
+  if public.table_session_is_active(p_table_no) then
+    select * into s from public.table_sessions where table_no = p_table_no for update;
+    if s.owner_token = p_session_token
+       or coalesce(s.authorized_tokens,'[]'::jsonb) @> jsonb_build_array(p_session_token) then
+      -- 已加入：随时加菜（不延长加入窗口）
+      update public.table_sessions
+      set last_order_at = now(), expires_at = now() + interval '6 hours'
+      where table_no = p_table_no;
+    elsif s.join_window_until is not null and s.join_window_until > now() then
+      -- 窗口内新设备：下单即加入
+      update public.table_sessions
+      set authorized_tokens = coalesce(authorized_tokens,'[]'::jsonb)
+                              || jsonb_build_array(p_session_token),
+          last_order_at = now(), expires_at = now() + interval '6 hours'
+      where table_no = p_table_no;
+    else
+      raise exception 'TABLE_IN_USE';
+    end if;
+  else
+    -- 首单自动开桌 + 5 分钟加入窗口
+    insert into public.table_sessions
+      (table_no, owner_token, authorized_tokens, join_window_until,
+       started_at, last_order_at, expires_at, released_at)
+    values (p_table_no, p_session_token, jsonb_build_array(p_session_token),
+            now() + interval '5 minutes', now(), now(),
+            now() + interval '6 hours', null)
+    on conflict (table_no) do update set
+      owner_token = excluded.owner_token,
+      authorized_tokens = excluded.authorized_tokens,
+      join_window_until = excluded.join_window_until,
+      started_at = excluded.started_at,
+      last_order_at = excluded.last_order_at,
+      expires_at = excluded.expires_at,
+      released_at = null;
+  end if;
+  for r in
+    select (e->>'menu_item_id') as mid, sum((e->>'qty')::int) as qty
+    from jsonb_array_elements(p_items) e
+    group by 1 order by 1
+  loop
+    if r.mid is null or r.mid !~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' then
+      continue;
+    end if;
+    select * into m from public.menu_items where id = r.mid::uuid for update;
+    if not found then continue; end if;
+    if not m.available or (m.stock is not null and m.stock < r.qty) then
+      raise exception 'SOLD_OUT:%|%', coalesce(nullif(m.name_en,''), m.name), m.name;
+    end if;
+    if m.stock is not null then
+      update public.menu_items set stock = stock - r.qty where id = m.id;
+    end if;
+  end loop;
+  insert into public.orders (id, table_no, total, status, session_token)
+  values (coalesce(p_order_id, gen_random_uuid()), p_table_no, p_total,
+          'pending', p_session_token)
+  returning * into v_order;
+  insert into public.order_items (order_id, menu_item_id, name, name_en, price, qty, remark, toppings)
+  select v_order.id,
+         case when (e->>'menu_item_id') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+              then (e->>'menu_item_id')::uuid else null end,
+         e->>'name', coalesce(e->>'name_en',''),
+         (e->>'price')::numeric, (e->>'qty')::int, coalesce(e->>'remark',''),
+         coalesce(e->'toppings','[]'::jsonb)
+  from jsonb_array_elements(p_items) e;
+  return to_jsonb(v_order) - 'session_token';
+end;
+$$;
+grant execute on function public.place_order(text, numeric, jsonb, text, uuid)
+  to anon, authenticated;
+
+-- 顾客改单/取消也校验设备 token（旧订单无 token 时兼容放行）。
+drop function if exists public.modify_order(uuid, jsonb, numeric);
+create or replace function public.modify_order(
+  p_order_id uuid, p_items jsonb, p_total numeric,
+  p_session_token text default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_order public.orders; r record; m public.menu_items; v_old_qty int;
+begin
+  if p_items is null or jsonb_array_length(p_items) = 0 then
+    raise exception 'EMPTY_ORDER';
+  end if;
+  select * into v_order from public.orders where id = p_order_id for update;
+  if not found or v_order.status <> 'pending' then return null; end if;
+  if v_order.session_token is not null
+     and v_order.session_token is distinct from p_session_token then
+    return null;
+  end if;
+  for r in
+    select (e->>'menu_item_id') as mid, sum((e->>'qty')::int) as qty
+    from jsonb_array_elements(p_items) e
+    where (e->>'menu_item_id') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+    group by 1 order by 1
+  loop
+    if r.qty <= 0 then raise exception 'EMPTY_ORDER'; end if;
+    select * into m from public.menu_items where id = r.mid::uuid for update;
+    if not found then continue; end if;
+    select coalesce(sum(qty),0) into v_old_qty from public.order_items
+    where order_id = p_order_id and menu_item_id = r.mid::uuid;
+    if (not m.available and r.qty > v_old_qty)
+       or (m.stock is not null and r.qty > m.stock + v_old_qty) then
+      raise exception 'SOLD_OUT:%|%', coalesce(nullif(m.name_en,''),m.name), m.name;
+    end if;
+  end loop;
+  update public.menu_items m set stock = m.stock + agg.qty
+  from (select menu_item_id, sum(qty) as qty from public.order_items
+        where order_id = p_order_id and menu_item_id is not null
+        group by menu_item_id) agg
+  where m.id = agg.menu_item_id and m.stock is not null;
+  update public.menu_items m set stock = m.stock - agg.qty
+  from (select (e->>'menu_item_id')::uuid as menu_item_id, sum((e->>'qty')::int) as qty
+        from jsonb_array_elements(p_items) e
+        where (e->>'menu_item_id') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+        group by 1) agg
+  where m.id = agg.menu_item_id and m.stock is not null;
+  delete from public.order_items where order_id = p_order_id;
+  insert into public.order_items
+    (order_id, menu_item_id, name, name_en, price, qty, remark, toppings)
+  select p_order_id,
+    case when (e->>'menu_item_id') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+      then (e->>'menu_item_id')::uuid else null end,
+    e->>'name', coalesce(e->>'name_en',''), (e->>'price')::numeric,
+    (e->>'qty')::int, coalesce(e->>'remark',''), coalesce(e->'toppings','[]'::jsonb)
+  from jsonb_array_elements(p_items) e
+  where (e->>'qty')::int > 0;
+  update public.orders set total = p_total, modified_at = now()
+  where id = p_order_id returning * into v_order;
+  return to_jsonb(v_order) - 'session_token';
+end;
+$$;
+grant execute on function public.modify_order(uuid, jsonb, numeric, text)
+  to anon, authenticated;
+
+drop function if exists public.cancel_order(uuid, boolean);
+create or replace function public.cancel_order(
+  p_order_id uuid, p_from_customer boolean default false,
+  p_session_token text default null)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare v_id uuid;
+begin
+  update public.orders set status = 'cancelled'
+  where id = p_order_id and status <> 'cancelled'
+    and (not coalesce(p_from_customer,false) or status = 'pending')
+    and (not coalesce(p_from_customer,false)
+         or session_token is null
+         or session_token = p_session_token)
+  returning id into v_id;
+  if v_id is null then return false; end if;
+  update public.menu_items m set stock = m.stock + agg.qty
+  from (select menu_item_id, sum(qty) as qty from public.order_items
+        where order_id = p_order_id and menu_item_id is not null
+        group by menu_item_id) agg
+  where m.id = agg.menu_item_id and m.stock is not null;
+  return true;
+end;
+$$;
+grant execute on function public.cancel_order(uuid, boolean, text)
+  to anon, authenticated;
