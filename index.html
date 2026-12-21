@@ -404,6 +404,9 @@ box-shadow:var(--shadow)}
 .qr-card img,.qr-card canvas{margin:0 auto;border-radius:8px}
 .qr-card .url{font-size:10.5px;color:var(--mut);word-break:break-all;margin-top:10px}
 .pin-wrap{max-width:360px;margin:56px auto;text-align:center;padding:30px 26px}
+.pin-wrap .pin-go-btn{background:#1d1712;color:#e8d9b8}
+.pin-wrap .ghost-btn{background:#fff;color:var(--ink)}
+.install-bar .ib-go{color:#241505}
 .pin-wrap input{text-align:center;font-size:28px;letter-spacing:10px;padding:15px;width:100%;
 border:2px solid var(--line);border-radius:16px;background:#fff;font-weight:800}
 h3{letter-spacing:.4px}
@@ -2924,11 +2927,31 @@ function stepperHTML(id,q,locked){
     'value="'+q+'" data-qty-input="'+id+'" aria-label="Quantity 数量"'+dis+'>' +
     '<button type="button" class="plus" data-inc="'+id+'" aria-label="Plus 增加"'+dis+'>+</button></span>';
 }
+/* qty inputs update on input (not Enter/change); rerender would drop
+   focus, so remember the input by its data-* attrs and refocus it. */
+let qtyFocusKey=null;
+function captureQtyFocus(inp){
+  qtyFocusKey=[...inp.attributes]
+    .filter(a=>a.name.startsWith('data-'))
+    .map(a=>a.name+'="'+String(a.value).replace(/"/g,'')+'"').join('|');
+}
+function restoreQtyFocus(){
+  if(!qtyFocusKey) return;
+  const want=qtyFocusKey; qtyFocusKey=null;
+  const inp=[...document.querySelectorAll('input.qty-input')].find(el=>
+    [...el.attributes].filter(a=>a.name.startsWith('data-'))
+      .map(a=>a.name+'="'+a.value+'"').join('|')===want);
+  if(!inp) return;
+  inp.focus();
+  try{ const n=inp.value.length; inp.setSelectionRange(n,n); }catch(e){}
+}
 function bindSteppers(root){
   root.querySelectorAll('[data-inc]').forEach(b=>b.onclick=()=>changeQty(b.dataset.inc,1));
   root.querySelectorAll('[data-dec]').forEach(b=>b.onclick=()=>changeQty(b.dataset.dec,-1));
   root.querySelectorAll('[data-qty-input]').forEach(inp=>{
-    inp.onchange=()=>setQty(inp.dataset.qtyInput,parseInt(inp.value));
+    inp.oninput=()=>{ if(inp.value==='') return;
+      captureQtyFocus(inp); setQty(inp.dataset.qtyInput,parseInt(inp.value));
+      restoreQtyFocus(); };
     inp.onkeydown=e=>{ if(e.key==='Enter'){ e.preventDefault(); inp.blur(); } };
   });
   root.querySelectorAll('[data-set-qty]').forEach(b=>b.onclick=()=>{
@@ -3042,8 +3065,10 @@ function openToppingSheet(menuId,existingKey){
     d.querySelectorAll('[data-port-dec]').forEach(b=>b.onclick=()=>{
       const i=Number(b.dataset.portDec);
       setTop(i,b.dataset.topId,curQ(i,b.dataset.topId)-1); });
-    d.querySelectorAll('[data-port-qty]').forEach(inp=>inp.onchange=()=>
-      setTop(Number(inp.dataset.portQty),inp.dataset.topId,inp.value));
+    d.querySelectorAll('[data-port-qty]').forEach(inp=>inp.oninput=()=>{
+      if(inp.value==='') return; captureQtyFocus(inp);
+      setTop(Number(inp.dataset.portQty),inp.dataset.topId,inp.value);
+      restoreQtyFocus(); });
     d.querySelectorAll('[data-port-same]').forEach(b=>b.onclick=()=>{
       const i=Number(b.dataset.portSame);
       portions[i]=portions[i-1].map(t=>Object.assign({},t)); draw(); });
@@ -3549,8 +3574,9 @@ async function renderModifyOrder(orderId){
       setQty(b.dataset.editDec,edit[b.dataset.editDec].qty-1));
     main.querySelectorAll('[data-edit-remove]').forEach(b=>b.onclick=()=>
       setQty(b.dataset.editRemove,0));
-    main.querySelectorAll('[data-edit-qty]').forEach(inp=>inp.onchange=()=>
-      setQty(inp.dataset.editQty,inp.value));
+    main.querySelectorAll('[data-edit-qty]').forEach(inp=>inp.oninput=()=>{
+      if(inp.value==='') return; captureQtyFocus(inp);
+      setQty(inp.dataset.editQty,inp.value); restoreQtyFocus(); });
     main.querySelectorAll('[data-edit-order-remark]').forEach(inp=>inp.oninput=()=>{
       orderRemark=inp.value; });
     main.querySelectorAll('[data-edit-order-chip]').forEach(b=>b.onclick=()=>{
@@ -3580,8 +3606,10 @@ async function renderModifyOrder(orderId){
     main.querySelectorAll('[data-edit-port-dec]').forEach(b=>b.onclick=()=>
       setPortTop(b.dataset.editPortDec,Number(b.dataset.port),b.dataset.topId,
         portQ(b.dataset.editPortDec,Number(b.dataset.port),b.dataset.topId)-1));
-    main.querySelectorAll('[data-edit-port-qty]').forEach(inp=>inp.onchange=()=>
-      setPortTop(inp.dataset.editPortQty,Number(inp.dataset.port),inp.dataset.topId,inp.value));
+    main.querySelectorAll('[data-edit-port-qty]').forEach(inp=>inp.oninput=()=>{
+      if(inp.value==='') return; captureQtyFocus(inp);
+      setPortTop(inp.dataset.editPortQty,Number(inp.dataset.port),inp.dataset.topId,inp.value);
+      restoreQtyFocus(); });
     main.querySelectorAll('[data-edit-port-same]').forEach(b=>b.onclick=()=>{
       const it=edit[b.dataset.editPortSame], pi=Number(b.dataset.port);
       it.portions=portionsOf(it);
@@ -4245,7 +4273,7 @@ function promptAdminPin(){
     const done=v=>{ mask.remove(); document.removeEventListener('keydown',onKey); resolve(v); };
     const submit=()=>{
       if(pinHash(input.value.trim())===storedPinHash()) done(true);
-      else { toast('PIN 不对，再试一次'); input.value=''; input.focus(); }
+      else { toast('Wrong PIN, try again PIN 不对，再试一次'); input.value=''; input.focus(); }
     };
     const onKey=e=>{ if(e.key==='Escape') done(false); if(e.key==='Enter') submit(); };
     document.addEventListener('keydown',onKey);
@@ -4447,17 +4475,17 @@ function renderAdmin(){
   if(sessionStorage.getItem('qr_admin_ok')!=='1' && !kitchenMode){
     app.innerHTML = headerHTML('<span class="pill">商家后台</span>') + demoBanner() +
       '<main class="no-cart"><div class="pin-wrap card">' +
-      '<div class="dish-mono" style="font-size:40px;color:var(--brass)">7</div><h2>商家后台</h2>' +
-      '<p style="color:var(--mut)">请输入 PIN 码<br>（默认 1234，进去后在「设置」里改）</p>' +
+      '<div class="dish-mono" style="font-size:40px;color:var(--brass)">7</div><h2>Merchant 商家后台</h2>' +
+      '<p style="color:var(--mut)">Enter your PIN 请输入密码<br>Default 1234, change in Settings 默认密码进去后在设置里改</p>' +
       '<input id="pin" type="password" inputmode="numeric" maxlength="8" placeholder="••••">' +
-      '<button class="big-btn" id="pin-go">进入后台</button>' +
-      '<button class="ghost-btn" onclick="location.hash=\'\';location.search=\'\'">返回顾客端</button>' +
+      '<button class="big-btn pin-go-btn" id="pin-go">Enter 进入后台</button>' +
+      '<button class="ghost-btn" onclick="location.hash=\'\';location.search=\'\'">Back to customer 返回顾客端</button>' +
       '</div></main>';
     const tryPin = ()=>{
       const v = document.getElementById('pin').value.trim();
       if(pinHash(v)===storedPinHash()){
         sessionStorage.setItem('qr_admin_ok','1'); beep(); renderAdmin();
-      }else toast('PIN 不对，再试一次');
+      }else toast('Wrong PIN, try again PIN 不对，再试一次');
     };
     document.getElementById('pin-go').onclick = tryPin;
     document.getElementById('pin').onkeydown = e=>{ if(e.key==='Enter') tryPin(); };
@@ -4518,7 +4546,7 @@ async function refreshAdmin(first,force){
   }catch(e){
     const main=document.getElementById('admin-main');
     if(main && first) main.innerHTML='<div class="empty">加载失败：'+esc(e.message)+
-      '<br><br><button class="mini-btn" onclick="refreshAdmin(true)">重试</button></div>';
+      '<br><br><button class="mini-btn" onclick="refreshAdmin(true)">Retry 重试</button></div>';
   }
 }
 function fmtTime(iso){
@@ -4544,7 +4572,7 @@ function drawAdmin(){
     '<button class="cat" id="admin-lock">锁定</button></div>';
   if(!kitchenMode && storedPinHash()===pinHash(DEFAULT_PIN))
     html += '<div class="table-lock-banner" style="margin-bottom:12px" role="alert">'+
-      '<span><b>Default PIN 默认PIN 1234</b><br>'+
+      '<span><b>Default PIN 默认密码 1234</b><br>'+
       '<span class="lock-note">Change it in Settings 请在设置里修改，后厨锁也靠它</span></span></div>';
   if(adminTab==='orders') html += adminOrdersHTML();
   else if(adminTab==='kitchen') html += adminKitchenHTML();
@@ -4737,7 +4765,7 @@ function orderCardHTML(o,opts){
         '" aria-pressed="'+isPaid(o)+'">'+
         (isPaid(o)?'Mark unpaid 设为未付款':'Print bill & pay 打印账单并付款')+'</button></div>' : '') +
     '<div class="oc-actions no-print">'+nextBtn+
-      '<button class="btn-print" data-print="'+o.id+'">打印小票</button>' +
+      '<button class="btn-print" data-print="'+o.id+'">Print 打印小票</button>' +
       (!merged && isOpenTableOrder(o)
         ? tableSessionActionsHTML(o.table_no,o._tableUnpaidTotal||o.total) : '') +
       '</div>' +
@@ -4779,7 +4807,8 @@ function tableCardHTML(rounds){
 }
 function adminIdleTableSessionsHTML(open){
   const represented=new Set((open||[]).map(o=>String(o.table_no)));
-  const idle=(adminTableSessions||[]).filter(x=>!represented.has(String(x.table_no)));
+  const idle=(adminTableSessions||[]).filter(x=>
+    !represented.has(String(x.table_no)) && !tablePaidClosed(x.table_no,open));
   if(!idle.length) return '';
   return '<div class="board" style="margin-bottom:14px">'+idle.map(sess=>
     '<section class="table-card" data-idle-table-session="'+esc(sess.table_no)+'">'+
@@ -4791,19 +4820,33 @@ function adminIdleTableSessionsHTML(open){
 
 /* ---------- multi-table overview: 1-14 tiles + filters ---------- */
 const ADMIN_TABLE_COUNT = 14;
+/* A table whose orders are all done+paid is finished: overview tile
+   clears back to Empty (paid history lives in Finished list), and a
+   leftover session from that sitting no longer shows Occupied.
+   A session started after the last payment is a new sitting. */
+function tablePaidClosed(table,open){
+  if((open||[]).some(o=>String(o.table_no)===String(table))) return false;
+  const today=mytDateStr();
+  const paid=adminOrders.filter(o=>String(o.table_no)===String(table) &&
+    o.status==='done' && isPaid(o) && mytDateStr(new Date(o.created_at))===today);
+  if(!paid.length) return false;
+  const sess=adminTableSession(table);
+  if(sess && sess.started_at){
+    const paidAt=Math.max(...paid.map(o=>
+      new Date(o.updated_at||o.created_at).getTime()||0));
+    if(new Date(sess.started_at).getTime()>paidAt) return false;
+  }
+  return true;
+}
 function tableOverviewState(table,open){
   const mine=open.filter(o=>String(o.table_no)===String(table));
-  const today=mytDateStr();
-  const paidToday=adminOrders.filter(o=>String(o.table_no)===String(table) &&
-    o.status==='done' && isPaid(o) && mytDateStr(new Date(o.created_at))===today);
-  const sess=adminTableSession(table);
+  const sess=tablePaidClosed(table,open) ? null : adminTableSession(table);
   let state='empty', label='Empty 空桌';
   if(mine.some(o=>o.status==='pending')){ state='pending'; label='Pending 待接单'; }
   else if(mine.some(o=>['cooking','served'].includes(o.status))){
     state='cooking'; label='Cooking 制作中'; }
   else if(mine.length){ state='unpaid'; label='Done · Unpaid 完成未付'; }
   else if(sess){ state='occupied'; label='Occupied 已入座'; }
-  else if(paidToday.length){ state='paid'; label='Paid 已付款'; }
   const rounds=mine.length ? Math.max(...mine.map(o=>o._tableOrderCount||1)) : 0;
   const unpaid=mine.filter(o=>!isPaid(o))
     .reduce((sum,o)=>sum+Number(o.total||0),0);
@@ -4986,10 +5029,11 @@ function drawMerchantModify(){
     const it=merchantEdit.items[Number(b.dataset.merDec)];
     it.qty=Math.max(0,it.qty-1);
     syncPortions(it); rerender(); });
-  mask.querySelectorAll('[data-mer-qty]').forEach(inp=>inp.onchange=()=>{
+  mask.querySelectorAll('[data-mer-qty]').forEach(inp=>inp.oninput=()=>{
+    if(inp.value==='') return; captureQtyFocus(inp);
     const it=merchantEdit.items[Number(inp.dataset.merQty)];
     it.qty=Math.max(0,parseInt(inp.value)||0);
-    syncPortions(it); rerender(); });
+    syncPortions(it); rerender(); restoreQtyFocus(); });
   mask.querySelectorAll('[data-mer-remove]').forEach(b=>b.onclick=()=>{
     merchantEdit.items.splice(Number(b.dataset.merRemove),1); rerender(); });
   const setMerPortTop=(idx,pi,topId,n)=>{
@@ -5013,9 +5057,10 @@ function drawMerchantModify(){
   mask.querySelectorAll('[data-mer-port-dec]').forEach(b=>b.onclick=()=>{
     const idx=Number(b.dataset.merPortDec), pi=Number(b.dataset.port);
     setMerPortTop(idx,pi,b.dataset.topId,merPortQ(idx,pi,b.dataset.topId)-1); });
-  mask.querySelectorAll('[data-mer-port-qty]').forEach(inp=>inp.onchange=()=>
+  mask.querySelectorAll('[data-mer-port-qty]').forEach(inp=>inp.oninput=()=>{
+    if(inp.value==='') return; captureQtyFocus(inp);
     setMerPortTop(Number(inp.dataset.merPortQty),Number(inp.dataset.port),
-      inp.dataset.topId,inp.value));
+      inp.dataset.topId,inp.value); restoreQtyFocus(); });
   mask.querySelectorAll('[data-mer-port-same]').forEach(b=>b.onclick=()=>{
     const it=merchantEdit.items[Number(b.dataset.merPortSame)], pi=Number(b.dataset.port);
     it.portions=portionsOf(it);
@@ -5102,7 +5147,7 @@ function adminOrdersHTML(){
   const finished = adminOrders
     .filter(o=>['done','cancelled'].includes(o.status) && !displayed.has(String(o.id)))
     .sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
-  let html = '<h3 style="margin:4px 0 12px">进行中（'+activeCount+'）'+
+  let html = '<h3 style="margin:4px 0 12px">In progress 进行中（'+activeCount+'）'+
     (unpaidDoneCount?' · Unpaid 未付款（'+unpaidDoneCount+'）':'')+
     ' · Oldest first 先到先做</h3>';
   html += adminTableOverviewHTML(open);
@@ -5113,7 +5158,7 @@ function adminOrdersHTML(){
     ).join('')+'</div>'
     : '<div class="empty"><span class="big">7</span>'+
       (units.length?'No orders in this filter 此筛选暂无订单'
-        :'暂无进行中的订单<br>顾客扫码下单后这里会响铃提醒')+'</div>';
+        :'No active orders 暂无进行中的订单<br>New QR orders ring here 顾客扫码下单后这里会响铃提醒')+'</div>';
   const closedToday = closingSnapshot &&
     closingSnapshot.business_date===mytDateStr();
   if(finished.length && closedToday && !showFinishedAfterClose)
@@ -6553,7 +6598,7 @@ boot();
       '<img src="icons/' + entry + '-192.png" alt="">' +
       '<div class="ib-text"><b>' + names[entry] + '</b>' +
       '<span>Add to home screen 添加到主屏幕</span></div>' +
-      '<button type="button" class="ib-go" id="install-go" aria-label="Install 安装">安装</button>' +
+      '<button type="button" class="ib-go" id="install-go" aria-label="Install 安装">Install 安装</button>' +
       '<button type="button" class="ib-x" id="install-x" aria-label="Dismiss 关闭">×</button>';
     document.body.appendChild(bar);
     requestAnimationFrame(()=>requestAnimationFrame(()=>{ bar.classList.add('show'); document.body.classList.add('install-open'); }));
