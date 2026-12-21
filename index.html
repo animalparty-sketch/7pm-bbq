@@ -573,6 +573,63 @@ header.top .sub{margin-top:9px}
 .cancel-note{padding:10px 12px;font-size:13px}
 @media(max-width:640px){.cats{top:92px}.dish .pic{width:62px;height:62px;flex-basis:62px}.dish{gap:11px;padding:12px}}
 
+/* ---------- Kitchen Display KDS 后厨屏 ---------- */
+.kds{background:linear-gradient(165deg,#211912,#120e0b 62%);border:1px solid #4a3823;
+border-radius:18px;color:#f6efe2;padding:20px;box-shadow:0 24px 50px -28px rgba(18,14,11,.8)}
+.kds:fullscreen{border-radius:0;overflow:auto;padding:28px}
+.kds-head{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;
+border-bottom:1px solid rgba(201,163,92,.35);padding-bottom:16px;margin-bottom:18px}
+.kds-title{font-family:Georgia,"Songti SC",serif;font-size:30px;font-weight:650;letter-spacing:1.5px;color:#f3ead9}
+.kds-title small{display:block;font-family:inherit;font-size:13px;letter-spacing:2px;color:#b8a98f;margin-top:4px}
+.kds-stats{display:flex;gap:10px;flex-wrap:wrap;align-items:stretch}
+.kds-stat{min-width:112px;border:1px solid rgba(201,163,92,.38);border-radius:13px;
+padding:10px 14px;background:rgba(255,253,249,.04);text-align:center}
+.kds-stat b{display:block;font-family:Georgia,serif;font-size:30px;line-height:1;color:#e8d9b8}
+.kds-stat span{font-size:12px;letter-spacing:1px;color:#b8a98f}
+.kds-tools{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
+.kds-tool{min-height:48px;padding:11px 17px;border-radius:12px;border:1px solid rgba(201,163,92,.65);
+background:transparent;color:#e8d9b8;font-weight:700;font-size:15px}
+.kds-tool.on{background:#c9a35c;color:#1d1712}
+.kds-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:16px;align-items:start}
+.kds-card{background:#fffdf9;color:#211a13;border:1px solid #e3d9c8;border-top:8px solid #2e6b4f;
+border-radius:16px;padding:18px;box-shadow:0 18px 36px -24px rgba(0,0,0,.65)}
+.kds-card.cooking{border-top-color:#b98f4e}
+.kds-card.flash{animation:kdsFlash .8s ease 4}
+@keyframes kdsFlash{0%,100%{box-shadow:0 18px 36px -24px rgba(0,0,0,.65)}
+50%{box-shadow:0 0 0 7px #c9a35c,0 0 34px rgba(201,163,92,.95)}}
+.kds-card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;
+border-bottom:1px dashed #d8c9ab;padding-bottom:12px}
+.kds-table{font-family:Georgia,"Songti SC",serif;font-size:38px;font-weight:700;line-height:1}
+.kds-table small{display:block;font-size:15px;color:#7a6f60;margin-top:5px;letter-spacing:1px}
+.kds-meta{text-align:right}
+.kds-status{display:inline-block;border-radius:999px;padding:5px 12px;font-size:13px;font-weight:800;letter-spacing:.5px}
+.kds-card.pending .kds-status{background:#f6e3de;color:#9c2b1e}
+.kds-card.cooking .kds-status{background:#f6ecd4;color:#8a6a24}
+.kds-timer{font-family:Georgia,serif;font-size:31px;font-weight:700;font-variant-numeric:tabular-nums;
+line-height:1.15;margin-top:6px;color:#2e6b4f}
+.kds-timer.warn{color:#b7791f}.kds-timer.late{color:#b42318}
+.kds-clock{font-size:12.5px;color:#7a6f60;font-weight:650}
+.kds-items{padding:8px 0 2px}
+.kds-line{display:flex;align-items:flex-start;gap:12px;padding:10px 0;border-bottom:1px dashed #eee1ca}
+.kds-line:last-child{border-bottom:none}
+.kds-qty{flex:0 0 auto;min-width:54px;text-align:center;background:#1d1712;color:#e8d9b8;
+border-radius:10px;padding:7px 8px;font-family:Georgia,serif;font-size:24px;font-weight:700}
+.kds-dish{flex:1;font-size:23px;font-weight:750;line-height:1.25}
+.kds-dish .name-zh{font-size:16px;color:#7a6f60;font-weight:600}
+.kds-topping{margin:5px 0 0 4px;color:#8a6a24;font-size:17px;font-weight:700;line-height:1.45}
+.kds-remark{margin:6px 0 0 4px;color:#9c2b1e;font-size:17px;font-weight:800}
+.kds-actions{display:grid;grid-template-columns:1fr auto;gap:10px;margin-top:16px}
+.kds-main{min-height:64px;border:none;border-radius:13px;color:#fff;font-size:21px;font-weight:850;letter-spacing:.5px}
+.kds-card.pending .kds-main{background:#9a3b1e}
+.kds-card.cooking .kds-main{background:#2e6b4f}
+.kds-print{min-height:64px;padding:0 17px;border-radius:13px;border:1px solid #c9b896;
+background:#fbf5e6;color:#211a13;font-size:15px;font-weight:750}
+.kds-empty{border:1px dashed rgba(201,163,92,.55);border-radius:16px;padding:64px 20px;
+text-align:center;color:#b8a98f;font-size:20px;line-height:1.7}
+.kds-empty b{display:block;font-family:Georgia,serif;font-size:34px;color:#e8d9b8;letter-spacing:1px}
+@media(max-width:640px){.kds{padding:14px}.kds-grid{grid-template-columns:1fr}
+.kds-title{font-size:25px}.kds-stat{min-width:92px}.kds-table{font-size:34px}.kds-dish{font-size:21px}}
+
 /* ---------- receipt printing (58/80mm thermal) ---------- */
 #print-area{display:none}
 .btn-print{background:#fff;color:var(--teal-d)!important;border:2px solid var(--teal);
@@ -1961,7 +2018,7 @@ async function renderModifyOrder(orderId){
 
 /* ================= 小票打印（商家联 + 客户联） ================= */
 function receiptSettings(){
-  const d={width:80,autoPrint:false,address:'',phone:''};
+  const d={width:80,autoPrint:false,autoPrintCopies:'both',address:'',phone:''};
   try{ return Object.assign(d,JSON.parse(localStorage.getItem('qr_receipt')||'{}')); }
   catch(e){ return d; }
 }
@@ -2018,7 +2075,7 @@ function customerReceiptHTML(o){
     '<div class="rc-thanks">Thank you! <span class="rc-zh">谢谢光临，欢迎再来！</span></div>' +
     '</div>';
 }
-/* copies: 'both' 商家+客户 / 'customer' 只客户联。返回是否成功调起打印 */
+/* copies: 'both' 商家+客户 / 'merchant' 只商家联（后厨）/ 'customer' 只客户联。返回是否成功调起打印 */
 function printReceipts(orders,copies){
   const list=(Array.isArray(orders)?orders:[orders]).filter(Boolean);
   if(!list.length) return false;
@@ -2027,7 +2084,7 @@ function printReceipts(orders,copies){
   const parts=[];
   list.forEach(o=>{
     if(copies!=='customer') parts.push(merchantReceiptHTML(o));
-    parts.push(customerReceiptHTML(o));
+    if(copies!=='merchant') parts.push(customerReceiptHTML(o));
   });
   const area=document.getElementById('print-area');
   area.style.width=st.width+'mm';
@@ -2207,7 +2264,7 @@ let dishFormImageUrl = '', dishImageUploading = false;
 let dishFormToppings = [];
 let dishFormCategory = '烤串', dishFormCategoryEn = 'Skewers',
     dishFormCategoryEmoji = 'skewers', newCatEmoji = 'seafood';
-let knownOrderIds = null, adminPoll = null, audioCtx = null;
+let knownOrderIds = null, adminPoll = null, audioCtx = null, kdsTimer = null;
 let closingDate = null, closingOrders = null, closingSnapshot = null,
     closingLoading = false, showFinishedAfterClose = false;
 
@@ -2271,7 +2328,7 @@ async function refreshAdmin(first,force){
         toast('新订单！'+fresh.map(o=>o.table_no+'号桌').join('、'));
         fresh.forEach(o=>o._flash=true);
         if(receiptSettings().autoPrint){
-          const ok=printReceipts(fresh,'both');
+          const ok=printReceipts(fresh,receiptSettings().autoPrintCopies==='merchant'?'merchant':'both');
           if(!ok) toast('自动打印被浏览器拦截，请点订单上的「打印小票」');
         }
       }
@@ -2305,7 +2362,9 @@ function drawAdmin(){
   if(!main) return;
   const pending = adminOrders.filter(o=>o.status==='pending').length;
   const lowN = adminMenu.filter(m=>{const st=stockOf(m);return st!==null&&st<=LOW_STOCK;}).length;
+  const kdsActive = adminOrders.filter(o=>['pending','cooking','served'].includes(o.status)).length;
   const tabs = [['orders','Orders 订单'+(pending?'（'+pending+' 待接）':'')],
+['kitchen','Kitchen 后厨'+(kdsActive?'（'+kdsActive+'）':'')],
 ['menu','Menu 菜单管理'],['inventory','Inventory 库存'+(lowN?'（'+lowN+' 低）':'')],
 ['closing','Closing 结账'],['qr','QR 桌号二维码'],['settings','Settings 设置']];
   let html = '<div class="admin-tabs no-print">' + tabs.map(t=>
@@ -2313,6 +2372,7 @@ function drawAdmin(){
     '<button class="cat" id="admin-refresh">刷新</button>' +
     '<button class="cat" id="admin-lock">锁定</button></div>';
   if(adminTab==='orders') html += adminOrdersHTML();
+  else if(adminTab==='kitchen') html += adminKitchenHTML();
   else if(adminTab==='menu') html += adminMenuHTML();
   else if(adminTab==='inventory') html += adminInventoryHTML();
   else if(adminTab==='closing') html += adminClosingHTML();
@@ -2322,7 +2382,7 @@ function drawAdmin(){
   main.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{adminTab=b.dataset.tab;drawAdmin();});
   document.getElementById('admin-refresh').onclick=()=>refreshAdmin(false);
   document.getElementById('admin-lock').onclick=()=>{
-    sessionStorage.removeItem('qr_admin_ok'); clearInterval(adminPoll); renderAdmin(); };
+    sessionStorage.removeItem('qr_admin_ok'); clearInterval(adminPoll); clearInterval(kdsTimer); renderAdmin(); };
   bindAdminTab();
 }
 function orderCardHTML(o){
@@ -2371,6 +2431,103 @@ function adminOrdersHTML(){
     html += '<h3 style="margin:22px 0 12px;color:var(--mut)">已结束（最近 '+finished.length+'）</h3>'+
       '<div class="board">'+finished.map(orderCardHTML).join('')+'</div>';
   return html;
+}
+
+
+/* ================= Kitchen Display KDS 后厨屏 ================= */
+function kdsElapsedMs(o){ const t=new Date(o.created_at).getTime();
+  return isNaN(t)?0:Math.max(0,Date.now()-t); }
+function kdsElapsedText(ms){
+  const sec=Math.floor(ms/1000), m=Math.floor(sec/60), s=sec%60;
+  return String(m).padStart(2,'0')+':'+String(s).padStart(2,'0');
+}
+function kdsTimerClass(ms){ return ms>=10*60000?'late':(ms>=5*60000?'warn':''); }
+function kdsCardHTML(o){
+  const cooking=o.status==='cooking'||o.status==='served';
+  const ms=kdsElapsedMs(o);
+  return '<article class="kds-card '+(cooking?'cooking':'pending')+(o._flash?' flash':'')+
+    '" data-kds-card="'+esc(o.id)+'">' +
+    '<div class="kds-card-head"><div class="kds-table">Table '+esc(o.table_no)+
+    '<small>'+esc(o.table_no)+' 号桌 · #'+esc(shortOrderNo(o))+'</small></div>' +
+    '<div class="kds-meta"><span class="kds-status">'+
+      (cooking?'Cooking 制作中':'Pending 待接单')+'</span>' +
+    '<div class="kds-timer '+kdsTimerClass(ms)+'" data-kds-timer="'+esc(o.created_at)+'">'+
+      kdsElapsedText(ms)+'</div>' +
+    '<div class="kds-clock">'+esc(fmtDateTime(o.created_at).slice(11,16))+' 下单</div></div></div>' +
+    '<div class="kds-items">' + (o.items||[]).map(it=>
+      '<div class="kds-line"><span class="kds-qty">×'+esc(it.qty)+'</span>' +
+      '<div class="kds-dish">'+dishNameHTML(it) +
+      normalizeToppings(it.toppings).filter(t=>t.qty>0).map(t=>
+        '<div class="kds-topping">+ '+toppingNameHTML(t)+' × '+t.qty+'</div>').join('') +
+      (it.remark?'<div class="kds-remark">Note 备注：'+remarkHTML(it.remark)+'</div>':'') +
+      '</div></div>').join('') + '</div>' +
+    '<div class="kds-actions no-print">' +
+      (cooking
+        ? '<button class="kds-main" data-status="done" data-id="'+esc(o.id)+'">Done 完成出餐</button>'
+        : '<button class="kds-main" data-status="cooking" data-id="'+esc(o.id)+'">Start 开始制作</button>') +
+      '<button class="kds-print" data-kds-print="'+esc(o.id)+'" title="Print merchant copy 打印商家联">Print 商家联</button>' +
+    '</div></article>';
+}
+function adminKitchenHTML(){
+  const active=adminOrders
+    .filter(o=>['pending','cooking','served'].includes(o.status))
+    .sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
+  const pending=active.filter(o=>o.status==='pending').length;
+  const cooking=active.length-pending;
+  const today=mytDateStr();
+  const doneToday=adminOrders.filter(o=>o.status==='done' &&
+    mytDateStr(o.created_at)===today).length;
+  const rc=receiptSettings();
+  const stat=(n,en,zh)=>'<div class="kds-stat"><b>'+n+'</b><span>'+en+' '+zh+'</span></div>';
+  return '<section class="kds" id="kds-panel" aria-label="Kitchen display 后厨屏">' +
+    '<div class="kds-head"><div class="kds-title">Kitchen 后厨' +
+    '<small>KITCHEN DISPLAY · OLDEST FIRST 先到先做</small></div>' +
+    '<div class="kds-stats">'+stat(pending,'Pending','待接单')+
+      stat(cooking,'Cooking','制作中')+stat(doneToday,'Done today','今日完成')+'</div>' +
+    '<div class="kds-tools no-print">' +
+      '<button class="kds-tool'+(rc.autoPrint?' on':'')+'" id="kds-auto-print" '+
+        'aria-pressed="'+!!rc.autoPrint+'">Auto print 自动打印商家联 '+(rc.autoPrint?'ON 开':'OFF 关')+'</button>' +
+      '<button class="kds-tool" id="kds-fullscreen">Fullscreen 全屏</button>' +
+    '</div></div>' +
+    (active.length
+      ? '<div class="kds-grid">'+active.map(kdsCardHTML).join('')+'</div>'
+      : '<div class="kds-empty"><b>All clear 全部出餐</b>暂无待制作订单<br>新订单到会响铃并闪烁</div>') +
+    '</section>';
+}
+function bindKitchen(){
+  clearInterval(kdsTimer);
+  if(adminTab!=='kitchen') return;
+  const tick=()=>{
+    document.querySelectorAll('[data-kds-timer]').forEach(el=>{
+      const ms=Math.max(0,Date.now()-new Date(el.dataset.kdsTimer).getTime());
+      el.textContent=kdsElapsedText(ms);
+      el.classList.toggle('warn',ms>=5*60000&&ms<10*60000);
+      el.classList.toggle('late',ms>=10*60000);
+    });
+  };
+  tick(); kdsTimer=setInterval(tick,1000);
+  const fs=document.getElementById('kds-fullscreen');
+  if(fs) fs.onclick=async()=>{
+    const panel=document.getElementById('kds-panel');
+    try{
+      if(document.fullscreenElement) await document.exitFullscreen();
+      else if(panel && panel.requestFullscreen) await panel.requestFullscreen();
+      else toast('Fullscreen not supported 此浏览器不支持全屏');
+    }catch(e){ toast('Fullscreen failed 全屏失败：'+e.message); }
+  };
+  const auto=document.getElementById('kds-auto-print');
+  if(auto) auto.onclick=()=>{
+    const rc=receiptSettings();
+    rc.autoPrint=!rc.autoPrint;
+    if(rc.autoPrint) rc.autoPrintCopies='merchant';
+    saveReceiptSettings(rc);
+    toast(rc.autoPrint?'Auto print ON 新单自动打印商家联':'Auto print OFF 自动打印已关');
+    drawAdmin();
+  };
+  document.querySelectorAll('[data-kds-print]').forEach(b=>b.onclick=()=>{
+    const o=adminOrders.find(x=>String(x.id)===String(b.dataset.kdsPrint));
+    if(o && !printReceipts([o],'merchant')) toast('打印被浏览器拦截，请再点一次');
+  });
 }
 
 async function loadClosing(force){
@@ -2676,6 +2833,9 @@ function adminSettingsHTML(){
     '<label class="switch"><input type="checkbox" id="s-rc-auto"'+(rc.autoPrint?' checked':'')+'><i></i></label>' +
     '<span style="font-size:13px;color:var(--mut);margin-left:10px">开：新单到自动弹打印（浏览器可能要求点一下确认；' +
     '想完全静默打印见 README 的 --kiosk-printing 说明）</span></div>' +
+    '<div class="field"><label>自动打印联次</label><select id="s-rc-auto-copies">' +
+    '<option value="both"'+(rc.autoPrintCopies!=='merchant'?' selected':'')+'>商家联 + 客户联</option>' +
+    '<option value="merchant"'+(rc.autoPrintCopies==='merchant'?' selected':'')+'>只商家联（后厨）</option></select></div>' +
     '<button class="big-btn" id="s-rc-save">保存打印设置</button>' +
     '<button class="ghost-btn" id="s-rc-test">打印测试小票（商家联+客户联）</button></div>' +
     '<div class="card"><h3 style="margin-top:0">Remark presets 备注选项</h3>' +
@@ -2815,6 +2975,7 @@ function bindCategoryPicker(){
   setDishFormCategory(dishFormCategory,dishFormCategoryEn,dishFormCategoryEmoji);
 }
 function bindAdminTab(){
+  bindKitchen();
   const main = document.getElementById('admin-main');
   main.querySelectorAll('[data-backup-now]').forEach(b=>b.onclick=async()=>{
     b.disabled=true;
@@ -3106,6 +3267,7 @@ function bindAdminTab(){
       saveReceiptSettings({
         width:parseInt(document.getElementById('s-rc-width').value)||80,
         autoPrint:document.getElementById('s-rc-auto').checked,
+        autoPrintCopies:document.getElementById('s-rc-auto-copies').value,
         address:document.getElementById('s-rc-address').value.trim(),
         phone:document.getElementById('s-rc-phone').value.trim()});
       toast('打印设置已保存');
@@ -3114,6 +3276,7 @@ function bindAdminTab(){
       saveReceiptSettings({
         width:parseInt(document.getElementById('s-rc-width').value)||80,
         autoPrint:document.getElementById('s-rc-auto').checked,
+        autoPrintCopies:document.getElementById('s-rc-auto-copies').value,
         address:document.getElementById('s-rc-address').value.trim(),
         phone:document.getElementById('s-rc-phone').value.trim()});
       printOrderReceipt({id:'test-'+uid(),table_no:'5',total:17.30,status:'pending',
@@ -3145,7 +3308,7 @@ async function boot(){
   try{ await initBackend(); }
   catch(e){ toast(e.message); }
   const route = ()=>{
-    clearInterval(custPoll); clearInterval(adminPoll);
+    clearInterval(custPoll); clearInterval(adminPoll); clearInterval(kdsTimer);
     if(location.hash.startsWith('#/admin')) renderAdmin();
     else renderCustomer();
   };
