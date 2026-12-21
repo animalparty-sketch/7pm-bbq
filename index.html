@@ -573,6 +573,50 @@ header.top .sub{margin-top:9px}
 .cancel-note{padding:10px 12px;font-size:13px}
 @media(max-width:640px){.cats{top:92px}.dish .pic{width:62px;height:62px;flex-basis:62px}.dish{gap:11px;padding:12px}}
 
+/* ---------- customer active-order pill 进行中订单（紧凑 sticky） ---------- */
+.active-order-slot{position:sticky;top:var(--cust-header-h,96px);z-index:26;
+padding:8px 14px 6px;background:linear-gradient(var(--bg) 84%,rgba(253,243,227,0))}
+.active-order-slot:empty{display:none}
+#app.has-active-order .cats{top:calc(var(--cust-header-h,96px) + var(--active-order-h,60px))}
+.active-order-pill{width:100%;min-height:46px;display:flex;align-items:center;gap:8px;
+padding:7px 12px 7px 9px;border-radius:999px;border:1px solid;text-align:left;
+font-size:13.5px;line-height:1.2;white-space:nowrap;overflow:hidden;
+box-shadow:0 10px 24px -16px rgba(60,35,10,.55);transition:transform .12s ease,background .2s ease}
+.active-order-pill:active{transform:scale(.99)}
+.active-order-pill:focus-visible{outline:3px solid rgba(185,143,78,.55);outline-offset:2px}
+.active-order-pill.pending{background:#fff3d2;border-color:#dfb95f;color:#654600}
+.active-order-pill.cooking{background:#e9f1fb;border-color:#9db9d8;color:#24476d}
+.active-order-pill.done{background:#e5f3ea;border-color:#8fc3a3;color:#1f5c3a}
+.active-order-pill.paid{background:#eef6f0;border-color:#a9cbb4;color:#24563a}
+.active-order-icon{position:relative;flex:0 0 30px;width:30px;height:30px;border-radius:50%;
+display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:900}
+.active-order-pill.pending .active-order-icon{background:#f0c35c}
+.active-order-pill.cooking .active-order-icon{background:#315f8f;color:#f3d38a}
+.active-order-pill.done .active-order-icon{background:#2e7d4f;color:#fff}
+.active-order-pill.paid .active-order-icon{background:#1f5c3a;color:#fff}
+.active-order-icon svg{width:18px;height:18px}
+.active-order-dot{width:10px;height:10px;border-radius:50%;background:#7a5200;
+box-shadow:0 0 0 4px rgba(255,255,255,.45);animation:active-order-pulse 1.6s ease-in-out infinite}
+@keyframes active-order-pulse{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(.78);opacity:.72}}
+.active-order-count{position:absolute;top:-6px;right:-7px;min-width:19px;height:19px;padding:0 5px;
+border-radius:999px;background:#1d1712;color:#f3ead9;border:2px solid #fffdf9;
+font-size:11px;font-weight:850;line-height:15px;text-align:center}
+.active-order-status{font-weight:850;letter-spacing:.1px}
+.active-order-meta{font-weight:650;opacity:.88;font-variant-numeric:tabular-nums}
+.active-order-sep{opacity:.45}
+.active-order-elapsed{margin-left:auto;font-weight:800;font-variant-numeric:tabular-nums}
+.active-order-chev{flex:0 0 auto;font-size:23px;line-height:1;font-weight:500;opacity:.72}
+.customer-order-switch{display:flex;gap:8px;overflow-x:auto;padding:2px 1px 12px;scrollbar-width:none}
+.customer-order-switch::-webkit-scrollbar{display:none}
+.customer-order-switch button{flex:0 0 auto;min-height:40px;padding:8px 14px;border-radius:999px;
+border:1px solid #d8c9ab;background:#fffdf9;color:var(--mut);font-size:13px;font-weight:750;
+font-variant-numeric:tabular-nums}
+.customer-order-switch button.on{background:#1d1712;border-color:#1d1712;color:#e8d9b8}
+@media(max-width:380px){.active-order-pill{gap:6px;padding-right:10px;font-size:12.5px}
+.active-order-icon{flex-basis:28px;width:28px;height:28px}}
+@media(prefers-reduced-motion:reduce){.active-order-dot{animation:none}.active-order-pill{transition:none}}
+@media print{.active-order-slot{display:none!important}}
+
 /* ---------- Kitchen Display KDS 后厨屏 ---------- */
 .kds{background:linear-gradient(165deg,#211912,#120e0b 62%);border:1px solid #4a3823;
 border-radius:18px;color:#f6efe2;padding:20px;box-shadow:0 24px 50px -28px rgba(18,14,11,.8)}
@@ -693,6 +737,48 @@ color:#fff;font-size:12px;font-weight:800;letter-spacing:.4px}
 border:1.5px solid #d8c9ab;border-radius:12px;margin-bottom:16px;background:#fff}
 @media print{.confirm-mask,.undo-toast{display:none!important}}
 
+/* ---------- merged table bill 同桌合并账单 / add-on rounds 加菜轮次 ---------- */
+.addon-badge{background:#315f8f!important;color:#fff!important;border:1px solid #315f8f;white-space:nowrap}
+.order-card.add-on{border-left-color:#315f8f}
+.table-unpaid{margin-top:8px;padding:7px 11px;border-radius:999px;width:fit-content;
+background:#e9f1fb;border:1px solid #b8cce2;color:#24476d;font-size:13px;font-weight:750;
+font-variant-numeric:tabular-nums}
+.table-card{grid-column:1/-1;border:1px solid #c9b896;border-left:5px solid var(--gold);
+border-radius:18px;padding:14px;background:linear-gradient(180deg,#fbf5e6,#fffdf9 150px);
+box-shadow:var(--shadow)}
+.table-card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;
+padding:2px 2px 12px;border-bottom:1px dashed #d8c9ab}
+.table-card-title{font-family:Georgia,"Songti SC",serif;font-size:25px;font-weight:650;letter-spacing:.6px}
+.table-card-title small{display:block;font-family:inherit;font-size:13px;color:var(--mut);
+letter-spacing:.4px;margin-top:3px}
+.table-card-totals{text-align:right;font-size:14px;color:var(--mut);line-height:1.55;
+font-variant-numeric:tabular-nums}
+.table-card-totals b{color:var(--ink);font-size:17px}
+.table-card-totals .unpaid b{color:#9c2b1e}
+.table-rounds{display:grid;grid-template-columns:repeat(auto-fill,minmax(315px,1fr));gap:14px;margin-top:14px}
+.table-rounds .order-card{margin:0}
+.round-title{font-family:Georgia,"Songti SC",serif;font-size:18px;font-weight:650;letter-spacing:.3px;white-space:nowrap}
+.table-card-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px;
+padding-top:13px;border-top:1px dashed #d8c9ab}
+.table-card-actions button{min-height:48px;padding:11px 18px;border-radius:12px;font-weight:800;font-size:15px}
+.table-bill-btn{background:#fff;border:1px solid #c9b896;color:var(--ink)}
+.table-paid-btn{background:#1d1712;border:1px solid #1d1712;color:#e8d9b8}
+.table-paid-btn:disabled{opacity:.42;cursor:not-allowed}
+.table-paid-note{color:var(--mut);font-size:13px;font-weight:650}
+.kds-addon-badge{display:inline-block;margin-top:7px;padding:4px 11px;border-radius:999px;
+background:#315f8f;color:#fff;font-size:12.5px;font-weight:850;letter-spacing:.4px}
+.kds-table-unpaid{margin:12px 0 2px;padding:8px 12px;border-radius:999px;width:fit-content;
+background:#e9f1fb;border:1px solid #b8cce2;color:#24476d;font-size:14px;font-weight:800;
+font-variant-numeric:tabular-nums}
+.kds-group{grid-column:1/-1;border:1px solid rgba(201,163,92,.55);border-left:5px solid #c9a35c;
+border-radius:17px;padding:14px;background:rgba(255,253,249,.045)}
+.kds-group-head{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center;
+color:#e8d9b8;font-size:18px;font-weight:800;padding:0 2px 12px}
+.kds-group-head span:last-child{color:#f3d38a;font-variant-numeric:tabular-nums}
+.kds-group-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:16px;align-items:start}
+@media(max-width:640px){.table-card{padding:11px}.table-rounds{grid-template-columns:1fr}
+.table-card-totals{text-align:left}.kds-group{padding:10px}.kds-group-grid{grid-template-columns:1fr}}
+
 /* ---------- receipt printing (58/80mm thermal) ---------- */
 #print-area{display:none}
 .btn-print{background:#fff;color:var(--teal-d)!important;border:2px solid var(--teal);
@@ -721,6 +807,7 @@ flex:0 0 auto!important;padding-left:18px!important;padding-right:18px!important
  .receipt .rc-total{font-size:19px;font-weight:900}
  .receipt .rc-cut{text-align:center;font-size:12px;letter-spacing:2px;margin:2px 0}
  .receipt .rc-thanks{text-align:center;font-size:14px;font-weight:700;margin-top:4px}
+ .receipt .rc-round{font-size:15px;font-weight:900;margin-top:6px}
  .receipt .rc-zh{font-size:.72em;font-weight:600}
  .receipt .rc-table .rc-zh{font-size:18px}
 }
@@ -1106,6 +1193,19 @@ const DB = {
     data.items = r.data||[];
     return data;
   },
+  /* 顾客菜单进行中订单 pill 只需要状态摘要，不拉订单明细 */
+  async getOrderSummaries(ids){
+    const wanted=[...new Set((ids||[]).map(String).filter(Boolean))];
+    if(!wanted.length) return [];
+    if(!LIVE){
+      const byId=new Map(LS.get('qr_orders',[]).map(o=>[String(o.id),o]));
+      return wanted.map(id=>byId.get(id)).filter(Boolean);
+    }
+    const {data,error} = await sb.from('orders').select('*').in('id',wanted);
+    if(error) throw error;
+    const byId=new Map((data||[]).map(o=>[String(o.id),o]));
+    return wanted.map(id=>byId.get(id)).filter(Boolean);
+  },
   async listOrders(){
     if(!LIVE) return LS.get('qr_orders',[]);
     const {data,error} = await sb.from('orders').select('*')
@@ -1290,7 +1390,8 @@ const DB = {
       const o=orders.find(x=>String(x.id)===String(id));
       if(!o || o.status!=='done' ||
          (expectedPaid!==undefined && isPaid(o)!==!!expectedPaid)) throw flowError();
-      o.paid=paid; o.paid_method=paid?'cash':''; LS.set('qr_orders',orders);
+      o.paid=paid; o.paid_method=paid?'cash':'';
+      o.updated_at=new Date().toISOString(); LS.set('qr_orders',orders);
       return;
     }
     let q=sb.from('orders')
@@ -1572,6 +1673,14 @@ async function uploadDishImage(file){
 /* ================= 顾客端 ================= */
 let menuCache = [], cart = {}, curCat = '全部', tableNo = '', lastOrderId = null;
 let custPoll = null;
+let activeOrderOrders = [], activeOrderTick = null, activeOrderPoll = null;
+let activeOrderRefreshSeq = 0, customerStickyResizeBound = false;
+const PAID_PILL_GRACE_MS = 3*60*1000;
+const CUSTOMER_ORDER_MAX_AGE_MS = 24*60*60*1000;
+const ACTIVE_ORDER_LABELS = {
+  pending:'Pending 待接单', cooking:'Cooking 制作中',
+  done:'Done 已完成', paid:'Paid 已付款'
+};
 
 function demoBanner(){
   return LIVE ? '' :
@@ -1581,7 +1690,169 @@ function headerHTML(sub){
   return '<header class="top"><h1>'+esc(CFG.shopName)+'</h1>'+
     '<div class="sub">'+sub+'</div></header>';
 }
+/* 本机记住同一桌的多张订单；兼容旧版 qr_last_order_<table> 单订单记录。 */
+function trackedOrderIds(table){
+  const key='qr_tracked_orders_'+(table||'x');
+  let ids=LS.get(key,[]);
+  if(!Array.isArray(ids)) ids=[];
+  ids=[...new Set(ids.map(String).filter(Boolean))];
+  const legacy=LS.get('qr_last_order_'+(table||'x'),null);
+  if(legacy && !ids.includes(String(legacy))){
+    ids.push(String(legacy));
+    LS.set(key,ids);
+  }
+  return ids;
+}
+function saveTrackedOrderIds(table,ids){
+  const clean=[...new Set((ids||[]).map(String).filter(Boolean))].slice(-20);
+  const key='qr_tracked_orders_'+(table||'x');
+  if(clean.length){
+    LS.set(key,clean);
+    LS.set('qr_last_order_'+(table||'x'),clean[clean.length-1]);
+  }else{
+    try{
+      localStorage.removeItem(key);
+      localStorage.removeItem('qr_last_order_'+(table||'x'));
+    }catch(e){}
+  }
+  return clean;
+}
+function rememberCustomerOrder(table,id){
+  if(!id) return;
+  const ids=trackedOrderIds(table).filter(x=>x!==String(id));
+  ids.push(String(id));
+  saveTrackedOrderIds(table,ids);
+  if(String(table)===String(tableNo)) lastOrderId=String(id);
+}
+function forgetCustomerOrder(table,id){
+  saveTrackedOrderIds(table,trackedOrderIds(table).filter(x=>x!==String(id)));
+}
+function customerOrderState(o){
+  if(!o) return '';
+  if(o.status==='done' && isPaid(o)) return 'paid';
+  if(o.status==='served') return 'cooking';
+  return o.status||'';
+}
+function isRelevantCustomerOrder(o,now){
+  if(!o || !['pending','cooking','served','done'].includes(o.status)) return false;
+  const created=new Date(o.created_at).getTime();
+  if(!isNaN(created) && now-created>CUSTOMER_ORDER_MAX_AGE_MS) return false;
+  if(customerOrderState(o)==='paid'){
+    const changed=new Date(o.updated_at||o.created_at).getTime();
+    if(!isNaN(changed) && now-changed>PAID_PILL_GRACE_MS) return false;
+  }
+  return true;
+}
+function relevantCustomerOrders(orders,now){
+  const priority={pending:0,cooking:1,done:2,paid:3};
+  return (orders||[]).filter(o=>isRelevantCustomerOrder(o,now))
+    .sort((a,b)=>{
+      const pa=priority[customerOrderState(a)]??9;
+      const pb=priority[customerOrderState(b)]??9;
+      if(pa!==pb) return pa-pb;
+      return new Date(a.created_at)-new Date(b.created_at);
+    });
+}
+function activeOrderElapsedMs(o,now){
+  const created=new Date(o&&o.created_at).getTime();
+  if(isNaN(created)) return 0;
+  let end=now;
+  if(o.status==='done'){
+    const changed=new Date(o.updated_at||o.created_at).getTime();
+    if(!isNaN(changed)) end=changed;
+  }
+  return Math.max(0,end-created);
+}
+function syncCustomerStickyOffsets(){
+  const app=document.getElementById('app');
+  const header=app&&app.querySelector('header.top');
+  const slot=document.getElementById('active-order-slot');
+  if(!app || !header) return;
+  app.style.setProperty('--cust-header-h',header.offsetHeight+'px');
+  app.style.setProperty('--active-order-h',(slot?slot.offsetHeight:0)+'px');
+}
+function stopActiveOrderTimers(){
+  clearInterval(activeOrderTick); clearInterval(activeOrderPoll);
+  activeOrderTick=null; activeOrderPoll=null;
+}
+function drawActiveOrderPill(){
+  const slot=document.getElementById('active-order-slot');
+  const app=document.getElementById('app');
+  if(!slot || !app) return;
+  const orders=activeOrderOrders;
+  if(!orders.length){
+    slot.innerHTML=''; app.classList.remove('has-active-order');
+    stopActiveOrderTimers(); syncCustomerStickyOffsets(); return;
+  }
+  const primary=orders[0], state=customerOrderState(primary);
+  const label=ACTIVE_ORDER_LABELS[state]||state;
+  const total=orders.reduce((sum,o)=>sum+Number(o.total||0),0);
+  const elapsed=elapsedText(activeOrderElapsedMs(primary,Date.now()));
+  const icon=state==='pending' ? '<span class="active-order-dot"></span>' :
+    state==='cooking' ? iconSVG('grilled') : '✓';
+  const count=orders.length>1
+    ? '<span class="active-order-count" aria-hidden="true">'+orders.length+'</span>' : '';
+  slot.innerHTML='<button type="button" class="active-order-pill '+state+'" '+
+    'id="active-order-pill" data-active-order="'+esc(primary.id)+'" data-state="'+state+'" '+
+    'aria-label="'+esc(label)+', Table '+esc(primary.table_no)+', '+esc(money(total))+', '+
+      esc(elapsed)+(orders.length>1?', '+orders.length+' orders':'')+'">'+
+    '<span class="active-order-icon" aria-hidden="true">'+icon+count+'</span>'+
+    '<span class="active-order-status">'+esc(label)+'</span>'+
+    '<span class="active-order-sep" aria-hidden="true">·</span>'+
+    '<span class="active-order-meta">Table '+esc(primary.table_no)+'</span>'+
+    '<span class="active-order-sep" aria-hidden="true">·</span>'+
+    '<span class="active-order-meta">'+esc(money(total))+'</span>'+
+    '<span class="active-order-elapsed" data-active-elapsed>'+esc(elapsed)+'</span>'+
+    '<span class="active-order-chev" aria-hidden="true">›</span></button>';
+  app.classList.add('has-active-order');
+  document.getElementById('active-order-pill').onclick=()=>renderOrderStatus(primary.id);
+  syncCustomerStickyOffsets();
+}
+function startActiveOrderTimers(){
+  if(!activeOrderTick){
+    activeOrderTick=setInterval(()=>{
+      const primary=activeOrderOrders[0];
+      const el=document.querySelector('[data-active-elapsed]');
+      if(!primary || !el){ stopActiveOrderTimers(); return; }
+      el.textContent=elapsedText(activeOrderElapsedMs(primary,Date.now()));
+      if(customerOrderState(primary)==='paid' &&
+         !isRelevantCustomerOrder(primary,Date.now())) refreshActiveOrderPill();
+    },1000);
+  }
+  if(!activeOrderPoll)
+    activeOrderPoll=setInterval(()=>refreshActiveOrderPill(),5000);
+}
+async function refreshActiveOrderPill(){
+  const slot=document.getElementById('active-order-slot');
+  if(!slot) return;
+  const seq=++activeOrderRefreshSeq, table=tableNo;
+  const ids=trackedOrderIds(table);
+  if(!ids.length){
+    activeOrderOrders=[]; drawActiveOrderPill(); return;
+  }
+  try{
+    const fetched=await DB.getOrderSummaries(ids);
+    if(seq!==activeOrderRefreshSeq || table!==tableNo ||
+       !document.getElementById('active-order-slot')) return;
+    const now=Date.now();
+    const byId=new Map(fetched.map(o=>[String(o.id),o]));
+    const keep=ids.filter(id=>{
+      const o=byId.get(id);
+      return o && String(o.table_no)===String(table) &&
+        isRelevantCustomerOrder(o,now);
+    });
+    if(keep.length!==ids.length) saveTrackedOrderIds(table,keep);
+    activeOrderOrders=relevantCustomerOrders(
+      keep.map(id=>byId.get(id)).filter(Boolean),now);
+    drawActiveOrderPill();
+    if(activeOrderOrders.length) startActiveOrderTimers();
+  }catch(e){
+    /* 网络短暂失败时保留现有 pill，5 秒后重试，不误删本机订单记录。 */
+    if(activeOrderOrders.length) startActiveOrderTimers();
+  }
+}
 async function renderCustomer(){
+  stopActiveOrderTimers(); activeOrderOrders=[];
   const app = document.getElementById('app');
   app.className = '';
   const params = new URLSearchParams(location.search);
@@ -1591,6 +1862,7 @@ async function renderCustomer(){
       (tableNo ? '<span class="pill">Table '+esc(tableNo)+' · '+esc(tableNo)+' 号桌</span>'
                : '<span class="pill">Menu 菜单</span>')) +
     demoBanner() +
+    '<div class="active-order-slot" id="active-order-slot"></div>' +
     '<main id="cust-main"><div class="skel" style="height:46px;margin-top:14px"></div>'+
     '<div class="skel" style="height:102px"></div><div class="skel" style="height:102px"></div>'+
     '<div class="skel" style="height:102px"></div></main>' +
@@ -1598,6 +1870,11 @@ async function renderCustomer(){
     '<div class="drawer-mask" id="drawer-mask"></div>' +
     '<div class="drawer" id="drawer"></div>';
   document.getElementById('drawer-mask').onclick = closeDrawer;
+  if(!customerStickyResizeBound){
+    customerStickyResizeBound=true;
+    window.addEventListener('resize',syncCustomerStickyOffsets);
+  }
+  syncCustomerStickyOffsets();
   try{ [menuCache] = await Promise.all([DB.getMenu(),DB.getRemarkSettings()]); }
   catch(e){
     document.getElementById('cust-main').innerHTML =
@@ -1605,22 +1882,8 @@ async function renderCustomer(){
       '<br><br><button class="mini-btn" onclick="location.reload()">Retry 重试</button></div>';
     return;
   }
-  drawMenu(); drawCartBar();
-  if(lastOrderId) checkLastOrderBanner();
-}
-async function checkLastOrderBanner(){
-  try{
-    const o = await DB.getOrder(lastOrderId);
-    if(o && o.status!=='done' && o.status!=='cancelled'){
-      const main = document.getElementById('cust-main');
-      const div = document.createElement('div');
-      div.className='banner'; div.style.cssText='margin:0 0 12px;background:#e7f7ee;border-color:#7fd6a8;color:#14532d';
-      div.innerHTML = '<b>Order 进行中订单</b> · '+esc(STATUS[o.status]||o.status)+' '+
-        '<a href="#" id="view-order" style="font-weight:800;color:#14532d">View 查看 →</a>';
-      main.prepend(div);
-      div.querySelector('#view-order').onclick = e=>{ e.preventDefault(); renderOrderStatus(o.id); };
-    }
-  }catch(e){}
+  drawMenu(); drawCartBar(); syncCustomerStickyOffsets();
+  refreshActiveOrderPill();
 }
 function categories(){
   const cats = [];
@@ -1879,7 +2142,7 @@ async function submitOrder(){
   try{
     const saved = await DB.createOrder(order);
     cart = {}; closeDrawer();
-    LS.set('qr_last_order_'+table, saved.id);
+    rememberCustomerOrder(table,saved.id);
     toast('Ordered 已下单');
     renderOrderStatus(saved.id);
   }catch(e){
@@ -1905,25 +2168,45 @@ async function submitOrder(){
   }
 }
 async function renderOrderStatus(orderId){
-  clearInterval(custPoll);
+  clearInterval(custPoll); stopActiveOrderTimers();
   const app = document.getElementById('app');
   app.className='';
   app.innerHTML = headerHTML('') + demoBanner() +
     '<main class="no-cart" id="status-main"><div class="skel" style="height:170px;margin-top:6px"></div>'+
     '<div class="skel" style="height:150px"></div></main>';
   const draw = async ()=>{
-    let o;
-    try{ o = await DB.getOrder(orderId); }
+    let o, tracked=[];
+    try{
+      o = await DB.getOrder(orderId);
+      if(o){
+        const ids=trackedOrderIds(o.table_no);
+        if(ids.length>1){
+          const summaries=await DB.getOrderSummaries(ids);
+          tracked=relevantCustomerOrders(summaries,Date.now())
+            .filter(x=>String(x.table_no)===String(o.table_no));
+        }
+      }
+    }
     catch(e){ document.getElementById('status-main').innerHTML=
       '<div class="empty">Load failed 加载失败</div>'; return; }
     const main = document.getElementById('status-main');
     if(!main) return;
     if(!o){ main.innerHTML='<div class="empty">Not found 找不到订单</div>'; return; }
+    if(o.status==='cancelled') forgetCustomerOrder(o.table_no,o.id);
     const idx = o.status==='served' ? 1 : STATUS_FLOW.indexOf(o.status);
     const icons = {pending:'01',cooking:'02',done:'03'};
     let html = '';
     const STATUS_EN={pending:'Pending',cooking:'Cooking',served:'Cooking',done:'Done',cancelled:'Cancelled'};
     const STATUS_ICON={pending:'all',cooking:'grilled',served:'grilled',done:'snacks',cancelled:'plus'};
+    if(tracked.length>1 && tracked.some(x=>String(x.id)===String(o.id))){
+      html += '<div class="customer-order-switch" aria-label="Orders 订单">' +
+        tracked.map(x=>{
+          const state=customerOrderState(x);
+          return '<button type="button" data-switch-order="'+esc(x.id)+'"'+
+            (String(x.id)===String(o.id)?' class="on" aria-current="true"':'')+'>'+
+            esc(ACTIVE_ORDER_LABELS[state]||state)+' · '+esc(money(x.total))+'</button>';
+        }).join('') + '</div>';
+    }
     if(o.status==='cancelled'){
       html += '<div class="card status-hero"><div class="sicon"><span class="cancelled-mark">×</span></div>'+
         '<div class="st-en">Cancelled</div><div class="st-zh">已取消</div>'+
@@ -1957,18 +2240,20 @@ async function renderOrderStatus(orderId){
         html += '<div class="cancel-note">Ask staff 请找店员</div>';
       }
     }
-    html += '<button class="ghost-btn" id="print-receipt">Print 打印小票</button>' +
-      '<button class="ghost-btn" id="back-menu">Menu 菜单</button>';
+    html += '<button class="ghost-btn" id="back-menu">Menu 菜单</button>';
     main.innerHTML = html;
-    document.getElementById('print-receipt').onclick = ()=>{
-      if(!printReceipts([o],'customer')) toast('Tap again 请再点一次'); };
+    main.querySelectorAll('[data-switch-order]').forEach(b=>
+      b.onclick=()=>renderOrderStatus(b.dataset.switchOrder));
+    const goMenu=()=>{
+      tableNo=String(o.table_no); LS.set('qr_table',tableNo);
+      try{ history.replaceState(null,'','?table='+encodeURIComponent(tableNo)); }catch(e){}
+      renderCustomer();
+    };
     const addMoreBtn=document.getElementById('add-more');
-    if(addMoreBtn && !addMoreBtn.disabled)
-      addMoreBtn.onclick = ()=>{ location.search='?table='+encodeURIComponent(o.table_no); };
+    if(addMoreBtn && !addMoreBtn.disabled) addMoreBtn.onclick = goMenu;
     const newOrderBtn=document.getElementById('new-order');
     if(newOrderBtn) newOrderBtn.onclick = ()=>{
-      try{ localStorage.removeItem('qr_last_order_'+o.table_no); }catch(e){}
-      location.search='?table='+encodeURIComponent(o.table_no);
+      forgetCustomerOrder(o.table_no,o.id); goMenu();
     };
     const modifyBtn=document.getElementById('modify-order');
     if(modifyBtn) modifyBtn.onclick=()=>renderModifyOrder(o.id);
@@ -1990,7 +2275,7 @@ async function renderOrderStatus(orderId){
         toast('Failed 失败：'+(e.message||e));
       }
     };
-    document.getElementById('back-menu').onclick = ()=>{ location.search='?table='+encodeURIComponent(o.table_no); };
+    document.getElementById('back-menu').onclick = goMenu;
     if(o.status==='cancelled' || (o.status==='done' && isPaid(o))) clearInterval(custPoll);
   };
   await draw();
@@ -2201,6 +2486,8 @@ function merchantReceiptHTML(o){
     '<div class="rc-center"><span class="rc-copy">MERCHANT COPY <span class="rc-zh">· 商家联</span></span></div>' +
     '<div class="rc-table">Table '+esc(o.table_no)+' <span class="rc-zh">'+esc(o.table_no)+'号桌</span></div>' +
     '<div class="rc-meta rc-center">Order No. <span class="rc-zh">单号</span> '+esc(shortOrderNo(o))+' · '+esc(fmtDateTime(o.created_at))+'</div>' +
+    (o._isAddOn?'<div class="rc-center rc-round">ADD-ON <span class="rc-zh">加菜</span>'+
+      (o._tableUnpaidTotal!=null?' · Table unpaid <span class="rc-zh">本桌未付</span> '+money(o._tableUnpaidTotal):'')+'</div>':'') +
     '<div class="rc-hr"></div>' +
     (o.items||[]).map(it=>'<div class="rc-row rc-item"><span>'+rcDishHTML(it)+'</span><span>× '+it.qty+'</span></div>' +
       normalizeToppings(it.toppings).filter(t=>t.qty>0).map(t=>
@@ -2236,17 +2523,46 @@ function customerReceiptHTML(o){
     '<div class="rc-thanks">Thank you! <span class="rc-zh">谢谢光临，欢迎再来！</span></div>' +
     '</div>';
 }
-/* copies: 'both' 商家+客户 / 'merchant' 只商家联（后厨）/ 'customer' 只客户联。返回是否成功调起打印 */
-function printReceipts(orders,copies){
-  const list=(Array.isArray(orders)?orders:[orders]).filter(Boolean);
-  if(!list.length) return false;
+function tableBillReceiptHTML(orders){
+  const rounds=(orders||[]).filter(o=>o&&o.status!=='cancelled')
+    .slice().sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
+  if(!rounds.length) return '';
+  const st=receiptSettings(), table=rounds[0].table_no;
+  const total=rounds.reduce((sum,o)=>sum+Number(o.total||0),0);
+  const unpaid=rounds.filter(o=>!isPaid(o))
+    .reduce((sum,o)=>sum+Number(o.total||0),0);
+  return '<div class="receipt">' +
+    '<div class="rc-center"><div class="rc-shop">'+esc(CFG.shopName)+'</div>' +
+    (st.address?'<div class="rc-meta">'+esc(st.address)+'</div>':'') +
+    (st.phone?'<div class="rc-meta">Tel <span class="rc-zh">电话</span> '+esc(st.phone)+'</div>':'') +
+    '<span class="rc-copy">TABLE BILL <span class="rc-zh">· 本桌账单</span></span></div>' +
+    '<div class="rc-table">Table '+esc(table)+' <span class="rc-zh">'+esc(table)+'号桌</span></div>' +
+    '<div class="rc-hr"></div>' +
+    rounds.map((o,i)=>
+      '<div class="rc-round">'+(i===0?'Round 1 <span class="rc-zh">第一轮</span>'
+        :'Add-on Round '+(i+1)+' <span class="rc-zh">加菜第'+(i+1)+'轮</span>')+
+      ' · '+esc(shortOrderNo(o))+'</div>' +
+      (o.items||[]).map(it=>'<div class="rc-row"><span>'+rcDishHTML(it)+' × '+it.qty+'</span>'+
+        '<span>'+money(it.price*it.qty)+'</span></div>' +
+        normalizeToppings(it.toppings).filter(t=>t.qty>0).map(t=>
+          '<div class="rc-remark">+ '+rcDishHTML(t)+' × '+t.qty+' · '+money(t.price)+' each</div>').join('') +
+        (it.remark?'<div class="rc-remark">Note <span class="rc-zh">备注</span>: '+remarkHTML(it.remark)+'</div>':'')).join('') +
+      '<div class="rc-row rc-meta"><span>Round total <span class="rc-zh">本轮合计</span></span>'+
+      '<span>'+money(o.total)+(isPaid(o)?' · Paid 已付款':'')+'</span></div>'
+    ).join('') +
+    '<div class="rc-hr"></div>' +
+    '<div class="rc-row rc-total"><span>TABLE TOTAL <span class="rc-zh">本桌合计</span></span>'+
+    '<span>'+money(total)+'</span></div>' +
+    '<div class="rc-row"><span>UNPAID <span class="rc-zh">未付</span></span><span><b>'+money(unpaid)+'</b></span></div>' +
+    '<div class="rc-center rc-meta">'+(unpaid<=0.004
+      ? 'Paid <span class="rc-zh">已付款</span>'
+      : 'Pay at counter <span class="rc-zh">柜台付款</span>')+'</div>' +
+    '<div class="rc-thanks">Thank you! <span class="rc-zh">谢谢光临，欢迎再来！</span></div></div>';
+}
+function printReceiptParts(parts){
+  if(!parts.length) return false;
   const st=receiptSettings();
   const cut='<div class="rc-cut">✂ - - - - - - - - - -</div>';
-  const parts=[];
-  list.forEach(o=>{
-    if(copies!=='customer') parts.push(merchantReceiptHTML(o));
-    if(copies!=='merchant') parts.push(customerReceiptHTML(o));
-  });
   const area=document.getElementById('print-area');
   area.style.width=st.width+'mm';
   area.innerHTML=parts.join(cut);
@@ -2262,7 +2578,21 @@ function printReceipts(orders,copies){
   setTimeout(cleanup,1500); /* afterprint 不触发的浏览器兜底 */
   return true;
 }
+function printReceipts(orders,copies){
+  const list=(Array.isArray(orders)?orders:[orders]).filter(Boolean);
+  if(!list.length) return false;
+  const parts=[];
+  list.forEach(o=>{
+    if(copies!=='customer') parts.push(merchantReceiptHTML(o));
+    if(copies!=='merchant') parts.push(customerReceiptHTML(o));
+  });
+  return printReceiptParts(parts);
+}
 function printOrderReceipt(o){ return printReceipts([o],'both'); }
+function printTableBill(orders){
+  const html=tableBillReceiptHTML(orders);
+  return html ? printReceiptParts([html]) : false;
+}
 
 
 /* ================= Closing 结账统计（马来西亚时间 MYT, UTC+8） ================= */
@@ -2519,28 +2849,35 @@ function showUndoToast(label,action){
   t.classList.remove('show'); void t.offsetWidth; t.classList.add('show');
   undoTimer=setTimeout(hideUndoToast,10000);
   t.querySelector('#undo-btn').onclick=async e=>{
-    if(!undoAction || orderActionBusy.has(String(action.id))) return;
+    const ids=action.kind==='table-paid' ? action.ids.map(String) : [String(action.id)];
+    if(!undoAction || ids.some(id=>orderActionBusy.has(id))) return;
     const btn=e.currentTarget; btn.disabled=true;
-    orderActionBusy.add(String(action.id));
-    setOrderButtonsDisabled(action.id,true);
+    ids.forEach(id=>{ orderActionBusy.add(id); setOrderButtonsDisabled(id,true); });
     try{
-      await DB.undoOrderAction(action.id,action);
-      [adminOrders,closingOrders||[]].forEach(list=>{
-        const o=list.find(x=>String(x.id)===String(action.id));
-        if(!o) return;
-        if(action.kind==='paid'){ o.paid=action.restorePaid;
-          o.paid_method=action.restorePaid?'cash':''; }
-        else { o.status=action.restoreStatus;
-          if(action.restoreStatus==='pending') o.accepted_at=null; }
-      });
+      if(action.kind==='table-paid'){
+        for(const id of ids) await DB.setPaid(id,false,true);
+        [adminOrders,closingOrders||[]].forEach(list=>list.forEach(o=>{
+          if(ids.includes(String(o.id))){ o.paid=false; o.paid_method=''; }
+        }));
+      }else{
+        await DB.undoOrderAction(action.id,action);
+        [adminOrders,closingOrders||[]].forEach(list=>{
+          const o=list.find(x=>String(x.id)===String(action.id));
+          if(!o) return;
+          if(action.kind==='paid'){ o.paid=action.restorePaid;
+            o.paid_method=action.restorePaid?'cash':''; }
+          else { o.status=action.restoreStatus;
+            if(action.restoreStatus==='pending') o.accepted_at=null; }
+        });
+      }
       hideUndoToast(); toast('Undone 已撤销');
       drawAdmin(); refreshAdmin(false);
     }catch(err){
       toast(err.message||'Cannot undo 无法撤销');
       btn.disabled=false;
     }finally{
-      orderActionBusy.delete(String(action.id));
-      setOrderButtonsDisabled(action.id,false);
+      ids.forEach(id=>{ orderActionBusy.delete(id);
+        setOrderButtonsDisabled(id,false); });
     }
   };
 }
@@ -2597,12 +2934,16 @@ async function refreshAdmin(first,force){
   try{
     const [orders,menu] = await Promise.all([
       DB.listOrders(), DB.getMenu(), DB.getRemarkSettings()]);
+    annotateTableSessions(orders);
     const ids = new Set(orders.map(o=>o.id));
     if(knownOrderIds && !first){
       const fresh = orders.filter(o=>!knownOrderIds.has(o.id) && o.status==='pending');
       if(fresh.length){
         beep();
-        toast('新订单！'+fresh.map(o=>o.table_no+'号桌').join('、'));
+        const addOns=fresh.filter(o=>o._isAddOn);
+        toast(addOns.length
+          ? 'Add-on 加菜！'+addOns.map(o=>o.table_no+'号桌 · 本桌未付 '+money(o._tableUnpaidTotal)).join('、')
+          : '新订单！'+fresh.map(o=>o.table_no+'号桌').join('、'));
         fresh.forEach(o=>o._flash=true);
         if(receiptSettings().autoPrint){
           const ok=printReceipts(fresh,receiptSettings().autoPrintCopies==='merchant'?'merchant':'both');
@@ -2715,29 +3056,103 @@ function startOrderTimerTick(){
     });
   },1000);
 }
-function orderCardHTML(o){
+/* ---------- same-table sessions 同桌会话 / add-on rounds 加菜 ----------
+   一桌未结清期间的后续订单是加菜轮次；全部轮次完成并付款后，
+   再下的订单算新一桌。Closing 仍按单张订单统计，不受合并视图影响。 */
+function annotateTableSessions(orders){
+  const today=mytDateStr();
+  (orders||[]).forEach(o=>{
+    if(!o) return;
+    o._isAddOn=false; o._tableSessionId=''; o._tableSessionDate='';
+    o._tableOrderCount=1; o._tableOpenCount=1;
+    o._tableTotal=Number(o.total||0);
+    o._tableUnpaidTotal=isPaid(o)?0:Number(o.total||0);
+  });
+  const byTableDay=new Map();
+  (orders||[]).filter(o=>o&&o.table_no&&o.status!=='cancelled').forEach(o=>{
+    const created=new Date(o.created_at);
+    if(isNaN(created)) return;
+    const date=mytDateStr(created), key=String(o.table_no)+'|'+date;
+    if(!byTableDay.has(key)) byTableDay.set(key,{date,list:[]});
+    byTableDay.get(key).list.push(o);
+  });
+  byTableDay.forEach((group,key)=>{
+    group.list.sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
+    let session=null, seq=0;
+    const sessions=[];
+    group.list.forEach(o=>{
+      const created=new Date(o.created_at).getTime();
+      if(session && session.length &&
+         session.every(x=>x.status==='done'&&isPaid(x))){
+        const closedAt=Math.max(...session.map(x=>
+          new Date(x.updated_at||x.created_at).getTime()||0));
+        if(created>closedAt) session=null;
+      }
+      if(!session){ session=[]; sessions.push(session); seq++; }
+      o._tableSessionId=key+'#'+seq;
+      o._tableSessionDate=group.date;
+      o._isAddOn=group.date===today && session.length>0;
+      session.push(o);
+    });
+    sessions.forEach(sessionOrders=>{
+      const total=sessionOrders.reduce((sum,o)=>sum+Number(o.total||0),0);
+      const unpaidOrders=sessionOrders.filter(o=>!isPaid(o));
+      const unpaid=unpaidOrders.reduce((sum,o)=>sum+Number(o.total||0),0);
+      sessionOrders.forEach(o=>{
+        o._tableOrderCount=sessionOrders.length;
+        o._tableOpenCount=unpaidOrders.length;
+        o._tableTotal=Math.round(total*100)/100;
+        o._tableUnpaidTotal=Math.round(unpaid*100)/100;
+      });
+    });
+  });
+  return orders;
+}
+function tableSessionOrders(sessionId){
+  return adminOrders.filter(o=>o._tableSessionId===sessionId)
+    .sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
+}
+function isOpenTableOrder(o){
+  return ['pending','cooking','served'].includes(o.status) ||
+    (o.status==='done' && !isPaid(o));
+}
+
+function orderCardHTML(o,opts){
+  opts=opts||{};
+  const merged=!!opts.merged, round=opts.round||1;
   const nextBtn = {
     pending:'<button class="btn-accept" data-status="cooking" data-id="'+o.id+'">Accept 接单</button>',
     cooking:'<button class="btn-serve" data-status="done" data-id="'+o.id+'">Complete 完成制作</button>',
     served:'<button class="btn-done" data-status="done" data-id="'+o.id+'">Complete 完成制作</button>',
     done:'', cancelled:''
   }[o.status]||'';
-  return '<div class="order-card '+o.status+
+  const headTitle=merged
+    ? '<span class="round-title">'+(round===1?'Round 1 第一轮'
+        :'Add-on Round '+round+' 加菜第'+round+'轮')+'</span>'
+    : '<span class="oc-table">'+esc(o.table_no)+' 号桌</span>';
+  return '<div class="order-card '+o.status+(merged?' round-card':'')+
+    (o._isAddOn?' add-on':'')+
     (o.status==='done'?(isPaid(o)?' paid':' unpaid'):'')+(o._flash?' flash':'')+
-    '" data-order-card="'+esc(o.id)+'">' +
-    '<div class="oc-head"><span class="oc-table">'+esc(o.table_no)+' 号桌</span>' +
-    '<span class="badge b-'+o.status+'">'+STATUS[o.status]+'</span>'+
+    '" data-order-card="'+esc(o.id)+'"'+(merged?' data-round="'+round+'"':'')+'>' +
+    '<div class="oc-head">'+headTitle +
+    '<span><span class="badge b-'+o.status+'">'+STATUS[o.status]+'</span>'+
+    (o._isAddOn?' <span class="badge addon-badge">Add-on 加菜</span>':'')+
     (o.modified_at?' <span class="badge modified-badge">Modified 已修改</span>':'')+
-    (o.status==='done'?' <span class="badge '+(isPaid(o)?'b-served':'b-pending')+'">'+paidLabel(o)+'</span>':'')+'</div>' +
+    (o.status==='done'?' <span class="badge '+(isPaid(o)?'b-served':'b-pending')+'">'+paidLabel(o)+'</span>':'')+
+    '</span></div>' +
     orderFlowHTML(o) + orderTimerHTML(o) +
     '<div class="oc-time">'+fmtTime(o.created_at)+
     (o.modified_at?' · Modified 已修改 '+esc(fmtDateTime(o.modified_at)):'')+'</div>' +
+    (!merged && o._tableOrderCount>1
+      ? '<div class="table-unpaid">Table unpaid 本桌未付 <b>'+money(o._tableUnpaidTotal)+
+        '</b> · '+o._tableOrderCount+' rounds</div>' : '') +
     '<div style="margin-top:8px">' + (o.items||[]).map(it=>
       '<div class="order-line"><span><b>'+dishNameHTML(it)+'</b> × '+it.qty+
       (it.remark?' <span class="r">'+esc(it.remark)+'</span>':'')+
       '</span><span>'+money(it.price*it.qty)+'</span></div>'+toppingsHTML(it)).join('') + '</div>' +
-    '<div class="sum-row grand"><span>合计</span><span>'+money(o.total)+'</span></div>' +
-    (o.status==='done'
+    '<div class="sum-row grand"><span>'+(merged?'Round total 本轮合计':'合计')+
+    '</span><span>'+money(o.total)+'</span></div>' +
+    (!merged && o.status==='done'
       ? '<div class="pay-row no-print"><button type="button" class="pay-btn'+
         (isPaid(o)?' on':'')+'" data-paid-toggle="'+(!isPaid(o))+'" data-id="'+o.id+
         '" aria-pressed="'+isPaid(o)+'">'+
@@ -2749,12 +3164,63 @@ function orderCardHTML(o){
         o.id+'">Cancel order 取消订单</button></div>' : '') +
     '</div>';
 }
+function tableCardHTML(rounds){
+  const sorted=rounds.slice().sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
+  const first=sorted[0], sessionId=first._tableSessionId;
+  const total=sorted.reduce((sum,o)=>sum+Number(o.total||0),0);
+  const unpaid=sorted.filter(o=>!isPaid(o))
+    .reduce((sum,o)=>sum+Number(o.total||0),0);
+  const allDone=sorted.every(o=>o.status==='done');
+  const canPay=allDone && unpaid>0.004;
+  return '<section class="table-card" data-table-card="'+esc(first.table_no)+
+    '" data-table-session="'+esc(sessionId)+'">' +
+    '<div class="table-card-head"><div class="table-card-title">Table '+esc(first.table_no)+
+    ' · '+esc(first.table_no)+' 号桌' +
+    '<small>'+sorted.length+' rounds · Add-on 加菜合并</small></div>' +
+    '<div class="table-card-totals">Table total 本桌合计 <b>'+money(total)+'</b><br>' +
+    '<span class="unpaid">Unpaid 未付 <b>'+money(unpaid)+'</b></span></div></div>' +
+    '<div class="table-rounds">' +
+      sorted.map((o,i)=>orderCardHTML(o,{merged:true,round:i+1})).join('') +
+    '</div>' +
+    '<div class="table-card-actions no-print">' +
+      '<button type="button" class="table-bill-btn" data-table-bill="'+esc(sessionId)+
+        '">Print table bill 打印本桌账单</button>' +
+      '<button type="button" class="table-paid-btn" data-table-paid="'+esc(sessionId)+
+        '"'+(canPay?'':' disabled')+'>Mark table paid 本桌已付款</button>' +
+      (!allDone?'<span class="table-paid-note">Complete all rounds first 先完成全部轮次</span>':'') +
+    '</div></section>';
+}
 function adminOrdersHTML(){
-  const active = adminOrders.filter(o=>['pending','cooking','served'].includes(o.status))
+  annotateTableSessions(adminOrders);
+  const open = adminOrders.filter(isOpenTableOrder)
     .sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
-  const finished = adminOrders.filter(o=>['done','cancelled'].includes(o.status)).slice(0,12);
-  let html = '<h3 style="margin:4px 0 12px">进行中（'+active.length+'）· Oldest first 先到先做</h3>';
-  html += active.length ? '<div class="board">'+active.map(orderCardHTML).join('')+'</div>'
+  const activeCount=open.filter(o=>
+    ['pending','cooking','served'].includes(o.status)).length;
+  const unpaidDoneCount=open.length-activeCount;
+  const units=[], unitBySession=new Map(), displayed=new Set();
+  open.forEach(o=>{
+    if(o._tableSessionId && o._tableOrderCount>1){
+      if(!unitBySession.has(o._tableSessionId)){
+        const rounds=tableSessionOrders(o._tableSessionId);
+        const unit={key:o._tableSessionId,rounds,firstOpen:o};
+        unitBySession.set(o._tableSessionId,unit); units.push(unit);
+        rounds.forEach(x=>displayed.add(String(x.id)));
+      }
+    }else{
+      units.push({key:String(o.id),rounds:[o],firstOpen:o});
+      displayed.add(String(o.id));
+    }
+  });
+  units.sort((a,b)=>new Date(a.firstOpen.created_at)-new Date(b.firstOpen.created_at));
+  const finished = adminOrders
+    .filter(o=>['done','cancelled'].includes(o.status) && !displayed.has(String(o.id)))
+    .slice(0,12);
+  let html = '<h3 style="margin:4px 0 12px">进行中（'+activeCount+'）'+
+    (unpaidDoneCount?' · Unpaid 未付款（'+unpaidDoneCount+'）':'')+
+    ' · Oldest first 先到先做</h3>';
+  html += units.length ? '<div class="board">'+units.map(unit=>
+      unit.rounds.length>1 ? tableCardHTML(unit.rounds) : orderCardHTML(unit.rounds[0])
+    ).join('')+'</div>'
     : '<div class="empty"><span class="big">7</span>暂无进行中的订单<br>顾客扫码下单后这里会响铃提醒</div>';
   const closedToday = closingSnapshot &&
     closingSnapshot.business_date===mytDateStr();
@@ -2764,10 +3230,9 @@ function adminOrdersHTML(){
       '<button class="mini-btn no-print" id="show-finished">Show 显示已结束订单</button>';
   else if(finished.length)
     html += '<h3 style="margin:22px 0 12px;color:var(--mut)">已结束（最近 '+finished.length+'）</h3>'+
-      '<div class="board">'+finished.map(orderCardHTML).join('')+'</div>';
+      '<div class="board">'+finished.map(o=>orderCardHTML(o)).join('')+'</div>';
   return html;
 }
-
 
 /* ================= Kitchen Display KDS 后厨屏 ================= */
 function kdsElapsedMs(o){ const t=new Date(o.created_at).getTime();
@@ -2777,15 +3242,19 @@ function kdsTimerClass(ms){ return ms>=10*60000?'late':(ms>=5*60000?'warn':''); 
 function kdsCardHTML(o){
   const cooking=o.status==='cooking'||o.status==='served';
   const ms=kdsElapsedMs(o);
-  return '<article class="kds-card '+(cooking?'cooking':'pending')+(o._flash?' flash':'')+
+  return '<article class="kds-card '+(cooking?'cooking':'pending')+
+    (o._isAddOn?' add-on':'')+(o._flash?' flash':'')+
     '" data-kds-card="'+esc(o.id)+'">' +
     '<div class="kds-card-head"><div class="kds-table">Table '+esc(o.table_no)+
     '<small>'+esc(o.table_no)+' 号桌 · #'+esc(shortOrderNo(o))+'</small></div>' +
     '<div class="kds-meta"><span class="kds-status">'+
       (cooking?'Cooking 制作中':'Pending 待接单')+'</span>' +
+    (o._isAddOn?'<br><span class="kds-addon-badge">Add-on 加菜</span>':'') +
     '<div class="kds-timer '+kdsTimerClass(ms)+'" data-kds-timer="'+esc(o.created_at)+'">'+
       kdsElapsedText(ms)+'</div>' +
     '<div class="kds-clock">'+esc(fmtDateTime(o.created_at).slice(11,16))+' 下单</div></div></div>' +
+    (o._tableOrderCount>1
+      ? '<div class="kds-table-unpaid">Table unpaid 本桌未付 '+money(o._tableUnpaidTotal)+'</div>' : '') +
     '<div class="kds-items">' + (o.items||[]).map(it=>
       '<div class="kds-line"><span class="kds-qty">×'+esc(it.qty)+'</span>' +
       '<div class="kds-dish">'+dishNameHTML(it) +
@@ -2801,9 +3270,30 @@ function kdsCardHTML(o){
     '</div></article>';
 }
 function adminKitchenHTML(){
+  annotateTableSessions(adminOrders);
   const active=adminOrders
     .filter(o=>['pending','cooking','served'].includes(o.status))
     .sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
+  const kdsUnits=[], kdsUnitBySession=new Map();
+  active.forEach(o=>{
+    if(o._tableSessionId && o._tableOrderCount>1){
+      if(!kdsUnitBySession.has(o._tableSessionId)){
+        const unit={key:o._tableSessionId,rounds:[],first:o};
+        kdsUnitBySession.set(o._tableSessionId,unit); kdsUnits.push(unit);
+      }
+      kdsUnitBySession.get(o._tableSessionId).rounds.push(o);
+    }else kdsUnits.push({key:String(o.id),rounds:[o],first:o});
+  });
+  kdsUnits.sort((a,b)=>new Date(a.first.created_at)-new Date(b.first.created_at));
+  const kdsUnitsHTML=kdsUnits.map(unit=>{
+    if(unit.rounds.length===1) return kdsCardHTML(unit.rounds[0]);
+    const first=unit.rounds[0];
+    return '<section class="kds-group" data-kds-table-group="'+esc(first.table_no)+'">' +
+      '<div class="kds-group-head"><span>Table '+esc(first.table_no)+' · '+
+      esc(first.table_no)+' 号桌 · '+unit.rounds.length+' rounds</span>' +
+      '<span>Table unpaid 本桌未付 '+money(first._tableUnpaidTotal)+'</span></div>' +
+      '<div class="kds-group-grid">'+unit.rounds.map(kdsCardHTML).join('')+'</div></section>';
+  }).join('');
   const pending=active.filter(o=>o.status==='pending').length;
   const cooking=active.length-pending;
   const today=mytDateStr();
@@ -2825,7 +3315,7 @@ function adminKitchenHTML(){
       '<button class="kds-tool" id="kds-fullscreen">Fullscreen 全屏</button>' +
     '</div></div>' +
     (active.length
-      ? '<div class="kds-grid">'+active.map(kdsCardHTML).join('')+'</div>'
+      ? '<div class="kds-grid">'+kdsUnitsHTML+'</div>'
       : '<div class="kds-empty"><b>All clear 全部出餐</b>暂无待制作订单<br>新订单到会响铃并闪烁</div>') +
     '</section>';
 }
@@ -3352,6 +3842,47 @@ function bindAdminTab(){
     const o=adminOrders.find(x=>String(x.id)===String(b.dataset.print));
     if(o && !printOrderReceipt(o)) toast('打印被浏览器拦截，请再点一次');
   });
+  main.querySelectorAll('[data-table-bill]').forEach(b=>b.onclick=()=>{
+    annotateTableSessions(adminOrders);
+    const rounds=tableSessionOrders(b.dataset.tableBill);
+    if(rounds.length && !printTableBill(rounds))
+      toast('打印被浏览器拦截，请再点一次');
+  });
+  main.querySelectorAll('[data-table-paid]').forEach(b=>b.onclick=async()=>{
+    annotateTableSessions(adminOrders);
+    const rounds=tableSessionOrders(b.dataset.tablePaid);
+    const unpaid=rounds.filter(o=>!isPaid(o));
+    if(!rounds.length || !rounds.every(o=>o.status==='done') || !unpaid.length) return;
+    const ids=unpaid.map(o=>String(o.id));
+    if(ids.some(id=>orderActionBusy.has(id))) return;
+    const total=unpaid.reduce((sum,o)=>sum+Number(o.total||0),0);
+    ids.forEach(id=>orderActionBusy.add(id)); b.disabled=true;
+    const paidIds=[];
+    try{
+      if(!await confirmMerchantAction(
+        {table_no:rounds[0].table_no,total},
+        'Mark table paid?','确认本桌已付款？','Paid','已付款',false)) return;
+      for(const o of unpaid){
+        await DB.setPaid(o.id,true,false); paidIds.push(String(o.id));
+      }
+      [adminOrders,closingOrders||[]].forEach(list=>list.forEach(o=>{
+        if(ids.includes(String(o.id))){ o.paid=true; o.paid_method='cash'; }
+      }));
+      drawAdmin();
+      showUndoToast('Table paid 本桌已付款 · Table '+rounds[0].table_no+' 号桌',
+        {kind:'table-paid',ids});
+      refreshAdmin(false);
+    }catch(e){
+      for(const id of paidIds){
+        try{ await DB.setPaid(id,false,true); }catch(e2){}
+      }
+      toast('Table paid failed 本桌付款标记失败：'+e.message);
+      refreshAdmin(false);
+    }finally{
+      ids.forEach(id=>orderActionBusy.delete(id));
+      if(document.body.contains(b)) b.disabled=false;
+    }
+  });
   main.querySelectorAll('[data-stock-inc],[data-stock-dec]').forEach(b=>b.onclick=async()=>{
     const delta = b.hasAttribute('data-stock-inc') ? 1 : -1;
     const id = b.dataset.stockInc || b.dataset.stockDec;
@@ -3684,6 +4215,7 @@ async function boot(){
   catch(e){ toast(e.message); }
   const route = ()=>{
     clearInterval(custPoll); clearInterval(adminPoll); clearInterval(kdsTimer);
+    stopActiveOrderTimers();
     if(location.hash.startsWith('#/admin')) renderAdmin();
     else renderCustomer();
   };
