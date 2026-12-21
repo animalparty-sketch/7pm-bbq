@@ -641,6 +641,21 @@ h3{font-family:Georgia,"Songti SC",serif;font-weight:600;letter-spacing:.8px}
 .stat-card.hero{background:linear-gradient(160deg,#241b13,#171310);border-color:#3a2f22}
 .stat-card.hero .sl{color:#b8a98f}.stat-card.hero .sv{color:#e8d9b8}.stat-card.hero .ss{color:#9c8c72}
 .closing-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+.closing-pin-gate{max-width:440px;margin:42px auto;text-align:center;padding:34px 30px}
+.closing-pin-gate .lock-mark{width:58px;height:58px;margin:0 auto 14px;border-radius:50%;
+display:grid;place-items:center;background:#1d1712;color:#e8d9b8;border:1px solid #c8a15a;
+font-family:Georgia,serif;font-size:27px;font-weight:700}
+.closing-pin-gate h3{margin:0 0 8px;font-size:23px}
+.closing-pin-gate p{color:var(--mut);line-height:1.65;font-size:14px}
+.closing-pin-warn{margin:16px 0;padding:13px 15px;border:1px solid #dfb95f;border-radius:13px;
+background:#fff7df;color:#6d5310;text-align:left;line-height:1.6;font-size:14px}
+.closing-pin-gate .field{text-align:left}
+.closing-pin-gate input{width:100%;box-sizing:border-box;text-align:center;font-size:25px;
+letter-spacing:9px;padding:14px;border:1.5px solid #d8c9ab;border-radius:13px;background:#fff}
+.closing-pin-gate input:disabled{background:#f1ede6;color:#8a7f6d}
+.closing-pin-error{min-height:22px;margin:10px 0 2px;color:var(--bad);font-weight:750;font-size:14px}
+.closing-pin-note{font-size:12.5px!important;margin:14px 0 0}
+.closing-lock-note{display:inline-flex;align-items:center;gap:6px;color:var(--mut);font-size:12.5px;font-weight:650}
 .closing-cols .card h3{margin-top:0}
 .rank-row{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px dashed var(--line);font-size:15px}
 .rank-row:last-child{border-bottom:none}
@@ -3664,10 +3679,10 @@ async function downloadBackup(businessDate){
   return data;
 }
 function backupButtonsHTML(){
-  return '<button class="mini-btn" data-backup-now>Backup now 立即备份</button>'+
-    '<label class="mini-btn" style="display:inline-flex;align-items:center;cursor:pointer">'+
-    'Restore 恢复备份<input type="file" accept=".json,application/json" '+
-    'data-restore-file style="display:none"></label>';
+  return '<button type="button" class="mini-btn" data-backup-now>Backup now 立即备份</button>'+
+    '<button type="button" class="mini-btn" data-restore-btn>Restore 恢复备份</button>'+
+    '<input type="file" accept=".json,application/json" '+
+    'data-restore-file style="display:none">';
 }
 function printClosingReceipt(st){
   const stg=receiptSettings();
@@ -3694,6 +3709,293 @@ function pinHash(pin){ /* 演示级混淆，非真加密；正式版应接 Supab
   return 'h'+h.toString(36);
 }
 function storedPinHash(){ return localStorage.getItem('qr_pin') || pinHash(DEFAULT_PIN); }
+
+/* ---------- Closing special PIN 结账专用 PIN ----------
+   Separate from the admin PIN. Only a salted PBKDF2 hash is kept on this
+   device (localStorage); the unlock itself is memory-only for 5 minutes,
+   so a reload / new session always asks again. */
+const CLOSING_PIN_KEY='qr_closing_pin';
+const CLOSING_PIN_GUARD_KEY='qr_closing_pin_guard';
+const CLOSING_TIMEOUT_KEY='qr_closing_timeout_min';
+const CLOSING_TIMEOUT_OPTIONS=[1,3,5,10,30,0]; /* 0 = never 永不 */
+function closingTimeoutMinutes(){
+  try{
+    const v=parseInt(localStorage.getItem(CLOSING_TIMEOUT_KEY));
+    return CLOSING_TIMEOUT_OPTIONS.includes(v)?v:5;
+  }catch(e){ return 5; }
+}
+function closingTimeoutLabel(){
+  const m=closingTimeoutMinutes();
+  return m===0 ? 'never (until reload/lock) 永不（刷新或手动锁定前）'
+               : m+' minutes '+m+' 分钟';
+}
+let closingUnlockedUntil=0, closingLockTimer=null, closingGateTimer=null;
+let closingPinBusy=false, closingGateNeedsFocus=false;
+function closingPinRecord(){
+  try{
+    const r=JSON.parse(localStorage.getItem(CLOSING_PIN_KEY)||'null');
+    return (r && r.v===1 && typeof r.salt==='string' && r.salt &&
+      typeof r.hash==='string' && r.hash) ? r : null;
+  }catch(e){ return null; }
+}
+function closingPinIsSet(){ return !!closingPinRecord(); }
+function bytesToHex(bytes){
+  return [...bytes].map(b=>b.toString(16).padStart(2,'0')).join('');
+}
+function hexToBytes(hex){
+  const out=new Uint8Array(Math.floor(String(hex).length/2));
+  for(let i=0;i<out.length;i++) out[i]=parseInt(String(hex).substr(i*2,2),16)||0;
+  return out;
+}
+function closingPinSalt(){
+  const bytes=new Uint8Array(16);
+  if(window.crypto && crypto.getRandomValues) crypto.getRandomValues(bytes);
+  else for(let i=0;i<bytes.length;i++)
+    bytes[i]=Math.floor(Math.random()*256) ^ (Date.now()>>(i%4*8)) & 255;
+  return bytesToHex(bytes);
+}
+async function closingPinDigest(pin,salt){
+  const input='7pm-bbq-closing:'+salt+':'+pin;
+  if(window.crypto && crypto.subtle && window.TextEncoder){
+    try{
+      const key=await crypto.subtle.importKey('raw',
+        new TextEncoder().encode(input),'PBKDF2',false,['deriveBits']);
+      const bits=await crypto.subtle.deriveBits(
+        {name:'PBKDF2',salt:hexToBytes(salt),iterations:120000,hash:'SHA-256'},
+        key,256);
+      return 'pbkdf2:'+bytesToHex(new Uint8Array(bits));
+    }catch(e){ /* fall through to the local fallback below */ }
+  }
+  let h1=5381,h2=52711;
+  for(let round=0;round<30000;round++)
+    for(let i=0;i<input.length;i++){
+      const c=input.charCodeAt(i)+round;
+      h1=((h1<<5)+h1+c)>>>0; h2=((h2<<5)-h2+c)>>>0;
+    }
+  return 'fallback:'+h1.toString(16).padStart(8,'0')+h2.toString(16).padStart(8,'0');
+}
+function closingPinEqual(a,b){
+  a=String(a||''); b=String(b||'');
+  let diff=a.length^b.length;
+  for(let i=0;i<Math.max(a.length,b.length);i++)
+    diff|=(a.charCodeAt(i)||0)^(b.charCodeAt(i)||0);
+  return diff===0;
+}
+async function saveClosingPin(pin){
+  const salt=closingPinSalt();
+  const hash=await closingPinDigest(pin,salt);
+  localStorage.setItem(CLOSING_PIN_KEY,JSON.stringify({v:1,salt,hash}));
+}
+async function verifyClosingPin(pin){
+  const r=closingPinRecord();
+  if(!r) return false;
+  return closingPinEqual(await closingPinDigest(pin,r.salt),r.hash);
+}
+function closingPinGuard(){
+  try{
+    const g=JSON.parse(localStorage.getItem(CLOSING_PIN_GUARD_KEY)||'{}');
+    return {fails:Math.max(0,parseInt(g.fails)||0),
+      lockedUntil:Math.max(0,Number(g.lockedUntil)||0)};
+  }catch(e){ return {fails:0,lockedUntil:0}; }
+}
+function saveClosingPinGuard(g){
+  try{ localStorage.setItem(CLOSING_PIN_GUARD_KEY,JSON.stringify(g)); }catch(e){}
+}
+function closingPinLockSeconds(){
+  return Math.max(0,Math.ceil((closingPinGuard().lockedUntil-Date.now())/1000));
+}
+function recordClosingPinFailure(){
+  const g=closingPinGuard();
+  g.fails+=1;
+  if(g.fails>=3){
+    const seconds=Math.min(300,30*Math.pow(2,g.fails-3));
+    g.lockedUntil=Date.now()+seconds*1000;
+  }
+  saveClosingPinGuard(g);
+  return g;
+}
+function clearClosingPinGuard(){
+  try{ localStorage.removeItem(CLOSING_PIN_GUARD_KEY); }catch(e){}
+}
+function lockClosing(clearData){
+  closingUnlockedUntil=0;
+  if(closingLockTimer){ clearTimeout(closingLockTimer); closingLockTimer=null; }
+  if(clearData!==false){
+    closingOrders=null; closingSnapshot=null; closingLoading=false;
+  }
+}
+function closingUnlocked(){
+  if(closingUnlockedUntil && Date.now()>=closingUnlockedUntil) lockClosing(true);
+  return Date.now()<closingUnlockedUntil;
+}
+function unlockClosing(){
+  const minutes=closingTimeoutMinutes();
+  if(closingLockTimer){ clearTimeout(closingLockTimer); closingLockTimer=null; }
+  if(minutes===0){ closingUnlockedUntil=Infinity; return; }
+  const ms=minutes*60*1000;
+  closingUnlockedUntil=Date.now()+ms;
+  closingLockTimer=setTimeout(()=>{
+    const wasClosing=adminTab==='closing';
+    lockClosing(true);
+    if(wasClosing){
+      closingGateNeedsFocus=true;
+      drawAdmin();
+      toast('Closing locked 结账已自动锁定，请重新输入专用 PIN');
+    }
+  },ms);
+}
+function closingPinValidationError(pin,confirmPin){
+  if(!/^\d{4,8}$/.test(pin))
+    return 'Closing PIN must be 4-8 digits 结账 PIN 要 4-8 位数字';
+  if(confirmPin!==undefined && pin!==confirmPin)
+    return 'PINs do not match 两次 PIN 不一致';
+  if(pinHash(pin)===storedPinHash())
+    return 'Use a different PIN from Admin 不能和后台 PIN 相同';
+  return '';
+}
+function closingPinGateHTML(){
+  const isSet=closingPinIsSet();
+  const lockSec=closingPinLockSeconds();
+  const disabled=lockSec>0?' disabled':'';
+  if(!isSet) return '<div class="closing-pin-gate card" id="closing-pin-gate">' +
+    '<div class="lock-mark" aria-hidden="true">§</div>' +
+    '<h3>Set Closing PIN 设置结账专用 PIN</h3>' +
+    '<div class="closing-pin-warn" role="alert"><b>Warning 注意：</b>' +
+    'Closing is not protected yet. Set a special PIN now, different from the Admin PIN. ' +
+    '结账页尚未加密，请现在设置专用 PIN，不能和后台 PIN 相同。</div>' +
+    '<div class="field"><label>New Closing PIN 新结账 PIN（4-8 位数字）</label>' +
+    '<input id="closing-pin-new" type="password" inputmode="numeric" maxlength="8" ' +
+    'placeholder="••••" autocomplete="new-password"></div>' +
+    '<div class="field"><label>Confirm PIN 再次输入</label>' +
+    '<input id="closing-pin-confirm" type="password" inputmode="numeric" maxlength="8" ' +
+    'placeholder="••••" autocomplete="new-password"></div>' +
+    '<div class="closing-pin-error" id="closing-pin-error" role="alert"></div>' +
+    '<button type="button" class="big-btn" id="closing-pin-set">Set PIN &amp; Enter 设置并进入</button>' +
+    '<p class="closing-pin-note">Stored hashed on this device only. Auto-lock: ' +
+    closingTimeoutLabel()+'. 只以哈希存在本机，自动锁定：'+closingTimeoutLabel()+'。</p></div>';
+  return '<div class="closing-pin-gate card" id="closing-pin-gate">' +
+    '<div class="lock-mark" aria-hidden="true">§</div>' +
+    '<h3>Closing PIN 结账专用 PIN</h3>' +
+    '<p>Enter the special Closing PIN to view revenue and closing records. ' +
+    '请输入结账专用 PIN，才能查看营业额和结账记录。</p>' +
+    '<div class="field"><label>Closing PIN 结账 PIN</label>' +
+    '<input id="closing-pin-input" type="password" inputmode="numeric" maxlength="8" ' +
+    'placeholder="••••" autocomplete="off"'+disabled+'></div>' +
+    '<div class="closing-pin-error" id="closing-pin-error" role="alert">' +
+      (lockSec>0?'Too many wrong PINs. Try again in <span id="closing-pin-countdown">'+
+        lockSec+'</span>s. 输错太多次，请 <span id="closing-pin-countdown-zh">'+lockSec+
+        '</span> 秒后再试。':'')+'</div>' +
+    '<button type="button" class="big-btn" id="closing-pin-enter"'+disabled+'>' +
+    'Unlock Closing 解锁结账</button>' +
+    '<p class="closing-pin-note">Different from the Admin PIN · Auto-lock: ' +
+    closingTimeoutLabel()+'<br>与后台 PIN 不同 · 自动锁定：'+closingTimeoutLabel()+'</p></div>';
+}
+/* Backup files contain orders/revenue, and restore overwrites live data, so
+   both use the same Closing PIN unlock session as the Closing tab. */
+function promptClosingPinForBackup(actionEn,actionZh){
+  if(closingUnlocked()){ unlockClosing(); return Promise.resolve(true); }
+  return new Promise(resolve=>{
+    document.querySelectorAll('.confirm-mask').forEach(el=>el.remove());
+    const isSet=closingPinIsSet();
+    const mask=document.createElement('div');
+    mask.className='confirm-mask'; mask.id='backup-pin-modal';
+    mask.setAttribute('role','alertdialog'); mask.setAttribute('aria-modal','true');
+    mask.innerHTML='<div class="confirm-box"><h3>'+
+      (isSet?'Closing PIN 结账专用 PIN':'Set Closing PIN 设置结账专用 PIN')+'</h3>'+
+      '<div class="confirm-meta">'+esc(actionEn)+' '+esc(actionZh)+'<br>'+
+      (isSet
+        ? 'Enter the Closing PIN to continue. 请输入结账 PIN 后继续。'
+        : 'Set a Closing PIN first, different from the Admin PIN. '+
+          '请先设置结账 PIN，不能和后台 PIN 相同。')+'</div>'+
+      (isSet
+        ? '<input class="pin-modal-input" id="backup-closing-pin" type="password" '+
+          'inputmode="numeric" maxlength="8" placeholder="••••" autocomplete="off">'
+        : '<input class="pin-modal-input" id="backup-closing-pin-new" type="password" '+
+          'inputmode="numeric" maxlength="8" placeholder="New PIN 新 PIN" '+
+          'autocomplete="new-password">'+
+          '<input class="pin-modal-input" id="backup-closing-pin-confirm" type="password" '+
+          'inputmode="numeric" maxlength="8" placeholder="Confirm 再次输入" '+
+          'autocomplete="new-password">')+
+      '<div class="closing-pin-error" id="backup-pin-error" role="alert"></div>'+
+      '<div class="confirm-actions">'+
+      '<button type="button" class="confirm-back" id="backup-pin-back">Back 返回</button>'+
+      '<button type="button" class="confirm-go" id="backup-pin-go">'+
+      (isSet?'Verify 验证':'Set PIN &amp; Continue 设置并继续')+'</button>'+
+      '</div></div>';
+    document.body.appendChild(mask);
+    const input=mask.querySelector(isSet?'#backup-closing-pin':'#backup-closing-pin-new');
+    const confirmInput=mask.querySelector('#backup-closing-pin-confirm');
+    const errorBox=mask.querySelector('#backup-pin-error');
+    const goBtn=mask.querySelector('#backup-pin-go');
+    const backBtn=mask.querySelector('#backup-pin-back');
+    let busy=false, finished=false;
+    const refreshLock=()=>{
+      if(!isSet || busy || finished) return;
+      const sec=closingPinLockSeconds();
+      input.disabled=sec>0; goBtn.disabled=sec>0;
+      if(sec>0) errorBox.textContent='Too many wrong PINs. Try again in '+sec+
+        's. 输错太多次，请 '+sec+' 秒后再试。';
+      else if(errorBox.textContent.includes('输错太多次')) errorBox.textContent='';
+    };
+    const lockTimer=setInterval(refreshLock,500);
+    const done=v=>{
+      if(finished) return;
+      finished=true; clearInterval(lockTimer);
+      mask.remove(); document.removeEventListener('keydown',onKey); resolve(v);
+    };
+    const submit=async()=>{
+      if(busy || finished) return;
+      if(isSet && closingPinLockSeconds()>0){ refreshLock(); return; }
+      const pin=input.value.trim();
+      if(!isSet){
+        const invalid=closingPinValidationError(pin,confirmInput.value.trim());
+        if(invalid){ errorBox.textContent=invalid; input.focus(); return; }
+      }else if(!/^\d{4,8}$/.test(pin)){
+        errorBox.textContent='Enter the 4-8 digit Closing PIN 请输入 4-8 位结账 PIN';
+        input.focus(); return;
+      }
+      busy=true; goBtn.disabled=true; backBtn.disabled=true; input.disabled=true;
+      if(confirmInput) confirmInput.disabled=true;
+      try{
+        if(!isSet){
+          await saveClosingPin(pin);
+          clearClosingPinGuard(); unlockClosing();
+          toast('Closing PIN set 结账 PIN 已设置');
+          done(true); return;
+        }
+        if(await verifyClosingPin(pin)){
+          clearClosingPinGuard(); unlockClosing(); done(true); return;
+        }
+        const guard=recordClosingPinFailure();
+        const wait=closingPinLockSeconds();
+        errorBox.textContent=wait>0
+          ? 'Too many wrong PINs. Try again in '+wait+'s. 输错太多次，请 '+wait+' 秒后再试。'
+          : 'Wrong Closing PIN 结账 PIN 不对（'+guard.fails+'/3）';
+        input.value='';
+      }catch(e){
+        errorBox.textContent='PIN verification failed PIN 验证失败：'+e.message;
+      }finally{
+        busy=false;
+        if(!finished){
+          backBtn.disabled=false; input.disabled=false;
+          if(confirmInput) confirmInput.disabled=false;
+          refreshLock();
+          if(!input.disabled) input.focus();
+        }
+      }
+    };
+    const onKey=e=>{
+      if(e.key==='Escape' && !busy) done(false);
+      if(e.key==='Enter') submit();
+    };
+    document.addEventListener('keydown',onKey);
+    mask.addEventListener('click',e=>{ if(e.target===mask && !busy) done(false); });
+    backBtn.onclick=()=>{ if(!busy) done(false); };
+    goBtn.onclick=submit;
+    refreshLock();
+    if(!input.disabled) input.focus();
+  });
+}
 let adminTab = 'orders', adminOrders = [], adminMenu = [], adminTableSessions = [];
 let adminOrderFilter = 'all';
 let adminFinishedQuery='', adminFinishedFilter='all';
@@ -3704,7 +4006,7 @@ function setKitchenMode(on){
   kitchenMode=!!on;
   try{ on ? sessionStorage.setItem('qr_kitchen_mode','1')
           : sessionStorage.removeItem('qr_kitchen_mode'); }catch(e){}
-  if(on) adminTab='kitchen';
+  if(on){ adminTab='kitchen'; lockClosing(true); }
 }
 function promptAdminPin(){
   return new Promise(resolve=>{
@@ -3963,10 +4265,15 @@ async function refreshAdmin(first,force){
       ae.closest && ae.closest('#admin-main');
     /* don't wipe a half-filled dish form (incl. uploaded photo) on poll */
     const mName=document.getElementById('m-name');
-    const editingDish = (adminTab==='menu' && mName &&
+    const editingDish = closingPinBusy || (adminTab==='menu' && mName &&
       (mName.value.trim() || document.getElementById('m-id').value || dishFormImageUrl)) ||
       (adminTab==='settings' && document.getElementById('remark-rows') &&
-       document.getElementById('remark-rows').dataset.dirty==='1');
+       document.getElementById('remark-rows').dataset.dirty==='1') ||
+      (adminTab==='settings' &&
+       ['s-closing-pin-current','s-closing-pin-new','s-closing-pin-confirm','s-pin']
+         .some(id=>{ const el=document.getElementById(id); return el && el.value; }) ||
+       (()=>{ const el=document.getElementById('s-closing-timeout');
+         return el && parseInt(el.value)!==closingTimeoutMinutes(); })());
     if((!typing && !editingDish) || first || force) drawAdmin();
   }catch(e){
     const main=document.getElementById('admin-main');
@@ -4003,15 +4310,21 @@ function drawAdmin(){
   else if(adminTab==='kitchen') html += adminKitchenHTML();
   else if(adminTab==='menu') html += adminMenuHTML();
   else if(adminTab==='inventory') html += adminInventoryHTML();
-  else if(adminTab==='closing') html += adminClosingHTML();
+  else if(adminTab==='closing')
+    html += closingUnlocked() ? adminClosingHTML() : closingPinGateHTML();
   else if(adminTab==='qr') html += adminQRHTML();
   else if(adminTab==='settings') html += adminSettingsHTML();
   main.innerHTML = html;
-  main.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{adminTab=b.dataset.tab;drawAdmin();});
+  main.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{
+    adminTab=b.dataset.tab;
+    if(adminTab==='closing' && !closingUnlocked()) closingGateNeedsFocus=true;
+    drawAdmin();
+  });
   const refreshBtn=document.getElementById('admin-refresh');
   if(refreshBtn) refreshBtn.onclick=()=>refreshAdmin(false);
   const lockBtn=document.getElementById('admin-lock');
   if(lockBtn) lockBtn.onclick=()=>{
+    lockClosing(true);
     sessionStorage.removeItem('qr_admin_ok'); clearInterval(adminPoll); clearInterval(kdsTimer); renderAdmin(); };
   bindAdminTab(); startOrderTimerTick();
 }
@@ -4677,6 +4990,7 @@ function bindKitchen(){
 }
 
 async function loadClosing(force){
+  if(!closingUnlocked()) return;
   if(!closingDate) closingDate=mytDateStr();
   if(closingLoading) return;
   if(closingOrders && !force) return;
@@ -4716,7 +5030,11 @@ function adminClosingHTML(){
     backupButtonsHTML()+
     '<button class="mini-btn primary" id="closing-close">'+
       (closingSnapshot?'Re-close 重新结账':'Close day 今日结账')+'</button>' +
-    '</div><p style="color:var(--mut);font-size:12.5px;margin:10px 0 0">Close day 时自动下载本地备份 '+
+    '<button class="mini-btn" id="closing-lock-now">Lock now 立即锁定</button>' +
+    '</div><p style="color:var(--mut);font-size:12.5px;margin:10px 0 0">' +
+    '<span class="closing-lock-note">Closing PIN unlocked · auto-lock: ' +
+    closingTimeoutLabel()+' 结账已解锁 · 自动锁定：'+closingTimeoutLabel()+
+    '</span><br>Close day 时自动下载本地备份 '+
     '7pm-bbq-backup-日期.json（菜单/订单/结账/设置，不含密码）。</p></div>';
   if(closingLoading && !closingOrders)
     return html+'<div class="skel" style="height:150px;margin-top:16px"></div>';
@@ -5044,8 +5362,52 @@ function adminSettingsHTML(){
     '<div class="card"><h3 style="margin-top:0">Local backup 本地备份</h3>' +
     '<p style="color:var(--mut);line-height:1.6;font-size:14px">每天 <b>Close day 今日结账</b> 时自动下载备份文件 ' +
     '<b>7pm-bbq-backup-日期.json</b>（全部菜单含加料/库存/图片、全部订单、结账记录、店铺与小票设置；' +
-    '<b>不含 PIN、密钥或密码</b>）。请把文件存到电脑/云盘。换设备或数据丢失时，用 Restore 恢复备份导入即可。</p>' +
+    '<b>不含 PIN、密钥或密码</b>）。请把文件存到电脑/云盘。换设备或数据丢失时，用 Restore 恢复备份导入即可。' +
+    '<br><b>Backup / Restore 需要结账专用 PIN</b>（结账已解锁期间不用重复输入）。</p>' +
     '<div style="display:flex;gap:8px;flex-wrap:wrap">'+backupButtonsHTML()+'</div></div>' +
+    '<div class="card" id="closing-pin-settings"><h3 style="margin-top:0">' +
+    'Closing PIN 结账专用 PIN</h3>' +
+    '<p style="color:var(--mut);font-size:13.5px;line-height:1.65">' +
+    (closingPinIsSet()
+      ? 'Status: <b>Set 已设置</b>. Entering Closing, exporting backup, and restoring backup ask for this PIN; auto-lock: ' +
+        closingTimeoutLabel()+'. 进入结账页、导出备份、恢复备份都需要此 PIN，自动锁定：'+closingTimeoutLabel()+'。'
+      : '<b>Warning: not set yet 尚未设置。</b> Closing and backup/restore will ask you to set it first. ' +
+        '进入结账页或备份/恢复前会要求先设置。') +
+    '<br>It must differ from the Admin PIN and is stored hashed on this device only. ' +
+    '不能和后台 PIN 相同，只以哈希存在本机。</p>' +
+    (closingPinIsSet()
+      ? '<div class="field"><label>Current Closing PIN 当前结账 PIN</label>' +
+        '<input id="s-closing-pin-current" type="password" inputmode="numeric" maxlength="8" ' +
+        'placeholder="••••" autocomplete="off"></div>' : '') +
+    '<div class="field"><label>Auto-lock 自动锁定时间</label>' +
+    '<select id="s-closing-timeout">' +
+    [1,3,5,10,30].map(m=>'<option value="'+m+'"'+
+      (closingTimeoutMinutes()===m?' selected':'')+'>'+m+' min '+m+' 分钟</option>').join('') +
+    '<option value="0"'+(closingTimeoutMinutes()===0?' selected':'')+
+    '>Never 永不自动锁定</option></select>' +
+    '<div id="s-closing-timeout-warn" class="closing-pin-warn" style="margin:10px 0 0;'+
+    (closingTimeoutMinutes()===0?'':'display:none')+'">' +
+    '<b>Warning 警告：</b>Never means anyone using this unlocked device can keep viewing Closing ' +
+    'until reload or manual lock. 永不锁定表示这台设备不刷新、不手动锁定，任何人都能一直看结账。</div></div>' +
+    '<button type="button" class="ghost-btn" id="s-closing-timeout-save">' +
+    'Save auto-lock 保存自动锁定时间</button>' +
+    '<p style="color:var(--mut);font-size:12.5px;line-height:1.6;margin:6px 0 0">' +
+    (closingPinIsSet()
+      ? 'Changing this needs the current Closing PIN above. 修改需要上方当前结账 PIN。'
+      : 'Default is 5 minutes. 默认 5 分钟。')+'</p>' +
+    '<div class="field"><label>New Closing PIN 新结账 PIN（4-8 位数字）</label>' +
+    '<input id="s-closing-pin-new" type="password" inputmode="numeric" maxlength="8" ' +
+    'placeholder="••••" autocomplete="new-password"></div>' +
+    '<div class="field"><label>Confirm PIN 再次输入</label>' +
+    '<input id="s-closing-pin-confirm" type="password" inputmode="numeric" maxlength="8" ' +
+    'placeholder="••••" autocomplete="new-password"></div>' +
+    '<div class="closing-pin-error" id="s-closing-pin-error" role="alert"></div>' +
+    '<button class="big-btn" id="s-closing-pin-save">' +
+    (closingPinIsSet()?'Change Closing PIN 修改结账 PIN':'Set Closing PIN 设置结账 PIN') +
+    '</button>' +
+    '<p style="color:var(--mut);font-size:13px;line-height:1.6">' +
+    'Forgot it? Clearing this browser site data removes it (Admin PIN also resets). ' +
+    '忘了：清除浏览器网站数据后可重设（后台 PIN 也会重置）。</p></div>' +
     '<div class="card"><h3 style="margin-top:0">修改后台 PIN</h3>' +
     '<div class="field"><label>新 PIN（4-8 位数字）</label>' +
     '<input id="s-pin" type="password" inputmode="numeric" maxlength="8" placeholder="••••"></div>' +
@@ -5206,16 +5568,28 @@ function bindAdminTab(){
   });
   main.querySelectorAll('[data-backup-now]').forEach(b=>b.onclick=async()=>{
     b.disabled=true;
-    try{ const d=await downloadBackup(closingDate||mytDateStr());
+    try{
+      if(!await promptClosingPinForBackup('Export backup','导出备份')) return;
+      const d=await downloadBackup(closingDate||mytDateStr());
       toast('Backup downloaded 备份已下载：菜单 '+d.menu_items.length+
         ' · 订单 '+d.orders.length); }
     catch(e){ toast('Backup failed 备份失败：'+e.message); }
-    b.disabled=false;
+    finally{ if(document.body.contains(b)) b.disabled=false; }
+  });
+  main.querySelectorAll('[data-restore-btn]').forEach(b=>b.onclick=async()=>{
+    const inp=b.parentElement &&
+      b.parentElement.querySelector('[data-restore-file]');
+    if(!inp) return;
+    b.disabled=true;
+    try{
+      if(await promptClosingPinForBackup('Restore backup','恢复备份')) inp.click();
+    }finally{ if(document.body.contains(b)) b.disabled=false; }
   });
   main.querySelectorAll('[data-restore-file]').forEach(inp=>inp.onchange=async()=>{
     const file=inp.files&&inp.files[0]; inp.value='';
     if(!file) return;
     try{
+      if(!await promptClosingPinForBackup('Restore backup','恢复备份')) return;
       const data=JSON.parse(await file.text());
       if(!data || data.app!=='7pm-bbq') throw new Error('不是有效的 7PM BBQ 备份文件');
       if(!confirm('Restore backup 恢复备份？\nExported 导出时间：'+(data.exported_at||'-')+
@@ -5340,7 +5714,105 @@ function bindAdminTab(){
   });
   const showFin=document.getElementById('show-finished');
   if(showFin) showFin.onclick=()=>{ showFinishedAfterClose=true; drawAdmin(); };
-  if(adminTab==='closing'){
+  if(adminTab==='closing' && !closingUnlocked()){
+    const gate=document.getElementById('closing-pin-gate');
+    const errBox=document.getElementById('closing-pin-error');
+    const showGateError=msg=>{ if(errBox) errBox.textContent=msg; toast(msg); };
+    const refreshGateLock=()=>{
+      const sec=closingPinLockSeconds();
+      const input=document.getElementById('closing-pin-input');
+      const btn=document.getElementById('closing-pin-enter');
+      if(input) input.disabled=sec>0 || closingPinBusy;
+      if(btn) btn.disabled=sec>0 || closingPinBusy;
+      if(errBox && sec>0) errBox.innerHTML=
+        'Too many wrong PINs. Try again in <span id="closing-pin-countdown">'+sec+
+        '</span>s. 输错太多次，请 <span id="closing-pin-countdown-zh">'+sec+
+        '</span> 秒后再试。';
+      else if(errBox && /Too many wrong PINs/.test(errBox.textContent))
+        errBox.textContent='You can try again now 现在可以重试';
+      return sec;
+    };
+    if(closingGateTimer) clearInterval(closingGateTimer);
+    if(document.getElementById('closing-pin-input'))
+      closingGateTimer=setInterval(()=>{
+        if(adminTab!=='closing' || !document.getElementById('closing-pin-gate')){
+          clearInterval(closingGateTimer); closingGateTimer=null; return;
+        }
+        refreshGateLock();
+      },500);
+    const setBtn=document.getElementById('closing-pin-set');
+    if(setBtn) setBtn.onclick=async()=>{
+      if(closingPinBusy) return;
+      const pin=document.getElementById('closing-pin-new').value.trim();
+      const confirmPin=document.getElementById('closing-pin-confirm').value.trim();
+      const invalid=closingPinValidationError(pin,confirmPin);
+      if(invalid){ showGateError(invalid); return; }
+      closingPinBusy=true; setBtn.disabled=true;
+      try{
+        await saveClosingPin(pin);
+        clearClosingPinGuard();
+        unlockClosing();
+        toast('Closing PIN set 结账 PIN 已设置');
+        drawAdmin();
+      }catch(e){ showGateError('Save failed 保存失败：'+e.message); }
+      finally{ closingPinBusy=false; if(document.body.contains(setBtn)) setBtn.disabled=false; }
+    };
+    const enterBtn=document.getElementById('closing-pin-enter');
+    const submitClosingPin=async()=>{
+      if(closingPinBusy) return;
+      const sec=refreshGateLock();
+      if(sec>0){
+        showGateError('Locked. Try again in '+sec+'s 已锁定，请 '+sec+' 秒后再试');
+        return;
+      }
+      const input=document.getElementById('closing-pin-input');
+      const pin=input.value.trim();
+      if(!/^\d{4,8}$/.test(pin)){
+        showGateError('Enter the 4-8 digit Closing PIN 请输入 4-8 位结账 PIN');
+        input.focus(); return;
+      }
+      closingPinBusy=true; refreshGateLock();
+      try{
+        if(await verifyClosingPin(pin)){
+          clearClosingPinGuard();
+          unlockClosing();
+          toast('Closing unlocked 结账已解锁（'+closingTimeoutLabel()+'）');
+          drawAdmin();
+        }else{
+          const guard=recordClosingPinFailure();
+          input.value='';
+          const wait=closingPinLockSeconds();
+          showGateError(wait>0
+            ? 'Wrong PIN. Locked for '+wait+'s PIN 不对，已锁定 '+wait+' 秒'
+            : 'Wrong Closing PIN 结账 PIN 不对（'+guard.fails+'/3）');
+          refreshGateLock();
+          if(!wait) input.focus();
+        }
+      }catch(e){ showGateError('Unlock failed 解锁失败：'+e.message); }
+      finally{
+        closingPinBusy=false;
+        if(document.body.contains(input)) refreshGateLock();
+      }
+    };
+    if(enterBtn) enterBtn.onclick=submitClosingPin;
+    if(gate) gate.querySelectorAll('input').forEach(inp=>{
+      inp.onkeydown=e=>{
+        if(e.key!=='Enter') return;
+        if(setBtn) setBtn.click(); else submitClosingPin();
+      };
+    });
+    if(closingGateNeedsFocus){
+      closingGateNeedsFocus=false;
+      const first=gate && gate.querySelector('input:not(:disabled)');
+      if(first) setTimeout(()=>first.focus(),0);
+    }
+  }
+  if(adminTab==='closing' && closingUnlocked()){
+    const lockNow=document.getElementById('closing-lock-now');
+    if(lockNow) lockNow.onclick=()=>{
+      lockClosing(true); closingGateNeedsFocus=true; drawAdmin();
+      toast('Closing locked 结账已锁定');
+    };
     const dateInp=document.getElementById('closing-date');
     if(dateInp) dateInp.onchange=()=>{
       closingDate=dateInp.value||mytDateStr();
@@ -5636,9 +6108,114 @@ function bindAdminTab(){
         items:[{name:'羊肉串',name_en:'Lamb Skewers',price:5.90,qty:2,remark:'少辣'},
                {name:'牛肉串',name_en:'Beef Skewers',price:5.50,qty:1,remark:''}]});
     };
-    document.getElementById('s-pin-save').onclick=()=>{
+    const closingTimeoutSel=document.getElementById('s-closing-timeout');
+    if(closingTimeoutSel) closingTimeoutSel.onchange=()=>{
+      const warn=document.getElementById('s-closing-timeout-warn');
+      if(warn) warn.style.display=closingTimeoutSel.value==='0'?'':'none';
+    };
+    const closingTimeoutSave=document.getElementById('s-closing-timeout-save');
+    if(closingTimeoutSave) closingTimeoutSave.onclick=async()=>{
+      if(closingPinBusy) return;
+      const errBox=document.getElementById('s-closing-pin-error');
+      const showErr=msg=>{ if(errBox) errBox.textContent=msg; toast(msg); };
+      const minutes=parseInt(closingTimeoutSel.value);
+      if(!CLOSING_TIMEOUT_OPTIONS.includes(minutes)){
+        showErr('Invalid auto-lock time 自动锁定时间无效'); return;
+      }
+      if(closingPinIsSet()){
+        const wait=closingPinLockSeconds();
+        if(wait>0){
+          showErr('Locked. Try again in '+wait+'s 已锁定，请 '+wait+' 秒后再试');
+          return;
+        }
+        const currentEl=document.getElementById('s-closing-pin-current');
+        const current=currentEl?currentEl.value.trim():'';
+        if(!/^\d{4,8}$/.test(current)){
+          showErr('Enter current Closing PIN 请输入当前结账 PIN'); return;
+        }
+        closingPinBusy=true; closingTimeoutSave.disabled=true;
+        try{
+          if(!await verifyClosingPin(current)){
+            const guard=recordClosingPinFailure();
+            const locked=closingPinLockSeconds();
+            showErr(locked>0
+              ? 'Wrong current PIN. Locked for '+locked+'s 当前 PIN 不对，已锁定 '+locked+' 秒'
+              : 'Wrong current Closing PIN 当前结账 PIN 不对（'+guard.fails+'/3）');
+            return;
+          }
+          clearClosingPinGuard();
+        }catch(e){ showErr('Verify failed 验证失败：'+e.message); return; }
+        finally{
+          closingPinBusy=false;
+          if(document.body.contains(closingTimeoutSave))
+            closingTimeoutSave.disabled=false;
+        }
+      }
+      try{ localStorage.setItem(CLOSING_TIMEOUT_KEY,String(minutes)); }
+      catch(e){ showErr('Save failed 保存失败：'+e.message); return; }
+      lockClosing(true);
+      toast(minutes===0
+        ? 'Auto-lock: Never 永不自动锁定（请注意风险）'
+        : 'Auto-lock saved 自动锁定已保存：'+minutes+' 分钟');
+      drawAdmin();
+    };
+    const closingPinSave=document.getElementById('s-closing-pin-save');
+    if(closingPinSave) closingPinSave.onclick=async()=>{
+      if(closingPinBusy) return;
+      const errBox=document.getElementById('s-closing-pin-error');
+      const showErr=msg=>{ if(errBox) errBox.textContent=msg; toast(msg); };
+      const pin=document.getElementById('s-closing-pin-new').value.trim();
+      const confirmPin=document.getElementById('s-closing-pin-confirm').value.trim();
+      const invalid=closingPinValidationError(pin,confirmPin);
+      if(invalid){ showErr(invalid); return; }
+      const wasSet=closingPinIsSet();
+      if(wasSet){
+        const wait=closingPinLockSeconds();
+        if(wait>0){
+          showErr('Locked. Try again in '+wait+'s 已锁定，请 '+wait+' 秒后再试');
+          return;
+        }
+        const current=document.getElementById('s-closing-pin-current').value.trim();
+        if(!/^\d{4,8}$/.test(current)){
+          showErr('Enter current Closing PIN 请输入当前结账 PIN'); return;
+        }
+        closingPinBusy=true; closingPinSave.disabled=true;
+        try{
+          if(!await verifyClosingPin(current)){
+            const guard=recordClosingPinFailure();
+            const locked=closingPinLockSeconds();
+            showErr(locked>0
+              ? 'Wrong current PIN. Locked for '+locked+'s 当前 PIN 不对，已锁定 '+locked+' 秒'
+              : 'Wrong current Closing PIN 当前结账 PIN 不对（'+guard.fails+'/3）');
+            return;
+          }
+        }catch(e){ showErr('Verify failed 验证失败：'+e.message); return; }
+        finally{
+          closingPinBusy=false;
+          if(document.body.contains(closingPinSave)) closingPinSave.disabled=false;
+        }
+      }
+      closingPinBusy=true; closingPinSave.disabled=true;
+      try{
+        await saveClosingPin(pin);
+        clearClosingPinGuard();
+        lockClosing(true);
+        toast(wasSet ? 'Closing PIN changed 结账 PIN 已修改，请重新解锁'
+                     : 'Closing PIN set 结账 PIN 已设置');
+        drawAdmin();
+      }catch(e){ showErr('Save failed 保存失败：'+e.message); }
+      finally{
+        closingPinBusy=false;
+        if(document.body.contains(closingPinSave)) closingPinSave.disabled=false;
+      }
+    };
+    document.getElementById('s-pin-save').onclick=async()=>{
       const v=document.getElementById('s-pin').value.trim();
       if(!/^\d{4,8}$/.test(v)){ toast('PIN 要 4-8 位数字'); return; }
+      if(closingPinIsSet() && await verifyClosingPin(v)){
+        toast('Admin PIN must differ from Closing PIN 后台 PIN 不能和结账 PIN 相同');
+        return;
+      }
       localStorage.setItem('qr_pin',pinHash(v)); toast('PIN 已修改，下次进后台用新 PIN');
     };
     document.getElementById('s-conn-save').onclick=()=>{
