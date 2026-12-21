@@ -259,12 +259,40 @@ h3{letter-spacing:.4px}
 @media(prefers-reduced-motion:reduce){
  *,*:before,*:after{animation-duration:.01ms!important;transition-duration:.01ms!important}
 }
-@media print{body{background:#fff}header.top,.no-print{display:none!important}
-#app{max-width:none}main{padding:0}.qr-card{break-inside:avoid;box-shadow:none}}
+/* ---------- receipt printing (58/80mm thermal) ---------- */
+#print-area{display:none}
+.btn-print{background:#fff;color:var(--teal-d)!important;border:2px solid var(--teal);
+flex:0 0 auto!important;padding-left:18px!important;padding-right:18px!important}
+@media print{
+ body{background:#fff!important}
+ header.top,.no-print{display:none!important}
+ #app{max-width:none}main{padding:0}.qr-card{break-inside:avoid;box-shadow:none}
+ /* receipt mode: only the receipt area prints */
+ body.printing-receipt #app,body.printing-receipt #toast,
+ body.printing-receipt .drawer,body.printing-receipt .drawer-mask{display:none!important}
+ body.printing-receipt #print-area{display:block!important;margin:0 auto;color:#000;
+  font-family:"Courier New",ui-monospace,monospace;font-size:13px;line-height:1.45}
+ .receipt{padding:2mm 1mm 4mm;page-break-after:always;break-after:page}
+ .receipt:last-child{page-break-after:auto;break-after:auto}
+ .receipt .rc-center{text-align:center}
+ .receipt .rc-shop{font-size:19px;font-weight:900;letter-spacing:1px}
+ .receipt .rc-copy{display:inline-block;border:2px solid #000;border-radius:4px;
+  padding:1px 10px;font-weight:900;font-size:14px;margin:4px 0}
+ .receipt .rc-table{font-size:34px;font-weight:900;text-align:center;line-height:1.15;margin:2px 0}
+ .receipt .rc-meta{font-size:12px}
+ .receipt .rc-hr{border-top:1.5px dashed #000;margin:6px 0}
+ .receipt .rc-row{display:flex;justify-content:space-between;gap:8px}
+ .receipt .rc-item{font-size:16px;font-weight:700}
+ .receipt .rc-remark{font-size:15px;font-weight:900;padding-left:14px}
+ .receipt .rc-total{font-size:19px;font-weight:900}
+ .receipt .rc-cut{text-align:center;font-size:12px;letter-spacing:2px;margin:2px 0}
+ .receipt .rc-thanks{text-align:center;font-size:13px;margin-top:4px}
+}
 </style>
 </head>
 <body>
 <div id="app"></div>
+<div id="print-area"></div>
 <div class="toast" id="toast"></div>
 <script>
 'use strict';
@@ -660,8 +688,11 @@ async function renderOrderStatus(orderId){
         '</span><span>'+money(it.price*it.qty)+'</span></div>').join('') +
       '<div class="sum-row grand"><span>合计</span><span>'+money(o.total)+'</span></div></div>' +
       '<button class="big-btn" id="add-more">➕ 加菜（同一桌继续点）</button>' +
+      '<button class="ghost-btn" id="print-receipt">🖨️ 打印 / 保存小票</button>' +
       '<button class="ghost-btn" id="back-menu">返回菜单</button>';
     main.innerHTML = html;
+    document.getElementById('print-receipt').onclick = ()=>{
+      if(!printReceipts([o],'customer')) toast('🖨️ 打印被浏览器拦截，请再点一次'); };
     document.getElementById('add-more').onclick = ()=>{ location.search='?table='+encodeURIComponent(o.table_no); };
     document.getElementById('back-menu').onclick = ()=>{ location.search='?table='+encodeURIComponent(o.table_no); };
     if(o.status==='done' || o.status==='cancelled') clearInterval(custPoll);
@@ -671,6 +702,81 @@ async function renderOrderStatus(orderId){
   DB.subscribe(()=>draw());
   custPoll = setInterval(draw, 5000);
 }
+
+/* ================= 小票打印（商家联 + 客户联） ================= */
+function receiptSettings(){
+  const d={width:80,autoPrint:false,address:'',phone:''};
+  try{ return Object.assign(d,JSON.parse(localStorage.getItem('qr_receipt')||'{}')); }
+  catch(e){ return d; }
+}
+function saveReceiptSettings(v){ localStorage.setItem('qr_receipt',JSON.stringify(v)); }
+function fmtDateTime(iso){
+  const d=new Date(iso); if(isNaN(d)) return '';
+  const p=n=>String(n).padStart(2,'0');
+  return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+
+    p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());
+}
+function shortOrderNo(o){ return String(o.id||'').replace(/-/g,'').slice(-6).toUpperCase(); }
+function merchantReceiptHTML(o){
+  const n=(o.items||[]).reduce((s,i)=>s+Number(i.qty||0),0);
+  return '<div class="receipt">' +
+    '<div class="rc-center"><span class="rc-copy">商家联 · 厨房</span></div>' +
+    '<div class="rc-table">'+esc(o.table_no)+' 号桌</div>' +
+    '<div class="rc-meta rc-center">单号 '+esc(shortOrderNo(o))+' · '+esc(fmtDateTime(o.created_at))+'</div>' +
+    '<div class="rc-hr"></div>' +
+    (o.items||[]).map(it=>'<div class="rc-row rc-item"><span>'+esc(it.name)+'</span><span>× '+it.qty+'</span></div>' +
+      (it.remark?'<div class="rc-remark">⚠️ '+esc(it.remark)+'</div>':'')).join('') +
+    '<div class="rc-hr"></div>' +
+    '<div class="rc-row"><span>共 '+n+' 件</span><span>合计 '+money(o.total)+'</span></div>' +
+    '</div>';
+}
+function customerReceiptHTML(o){
+  const st=receiptSettings();
+  return '<div class="receipt">' +
+    '<div class="rc-center"><div class="rc-shop">'+esc(CFG.shopName)+'</div>' +
+    (st.address?'<div class="rc-meta">'+esc(st.address)+'</div>':'') +
+    (st.phone?'<div class="rc-meta">电话 '+esc(st.phone)+'</div>':'') +
+    '<span class="rc-copy">客户联</span></div>' +
+    '<div class="rc-row rc-meta"><span>'+esc(o.table_no)+' 号桌</span><span>单号 '+esc(shortOrderNo(o))+'</span></div>' +
+    '<div class="rc-meta">'+esc(fmtDateTime(o.created_at))+'</div>' +
+    '<div class="rc-hr"></div>' +
+    (o.items||[]).map(it=>'<div class="rc-row"><span>'+esc(it.name)+' × '+it.qty+'</span><span>'+money(it.price*it.qty)+'</span></div>' +
+      '<div class="rc-row rc-meta"><span>&nbsp;&nbsp;'+money(it.price)+' / 份</span><span></span></div>' +
+      (it.remark?'<div class="rc-remark">备注：'+esc(it.remark)+'</div>':'')).join('') +
+    '<div class="rc-hr"></div>' +
+    '<div class="rc-row rc-total"><span>合计</span><span>'+money(o.total)+'</span></div>' +
+    '<div class="rc-hr"></div>' +
+    '<div class="rc-center rc-meta">柜台付款：DuitNow / Touch \'n Go / 现金</div>' +
+    '<div class="rc-thanks">谢谢光临，欢迎再来！</div>' +
+    '</div>';
+}
+/* copies: 'both' 商家+客户 / 'customer' 只客户联。返回是否成功调起打印 */
+function printReceipts(orders,copies){
+  const list=(Array.isArray(orders)?orders:[orders]).filter(Boolean);
+  if(!list.length) return false;
+  const st=receiptSettings();
+  const cut='<div class="rc-cut">✂ - - - - - - - - - -</div>';
+  const parts=[];
+  list.forEach(o=>{
+    if(copies!=='customer') parts.push(merchantReceiptHTML(o));
+    parts.push(customerReceiptHTML(o));
+  });
+  const area=document.getElementById('print-area');
+  area.style.width=st.width+'mm';
+  area.innerHTML=parts.join(cut);
+  let pageStyle=document.getElementById('receipt-page-style');
+  if(!pageStyle){ pageStyle=document.createElement('style'); pageStyle.id='receipt-page-style';
+    document.head.appendChild(pageStyle); }
+  pageStyle.textContent='@media print{@page{size:'+st.width+'mm auto;margin:2mm}}';
+  document.body.classList.add('printing-receipt');
+  const cleanup=()=>{ document.body.classList.remove('printing-receipt'); };
+  window.addEventListener('afterprint',cleanup,{once:true});
+  try{ window.print(); }
+  catch(e){ cleanup(); return false; }
+  setTimeout(cleanup,1500); /* afterprint 不触发的浏览器兜底 */
+  return true;
+}
+function printOrderReceipt(o){ return printReceipts([o],'both'); }
 
 /* ================= 商家后台 ================= */
 const DEFAULT_PIN = '1234';
@@ -742,6 +848,10 @@ async function refreshAdmin(first){
         beep();
         toast('🔔 新订单！'+fresh.map(o=>o.table_no+'号桌').join('、'));
         fresh.forEach(o=>o._flash=true);
+        if(receiptSettings().autoPrint){
+          const ok=printReceipts(fresh,'both');
+          if(!ok) toast('🖨️ 自动打印被浏览器拦截，请点订单上的「打印小票」');
+        }
       }
     }
     knownOrderIds = ids;
@@ -796,11 +906,10 @@ function orderCardHTML(o){
       (it.remark?' <span class="r">⚠️ '+esc(it.remark)+'</span>':'')+
       '</span><span>'+money(it.price*it.qty)+'</span></div>').join('') + '</div>' +
     '<div class="sum-row grand"><span>合计</span><span>'+money(o.total)+'</span></div>' +
-    (nextBtn || o.status==='pending' || o.status==='cooking'
-      ? '<div class="oc-actions">'+nextBtn+
-        ((o.status==='pending'||o.status==='cooking')
-          ? '<button class="btn-cancel" data-status="cancelled" data-id="'+o.id+'">取消</button>':'')+
-        '</div>' : '') +
+    '<div class="oc-actions no-print">'+nextBtn+
+      ((o.status==='pending'||o.status==='cooking')
+        ? '<button class="btn-cancel" data-status="cancelled" data-id="'+o.id+'">取消</button>':'')+
+      '<button class="btn-print" data-print="'+o.id+'">🖨️ 打印小票</button></div>' +
     '</div>';
 }
 function adminOrdersHTML(){
@@ -853,9 +962,26 @@ function adminQRHTML(){
 }
 function adminSettingsHTML(){
   const conn = LS.get('qr_conn',null) || {};
+  const rc = receiptSettings();
   return '<div class="card"><h3 style="margin-top:0">🏪 店铺设置</h3>' +
     '<div class="field"><label>店名</label><input id="s-shop" value="'+esc(CFG.shopName)+'"></div>' +
     '<button class="big-btn" id="s-shop-save">保存店名</button></div>' +
+    '<div class="card"><h3 style="margin-top:0">🖨️ 小票打印</h3>' +
+    '<p style="color:var(--mut);line-height:1.6;font-size:14px">每单打两张：<b>商家联</b>（厨房看菜）+ <b>客户联</b>（给顾客）。' +
+    '热敏打印机需先装成系统打印机，打印时在弹窗里选它。</p>' +
+    '<div class="field"><label>纸宽</label><select id="s-rc-width">' +
+    '<option value="80"'+(rc.width===80?' selected':'')+'>80mm（常用）</option>' +
+    '<option value="58"'+(rc.width===58?' selected':'')+'>58mm（小票机）</option></select></div>' +
+    '<div class="field"><label>店址（印在客户联，可留空）</label>' +
+    '<input id="s-rc-address" placeholder="如：No. 12, Jalan SS2/24, PJ" value="'+esc(rc.address)+'"></div>' +
+    '<div class="field"><label>电话（印在客户联，可留空）</label>' +
+    '<input id="s-rc-phone" placeholder="如：012-345 6789" value="'+esc(rc.phone)+'"></div>' +
+    '<div class="field"><label>新订单自动打印</label>' +
+    '<label class="switch"><input type="checkbox" id="s-rc-auto"'+(rc.autoPrint?' checked':'')+'><i></i></label>' +
+    '<span style="font-size:13px;color:var(--mut);margin-left:10px">开：新单到自动弹打印（浏览器可能要求点一下确认；' +
+    '想完全静默打印见 README 的 --kiosk-printing 说明）</span></div>' +
+    '<button class="big-btn" id="s-rc-save">保存打印设置</button>' +
+    '<button class="ghost-btn" id="s-rc-test">🖨️ 打印测试小票（商家联+客户联）</button></div>' +
     '<div class="card"><h3 style="margin-top:0">🔐 修改后台 PIN</h3>' +
     '<div class="field"><label>新 PIN（4-8 位数字）</label>' +
     '<input id="s-pin" type="password" inputmode="numeric" maxlength="8" placeholder="••••"></div>' +
@@ -876,6 +1002,10 @@ function adminSettingsHTML(){
 }
 function bindAdminTab(){
   const main = document.getElementById('admin-main');
+  main.querySelectorAll('[data-print]').forEach(b=>b.onclick=()=>{
+    const o=adminOrders.find(x=>String(x.id)===String(b.dataset.print));
+    if(o && !printOrderReceipt(o)) toast('🖨️ 打印被浏览器拦截，请再点一次');
+  });
   main.querySelectorAll('[data-status]').forEach(b=>b.onclick=async()=>{
     b.disabled=true;
     try{ await DB.setOrderStatus(b.dataset.id,b.dataset.status); toast('已更新：'+STATUS[b.dataset.status]); }
@@ -966,6 +1096,25 @@ function bindAdminTab(){
       const v=document.getElementById('s-shop').value.trim();
       if(!v){ toast('店名不能为空'); return; }
       localStorage.setItem('qr_shop',v); CFG.shopName=v; toast('✅ 店名已保存'); renderAdmin();
+    };
+    document.getElementById('s-rc-save').onclick=()=>{
+      saveReceiptSettings({
+        width:parseInt(document.getElementById('s-rc-width').value)||80,
+        autoPrint:document.getElementById('s-rc-auto').checked,
+        address:document.getElementById('s-rc-address').value.trim(),
+        phone:document.getElementById('s-rc-phone').value.trim()});
+      toast('✅ 打印设置已保存');
+    };
+    document.getElementById('s-rc-test').onclick=()=>{
+      saveReceiptSettings({
+        width:parseInt(document.getElementById('s-rc-width').value)||80,
+        autoPrint:document.getElementById('s-rc-auto').checked,
+        address:document.getElementById('s-rc-address').value.trim(),
+        phone:document.getElementById('s-rc-phone').value.trim()});
+      printOrderReceipt({id:'test-'+uid(),table_no:'5',total:26,status:'pending',
+        created_at:new Date().toISOString(),
+        items:[{name:'椰浆饭',price:8.50,qty:2,remark:'少辣'},
+               {name:'炒粿条',price:9.00,qty:1,remark:''}]});
     };
     document.getElementById('s-pin-save').onclick=()=>{
       const v=document.getElementById('s-pin').value.trim();
