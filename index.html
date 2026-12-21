@@ -493,6 +493,16 @@ width:fit-content;padding:5px 22px}
 .qr-card .url{color:#8f7f66}
 h3{font-family:Georgia,"Songti SC",serif;font-weight:600;letter-spacing:.8px}
 .switch input:checked+i{background:var(--ok)}
+/* remark presets 备注选项（商家控制） */
+.chip .chip-zh{margin-left:5px;font-size:12px;opacity:.72}
+.remark-admin-row{display:grid;grid-template-columns:34px 1fr 1fr auto auto;gap:8px;align-items:center;margin-top:9px}
+.remark-admin-row input[type=text]{width:100%;padding:10px;border:1px solid var(--line);border-radius:10px;background:#fff}
+.remark-admin-row.off{opacity:.48}
+.remark-move{display:flex;flex-direction:column;gap:3px}
+.remark-move button{border:1px solid var(--line);background:transparent;border-radius:7px;padding:1px 7px;color:var(--mut);font-size:12px;line-height:1.5}
+.remark-move button:disabled{opacity:.3}
+.remark-del{background:transparent;border:1px solid #d9a49a;color:#9c2b1e;border-radius:9px;padding:8px 11px;font-weight:650;font-size:13px}
+@media(max-width:640px){.remark-admin-row{grid-template-columns:30px 1fr 1fr}.remark-admin-row .remark-del{grid-column:2}}
 
 
 /* ---------- closing / daily statistics 结账统计 ---------- */
@@ -526,6 +536,42 @@ h3{font-family:Georgia,"Songti SC",serif;font-weight:600;letter-spacing:.8px}
 .pay-btn{padding:8px 14px;border-radius:999px;border:1px solid #d8c9ab;background:transparent;font-weight:650;font-size:13.5px;color:var(--ink)}
 .pay-btn.on{background:#1d1712;color:#e8d9b8;border-color:#1d1712}
 .pay-btn:disabled{opacity:.45}
+
+
+/* ===== Customer simple 顾客页简化：少字、大图、大按钮 ===== */
+header.top{padding:18px 20px 14px}
+header.top h1{font-size:24px}
+header.top h1:after{margin-top:9px}
+header.top .sub{margin-top:9px}
+.cats{top:96px;padding:12px 2px 10px}
+.cat{padding:10px 16px;min-height:44px;font-size:15px}
+.cat-title{margin:18px 2px 10px;font-size:17px}
+.dish{padding:13px 14px;gap:13px;align-items:center}
+.dish .pic{width:76px;height:76px;flex-basis:76px;border-radius:14px}
+.dish .name{font-size:15.5px;line-height:1.25}
+.dish .name .name-zh{display:block;margin:2px 0 0;font-size:12.5px;font-weight:550}
+.dish .desc{display:none}
+.dish .price{display:inline-block;margin-top:7px;font-size:16.5px}
+.dish .stock-note{margin:0 0 0 8px;vertical-align:2px}
+.stepper button{width:34px;height:40px}
+.stepper .qty-input{width:28px}
+.topping-btn{min-height:40px;padding:8px 12px;margin-top:9px;white-space:nowrap;font-size:12.5px}
+.topping-summary{font-size:12px;line-height:1.45}
+.chip{min-height:40px;padding:9px 14px}
+#cartbar .total{font-size:15px}
+#cartbar .total b{font-size:20px}
+#cartbar .go{min-height:52px;padding:14px 24px}
+.drawer h2{font-size:20px}
+.status-hero{text-align:center;padding:8px 0 2px}
+.status-hero .sicon{width:74px;height:74px;margin:0 auto 12px;border-radius:50%;border:1px solid var(--gold);background:#fbf5e6;color:var(--brass);display:flex;align-items:center;justify-content:center}
+.status-hero .sicon svg{width:36px;height:36px}
+.status-hero .st-en{font-family:Georgia,"Songti SC",serif;font-size:25px;font-weight:650;letter-spacing:1px}
+.status-hero .st-zh{color:var(--mut);font-size:14px;margin-top:3px}
+.status-hero .st-table{margin-top:10px}
+.step-dot{font-size:12px;line-height:1.35}
+.step-dot .dot{width:38px;height:38px}
+.cancel-note{padding:10px 12px;font-size:13px}
+@media(max-width:640px){.cats{top:92px}.dish .pic{width:62px;height:62px;flex-basis:62px}.dish{gap:11px;padding:12px}}
 
 /* ---------- receipt printing (58/80mm thermal) ---------- */
 #print-area{display:none}
@@ -648,7 +694,8 @@ function catMeta(cat){
     icon:(dish&&dish.category_emoji)||'all',color:'#fbf5e6'};
 }
 const REMARK_EN = {'少辣':'Less spicy','不要辣':'No spicy','不要香菜':'No coriander',
- '少糖':'Less sugar','少冰':'Less ice','不要葱':'No spring onion','打包':'Takeaway'};
+ '少糖':'Less sugar','少冰':'Less ice','不要葱':'No spring onion','打包':'Takeaway',
+ '少甜':'Less sweet','去冰':'No ice'};
 function dishEn(x){ if(!x) return '';
   if(typeof x==='string') return NAME_EN[x]||'';
   return x.name_en || NAME_EN[x.name] || ''; }
@@ -712,7 +759,7 @@ function parseStockInput(v){ v=String(v==null?'':v).trim();
 function remarkHTML(r){
   return String(r||'').split(/[；;]/).map(part=>part.trim()).filter(Boolean).map(part=>{
     const bits=part.split('、').map(b=>b.trim()).filter(Boolean);
-    return bits.map(b=>REMARK_EN[b]?esc(REMARK_EN[b])+' '+esc(b):esc(b)).join(', ');
+    return bits.map(b=>{const en=remarkEnOf(b);return en&&en!==b?esc(en)+' '+esc(b):esc(b);}).join(', ');
   }).join('; ');
 }
 
@@ -735,11 +782,47 @@ function toppingsHTML(it){
   const tops=normalizeToppings(it&&it.toppings).filter(t=>t.qty>0);
   if(!tops.length) return '';
   return tops.map(t=>'<div class="topping-line">+ '+toppingNameHTML(t)+' × '+t.qty+
-    ' · '+money(t.price)+' each 每份</div>').join('');
+    ' · '+money(t.price)+'</div>').join('');
 }
 function toppingSignature(toppings){
   return normalizeToppings(toppings).filter(t=>t.qty>0)
     .map(t=>t.id+'x'+t.qty).sort().join('|');
+}
+
+/* ---- remark presets 备注选项：商家在后台 Settings 控制，顾客购物车同步 ---- */
+const DEFAULT_REMARK_PRESETS=[
+ {id:'less-spicy',name:'少辣',name_en:'Less spicy',enabled:true},
+ {id:'no-spicy',name:'不要辣',name_en:'No spicy',enabled:true},
+ {id:'no-coriander',name:'不要香菜',name_en:'No coriander',enabled:true},
+ {id:'less-sugar',name:'少糖',name_en:'Less sugar',enabled:true},
+ {id:'less-ice',name:'少冰',name_en:'Less ice',enabled:true},
+ {id:'no-spring-onion',name:'不要葱',name_en:'No spring onion',enabled:true},
+ {id:'takeaway',name:'打包',name_en:'Takeaway',enabled:true},
+ {id:'less-sweet',name:'少甜',name_en:'Less sweet',enabled:true},
+ {id:'no-ice',name:'去冰',name_en:'No ice',enabled:true}];
+function normalizeRemarkSettings(v){
+  const src=(v&&typeof v==='object')?v:{};
+  const list=Array.isArray(src.presets)?src.presets:DEFAULT_REMARK_PRESETS;
+  const presets=list.filter(x=>x&&(x.name||x.name_en)).map((x,i)=>({
+    id:String(x.id||('remark-'+i+'-'+(x.name_en||x.name))),
+    name:String(x.name||x.name_en||''),name_en:String(x.name_en||''),
+    enabled:x.enabled!==false}));
+  return {presets,allow_custom:src.allow_custom!==false};
+}
+let remarkSettings=normalizeRemarkSettings(null);
+function enabledRemarkPresets(){ return remarkSettings.presets.filter(x=>x.enabled); }
+function remarkValue(x){ return x.name||x.name_en; }
+function remarkEnOf(zh){
+  const hit=remarkSettings.presets.find(x=>x.name===zh||x.name_en===zh);
+  return (hit&&hit.name_en)||REMARK_EN[zh]||'';
+}
+function remarkChipsHTML(selected,attr,id){
+  return enabledRemarkPresets().map(x=>{
+    const v=remarkValue(x);
+    const label=x.name_en?esc(x.name_en)+'<span class="chip-zh">'+esc(x.name)+'</span>':esc(x.name);
+    return '<button type="button" class="chip'+(selected.includes(v)?' on':'')+
+      '" '+attr+'="'+esc(v)+'" data-id="'+esc(id)+'">'+label+'</button>';
+  }).join('');
 }
 
 /* ================= 示例菜单（演示模式种子 / 正式模式在 SQL 里） ================= */
@@ -1078,6 +1161,36 @@ const DB = {
     if(error) throw error;
     return data;
   },
+  /* 备注选项：正式模式存 shop_settings 全设备同步，表未建时回退本机 */
+  async getRemarkSettings(){
+    if(!LIVE){
+      remarkSettings=normalizeRemarkSettings(LS.get('qr_remark_settings',null));
+      return remarkSettings;
+    }
+    try{
+      const {data,error}=await sb.from('shop_settings').select('value')
+        .eq('key','remark_presets').maybeSingle();
+      if(error) throw error;
+      if(data&&data.value){
+        remarkSettings=normalizeRemarkSettings(data.value);
+        LS.set('qr_remark_settings',remarkSettings);
+      }else{
+        remarkSettings=normalizeRemarkSettings(LS.get('qr_remark_settings',null));
+      }
+    }catch(e){
+      remarkSettings=normalizeRemarkSettings(LS.get('qr_remark_settings',null));
+    }
+    return remarkSettings;
+  },
+  async saveRemarkSettings(v){
+    remarkSettings=normalizeRemarkSettings(v);
+    LS.set('qr_remark_settings',remarkSettings);
+    if(!LIVE) return remarkSettings;
+    const {error}=await sb.from('shop_settings')
+      .upsert({key:'remark_presets',value:remarkSettings},{onConflict:'key'});
+    if(error) throw new Error('已存本机，但云端同步失败（请先运行 shop_settings SQL）：'+error.message);
+    return remarkSettings;
+  },
   /* 本地备份：导出全部菜单/订单/结账/店铺设置（不含 PIN/密钥/密码） */
   async exportBackup(businessDate){
     let menu,orders,closings;
@@ -1104,7 +1217,7 @@ const DB = {
       menu_items:menu,orders:orders,order_items:orderItems,
       daily_closings:closings,
       settings:{shopName:CFG.shopName,currency:CFG.currency||'RM',
-        receipt:receiptSettings()}};
+        receipt:receiptSettings(),remark:await DB.getRemarkSettings()}};
   },
   async restoreBackup(data){
     if(!data || data.app!=='7pm-bbq' || !Array.isArray(data.menu_items) ||
@@ -1158,6 +1271,11 @@ const DB = {
       if(data.settings.shopName){ CFG.shopName=data.settings.shopName;
         localStorage.setItem('qr_shop',data.settings.shopName); }
       if(data.settings.receipt) saveReceiptSettings(data.settings.receipt);
+      if(data.settings.remark){
+        try{ await DB.saveRemarkSettings(data.settings.remark); }
+        catch(e){ remarkSettings=normalizeRemarkSettings(data.settings.remark);
+          LS.set('qr_remark_settings',remarkSettings); }
+      }
     }
     return {menu:menu.length,orders:orders.length,closings:closings.length};
   },
@@ -1237,14 +1355,12 @@ async function uploadDishImage(file){
 }
 
 /* ================= 顾客端 ================= */
-const REMARK_CHIPS = ['少辣','不要辣','不要香菜','少糖','少冰','不要葱','打包'];
 let menuCache = [], cart = {}, curCat = '全部', tableNo = '', lastOrderId = null;
 let custPoll = null;
 
 function demoBanner(){
   return LIVE ? '' :
-   '<div class="banner"><b>演示模式</b>：未连接后端，订单只存在本机浏览器。'+
-   '商家后台（网址后加 <b>#/admin</b>）在同一浏览器能看到订单。接上 Supabase 后即为正式模式。</div>';
+   '<div class="banner"><b>Demo 演示模式</b></div>';
 }
 function headerHTML(sub){
   return '<header class="top"><h1>'+esc(CFG.shopName)+'</h1>'+
@@ -1257,8 +1373,8 @@ async function renderCustomer(){
   tableNo = params.get('table') || LS.get('qr_table','') || '';
   lastOrderId = LS.get('qr_last_order_'+(tableNo||'x'), null);
   app.innerHTML = headerHTML(
-      (tableNo ? '<span class="pill">'+esc(tableNo)+' 号桌</span>' : '<span class="pill">扫码点餐</span>')+
-      '<span>BBQ &amp; BEER · 用 − / + 选择数量，点右下角下单</span>') +
+      (tableNo ? '<span class="pill">Table '+esc(tableNo)+' · '+esc(tableNo)+' 号桌</span>'
+               : '<span class="pill">Menu 菜单</span>')) +
     demoBanner() +
     '<main id="cust-main"><div class="skel" style="height:46px;margin-top:14px"></div>'+
     '<div class="skel" style="height:102px"></div><div class="skel" style="height:102px"></div>'+
@@ -1267,11 +1383,11 @@ async function renderCustomer(){
     '<div class="drawer-mask" id="drawer-mask"></div>' +
     '<div class="drawer" id="drawer"></div>';
   document.getElementById('drawer-mask').onclick = closeDrawer;
-  try{ menuCache = await DB.getMenu(); }
+  try{ [menuCache] = await Promise.all([DB.getMenu(),DB.getRemarkSettings()]); }
   catch(e){
     document.getElementById('cust-main').innerHTML =
-      '<div class="empty">菜单加载失败<br>'+esc(e.message)+
-      '<br><br><button class="mini-btn" onclick="location.reload()">重新加载</button></div>';
+      '<div class="empty">Load failed 加载失败<br>'+esc(e.message)+
+      '<br><br><button class="mini-btn" onclick="location.reload()">Retry 重试</button></div>';
     return;
   }
   drawMenu(); drawCartBar();
@@ -1284,8 +1400,8 @@ async function checkLastOrderBanner(){
       const main = document.getElementById('cust-main');
       const div = document.createElement('div');
       div.className='banner'; div.style.cssText='margin:0 0 12px;background:#e7f7ee;border-color:#7fd6a8;color:#14532d';
-      div.innerHTML = '你有一笔进行中的订单（'+esc(STATUS[o.status]||o.status)+'） '+
-        '<a href="#" id="view-order" style="font-weight:800;color:#14532d">查看进度 / 加菜 →</a>';
+      div.innerHTML = '<b>Order 进行中订单</b> · '+esc(STATUS[o.status]||o.status)+' '+
+        '<a href="#" id="view-order" style="font-weight:800;color:#14532d">View 查看 →</a>';
       main.prepend(div);
       div.querySelector('#view-order').onclick = e=>{ e.preventDefault(); renderOrderStatus(o.id); };
     }
@@ -1327,7 +1443,7 @@ function drawMenu(){
   showCats.forEach(cat=>{
     const items = menuCache.filter(m=>m.category===cat);
     if(!items.length) return;
-    html += '<div class="cat-title">'+catLabelHTML(cat)+'<span class="cnt">'+items.length+' items · '+items.length+' 道</span></div>';
+    html += '<div class="cat-title">'+catLabelHTML(cat)+'</div>';
     items.forEach(m=>{
       const q = Object.values(cart).filter(c=>String(c.menu_item_id)===String(m.id)).reduce((sum,c)=>sum+c.qty,0);
       const st = stockOf(m), soldOut = isSoldOut(m);
@@ -1338,10 +1454,10 @@ function drawMenu(){
       html += '<div class="dish'+(soldOut?' soldout':'')+'">' +
         dishPicHTML(m,cat) +
         '<div class="info"><div class="name">'+dishNameHTML(m)+'</div>' +
-        (m.description?'<div class="desc">'+esc(m.description)+'</div>':'') +
+
         '<div class="price">'+money(m.price)+'</div>'+stockNote+
         (dishToppings(m).length&&!soldOut
-          ? '<br><button type="button" class="topping-btn" data-toppings="'+m.id+'">Add toppings 加料</button>' : '')+
+          ? '<br><button type="button" class="topping-btn" data-toppings="'+m.id+'">+ Toppings 加料</button>' : '')+
         (()=>{ const tops=Object.values(cart).filter(c=>String(c.menu_item_id)===String(m.id)&&c.toppings&&c.toppings.length);
           return tops.length?'<div class="topping-summary">'+tops.map(c=>c.qty+' × '+
             c.toppings.map(t=>(t.name_en||t.name)+' ×'+t.qty).join(', ')).join('<br>')+'</div>':''; })()+
@@ -1351,7 +1467,7 @@ function drawMenu(){
         '</div>';
     });
   });
-  main.innerHTML = html || '<div class="empty"><span class="big">7</span>暂无菜品<br>商家在后台添加后这里会显示</div>';
+  main.innerHTML = html || '<div class="empty"><span class="big">7</span>No dishes 暂无菜品</div>';
   main.querySelectorAll('[data-cat]').forEach(b=>b.onclick=()=>{curCat=b.dataset.cat;drawMenu();});
   bindSteppers(main);
   main.querySelectorAll('[data-toppings]').forEach(b=>b.onclick=()=>openToppingSheet(b.dataset.toppings));
@@ -1378,9 +1494,9 @@ function openToppingSheet(menuId,existingKey){
     const tops=Object.values(selected);
     const unit=Number(dish.price)+toppingUnitTotal(tops);
     d.innerHTML='<button class="x" onclick="closeDrawer()">✕</button>'+
-      '<h2>Add toppings 加料</h2><div style="color:var(--mut);font-size:13.5px">'+
-      dishNameHTML(dish)+' · '+money(dish.price)+' each 每份</div>'+
-      '<div class="topping-edit-row"><div class="nm"><b>Dish quantity 菜品数量</b></div>'+
+      '<h2>+ Toppings 加料</h2><div style="color:var(--mut);font-size:13.5px">'+
+      dishNameHTML(dish)+' · '+money(dish.price)+'</div>'+
+      '<div class="topping-edit-row"><div class="nm"><b>Qty 数量</b></div>'+
       '<span class="stepper"><button type="button" id="top-dish-dec">−</button>'+
       '<input class="qty-input" id="top-dish-qty" value="'+dishQty+'">'+
       '<button type="button" class="plus" id="top-dish-inc">+</button></span></div>'+
@@ -1390,8 +1506,8 @@ function openToppingSheet(menuId,existingKey){
         '<input class="qty-input" data-top-qty="'+esc(t.id)+'" value="'+t.qty+'">'+
         '<button type="button" class="plus" data-top-inc="'+esc(t.id)+'">+</button></span>'+
         '<span class="amt">'+money(t.price*t.qty)+'</span></div>').join('')+
-      '<div class="sum-row grand"><span>Unit price 单价</span><span>'+money(unit)+'</span></div>'+
-      '<button class="big-btn" id="save-toppings">Add to cart 加入购物车 · '+money(unit*dishQty)+'</button>'+
+      '<div class="sum-row grand"><span>Each 每份</span><span>'+money(unit)+'</span></div>'+
+      '<button class="big-btn" id="save-toppings">Add 加入 · '+money(unit*dishQty)+'</button>'+
       '<button class="ghost-btn" onclick="closeDrawer()">Back 返回</button>';
     const setDishQty=q=>{
       const st=stockOf(dish), other=cartDishQty(dish.id,existingKey);
@@ -1417,7 +1533,7 @@ function openToppingSheet(menuId,existingKey){
       else cart[key]={menu_item_id:dish.id,qty:dishQty,remark:prev.remark||'',
         chips:prev.chips||[],toppings:chosen};
       closeDrawer(); drawMenu(); drawCartBar();
-      toast('Added 已加入 · '+money(unit*dishQty));
+      toast('Added 已加入');
     };
   };
   draw();
@@ -1479,8 +1595,8 @@ function drawCartBar(){
   const n = cartCount();
   if(!n){ bar.style.display='none'; return; }
   bar.style.display='flex';
-  bar.innerHTML = '<div class="total">'+n+' 件 · 合计 <b>'+money(cartTotal())+'</b></div>' +
-    '<button class="go" id="open-cart">去下单</button>';
+  bar.innerHTML = '<div class="total">'+n+' · <b>'+money(cartTotal())+'</b></div>' +
+    '<button class="go" id="open-cart">Order 下单</button>';
   document.getElementById('open-cart').onclick = openDrawer;
 }
 function openDrawer(){
@@ -1495,9 +1611,8 @@ function closeDrawer(){
 function drawDrawer(){
   const d = document.getElementById('drawer');
   const list = cartList();
-  if(!list.length){ d.innerHTML='<h2>购物车是空的</h2><button class="ghost-btn" onclick="closeDrawer()">继续选菜</button>'; return; }
-  let html = '<button class="x" onclick="closeDrawer()">✕</button><h2>确认订单</h2>' +
-    '<div style="color:var(--mut);font-size:13px">备注点一下就行，也可以自己写</div>';
+  if(!list.length){ d.innerHTML='<h2>Cart empty 购物车空</h2><button class="ghost-btn" onclick="closeDrawer()">Menu 菜单</button>'; return; }
+  let html = '<button class="x" onclick="closeDrawer()">✕</button><h2>Order 订单</h2>';
   list.forEach(it=>{
     const c = cart[it.cart_key];
     html += '<div class="cart-line"><div class="row">' +
@@ -1505,21 +1620,20 @@ function drawDrawer(){
       stepperHTML(it.cart_key,it.qty) +
       '<span class="amt">'+money(it.price*it.qty)+'</span></div>' + toppingsHTML(it) +
       (dishToppings(menuCache.find(m=>String(m.id)===String(it.menu_item_id))).length
-        ? '<button type="button" class="topping-btn" data-edit-toppings="'+esc(it.cart_key)+'">Edit toppings 修改加料</button>' : '') +
-      '<div class="chips">' + REMARK_CHIPS.map(ch=>
-        '<button class="chip'+(c.chips.includes(ch)?' on':'')+'" data-chip="'+esc(ch)+
-        '" data-id="'+esc(it.cart_key)+'">'+esc(ch)+'</button>').join('') + '</div>' +
+        ? '<button type="button" class="topping-btn" data-edit-toppings="'+esc(it.cart_key)+'">+ Toppings 加料</button>' : '') +
+      '<div class="chips">' + remarkChipsHTML(c.chips||[],'data-chip',it.cart_key) + '</div>' +
       (it.category==='烤串'
-        ? '<div class="qty-quick"><span class="ql">QUICK 快选</span>'+
+        ? '<div class="qty-quick">'+
           [5,10,20].map(n=>'<button type="button" data-set-qty="'+esc(it.cart_key)+':'+n+'"'+
-            (it.qty===n?' class="on"':'')+'>×'+n+' 串</button>').join('')+'</div>' : '') +
-      '<input class="remark-input" placeholder="其他备注，如：饭少一点" value="'+esc(c.remark)+
-      '" data-remark="'+esc(it.cart_key)+'"></div>';
+            (it.qty===n?' class="on"':'')+'>×'+n+'</button>').join('')+'</div>' : '') +
+      (remarkSettings.allow_custom
+        ? '<input class="remark-input" placeholder="Note 备注" value="'+esc(c.remark)+
+          '" data-remark="'+esc(it.cart_key)+'">' : '') + '</div>';
   });
-  html += '<div class="field"><label>桌号（扫码进来会自动填）</label>' +
-    '<input id="f-table" inputmode="numeric" placeholder="如：5" value="'+esc(tableNo)+'"></div>' +
-    '<div class="sum-row grand"><span>合计</span><span>'+money(cartTotal())+'</span></div>' +
-    '<button class="big-btn" id="submit-order">提交订单 · '+money(cartTotal())+'</button>';
+  html += '<div class="field"><label>Table 桌号</label>' +
+    '<input id="f-table" inputmode="numeric" placeholder="5" value="'+esc(tableNo)+'"></div>' +
+    '<div class="sum-row grand"><span>Total 合计</span><span>'+money(cartTotal())+'</span></div>' +
+    '<button class="big-btn" id="submit-order">Order 下单 · '+money(cartTotal())+'</button>';
   d.innerHTML = html;
   bindSteppers(d);
   d.querySelectorAll('[data-edit-toppings]').forEach(b=>b.onclick=()=>{
@@ -1539,11 +1653,11 @@ function drawDrawer(){
 }
 async function submitOrder(){
   const table = document.getElementById('f-table').value.trim();
-  if(!table){ toast('请填桌号（桌上二维码旁边的数字）'); return; }
+  if(!table){ toast('Table? 请填桌号'); return; }
   LS.set('qr_table',table);
   tableNo = table;
   const btn = document.getElementById('submit-order');
-  btn.disabled = true; btn.textContent = '提交中…';
+  btn.disabled = true; btn.textContent = '…';
   const order = {id:uid(),table_no:table,customer_name:'',phone:'',
     total:Math.round(cartTotal()*100)/100,status:'pending',paid:false,paid_method:'',
     created_at:new Date().toISOString(),items:cartList()};
@@ -1551,14 +1665,14 @@ async function submitOrder(){
     const saved = await DB.createOrder(order);
     cart = {}; closeDrawer();
     LS.set('qr_last_order_'+table, saved.id);
-    toast('下单成功！厨房已收到');
+    toast('Ordered 已下单');
     renderOrderStatus(saved.id);
   }catch(e){
-    btn.disabled=false; btn.textContent='提交订单 · '+money(cartTotal());
+    btn.disabled=false; btn.textContent='Order 下单 · '+money(cartTotal());
     const msg = String(e.message||e);
     if(msg.includes('SOLD_OUT')){
       const dish = (msg.split('SOLD_OUT:')[1]||'').split('|')[0].trim();
-      toast('Sold out 售罄：'+dish+'，请调整购物车');
+      toast('Sold out 售罄：'+dish);
       try{ menuCache = await DB.getMenu();
         Object.keys(cart).forEach(key=>{
           const m = menuCache.find(x=>String(x.id)===String(cart[key].menu_item_id||key));
@@ -1572,67 +1686,64 @@ async function submitOrder(){
         drawMenu(); drawCartBar();
         if(document.getElementById('drawer').classList.contains('open')) drawDrawer();
       }catch(e2){}
-    }else toast('下单失败：'+msg);
+    }else toast('Failed 失败：'+msg);
   }
 }
 async function renderOrderStatus(orderId){
   clearInterval(custPoll);
   const app = document.getElementById('app');
   app.className='';
-  app.innerHTML = headerHTML('<span class="pill">订单进度</span>') + demoBanner() +
+  app.innerHTML = headerHTML('') + demoBanner() +
     '<main class="no-cart" id="status-main"><div class="skel" style="height:170px;margin-top:6px"></div>'+
     '<div class="skel" style="height:150px"></div></main>';
   const draw = async ()=>{
     let o;
     try{ o = await DB.getOrder(orderId); }
     catch(e){ document.getElementById('status-main').innerHTML=
-      '<div class="empty">加载失败：'+esc(e.message)+'</div>'; return; }
+      '<div class="empty">Load failed 加载失败</div>'; return; }
     const main = document.getElementById('status-main');
     if(!main) return;
-    if(!o){ main.innerHTML='<div class="empty">找不到这笔订单</div>'; return; }
+    if(!o){ main.innerHTML='<div class="empty">Not found 找不到订单</div>'; return; }
     const idx = o.status==='served' ? 1 : STATUS_FLOW.indexOf(o.status);
     const icons = {pending:'01',cooking:'02',done:'03'};
     let html = '';
+    const STATUS_EN={pending:'Pending',cooking:'Cooking',served:'Cooking',done:'Done',cancelled:'Cancelled'};
+    const STATUS_ICON={pending:'all',cooking:'grilled',served:'grilled',done:'snacks',cancelled:'plus'};
     if(o.status==='cancelled'){
-      html += '<div class="card" style="text-align:center"><div class="cancelled-mark">×</div>'+
-        '<h2>Cancelled <span class="name-zh">订单已取消</span></h2>'+
-        '<p style="color:var(--mut)">Table '+esc(o.table_no)+' · '+esc(o.table_no)+' 号桌<br>'+
-        'Stock has been restored. 库存已补回。<br>Questions? Please ask our staff. 如有疑问请找店员。</p></div>';
+      html += '<div class="card status-hero"><div class="sicon"><span class="cancelled-mark">×</span></div>'+
+        '<div class="st-en">Cancelled</div><div class="st-zh">已取消</div>'+
+        '<div class="st-table"><span class="pill" style="color:var(--brass)">Table '+esc(o.table_no)+' · '+esc(o.table_no)+' 号桌</span></div></div>';
     }else{
-      html += '<div class="card"><div style="text-align:center;font-size:17px;font-weight:800">'+
-        esc(o.table_no)+' 号桌 · '+esc(STATUS[o.status]||o.status)+'</div>' +
+      html += '<div class="card"><div class="status-hero"><div class="sicon">'+iconSVG(STATUS_ICON[o.status]||'all')+'</div>'+
+        '<div class="st-en">'+esc(STATUS_EN[o.status]||o.status)+'</div>'+
+        '<div class="st-zh">'+esc(STATUS[o.status]||o.status)+'</div>'+
+        '<div class="st-table"><span class="pill" style="color:var(--brass)">Table '+esc(o.table_no)+' · '+esc(o.table_no)+' 号桌</span></div></div>' +
         '<div class="status-steps" style="--p:'+(idx<=0?0:idx>=2?1:.5)+'">' + STATUS_FLOW.map((s,i)=>
           '<div class="step-dot '+(i<idx?'done':i===idx?'now':'')+'">'+
-          '<div class="dot">'+icons[s]+'</div>'+STATUS[s]+'</div>').join('') +
-        '</div><div style="text-align:center;color:var(--mut);font-size:13px">'+
-        (o.status==='pending'?'已通知厨房，等商家接单…':
-         o.status==='cooking'?'厨房正在制作，请稍候…':
-         '订单完成，谢谢光临！')+
+          '<div class="dot">'+icons[s]+'</div>'+STATUS_EN[s]+'<br>'+STATUS[s]+'</div>').join('') +
         '</div></div>';
     }
-    html += '<div class="card"><h3 style="margin:0 0 8px">订单明细</h3>' +
+    html += '<div class="card"><h3 style="margin:0 0 8px">Items 明细</h3>' +
       (o.items||[]).map(it=>'<div class="order-line"><span>'+dishNameHTML(it)+' × '+it.qty+
         (it.remark?' <span class="r">（'+esc(it.remark)+'）</span>':'')+
         '</span><span>'+money(it.price*it.qty)+'</span></div>'+toppingsHTML(it)).join('') +
       '<div class="sum-row grand"><span>Total 合计</span><span>'+money(o.total)+'</span></div></div>';
     if(o.status==='cancelled'){
-      html += '<button class="big-btn" id="add-more" disabled>Add more 加菜</button>' +
-        '<button class="big-btn" id="new-order">Start a new order 重新点餐</button>';
+      html += '<button class="big-btn" id="new-order">Order again 重新点餐</button>';
     }else{
-      html += '<button class="big-btn" id="add-more">Add more 加菜（同一桌继续点）</button>';
+      html += '<button class="big-btn" id="add-more">+ Add 加菜</button>';
       if(o.status==='pending'){
-        html += '<button class="modify-order-btn" id="modify-order">Modify order 修改订单</button>' +
-          '<button class="cancel-order-btn" id="cancel-order">Cancel order 取消订单</button>' +
-          '<div class="cancel-note">You can modify or cancel before the kitchen starts.<br>厨房接单前可以修改或取消。</div>';
+        html += '<button class="modify-order-btn" id="modify-order">Modify 修改</button>' +
+          '<button class="cancel-order-btn" id="cancel-order">Cancel 取消</button>';
       }else if(o.status==='cooking' || o.status==='served' || o.status==='done'){
-        html += '<div class="cancel-note">Kitchen started, ask staff — modify/cancel unavailable.<br>厨房已制作，不能修改/取消，请找店员。</div>';
+        html += '<div class="cancel-note">Ask staff 请找店员</div>';
       }
     }
-    html += '<button class="ghost-btn" id="print-receipt">Print / save receipt 打印 / 保存小票</button>' +
-      '<button class="ghost-btn" id="back-menu">Back to menu 返回菜单</button>';
+    html += '<button class="ghost-btn" id="print-receipt">Print 打印小票</button>' +
+      '<button class="ghost-btn" id="back-menu">Menu 菜单</button>';
     main.innerHTML = html;
     document.getElementById('print-receipt').onclick = ()=>{
-      if(!printReceipts([o],'customer')) toast('打印被浏览器拦截，请再点一次'); };
+      if(!printReceipts([o],'customer')) toast('Tap again 请再点一次'); };
     const addMoreBtn=document.getElementById('add-more');
     if(addMoreBtn && !addMoreBtn.disabled)
       addMoreBtn.onclick = ()=>{ location.search='?table='+encodeURIComponent(o.table_no); };
@@ -1645,20 +1756,20 @@ async function renderOrderStatus(orderId){
     if(modifyBtn) modifyBtn.onclick=()=>renderModifyOrder(o.id);
     const cancelBtn=document.getElementById('cancel-order');
     if(cancelBtn) cancelBtn.onclick = async ()=>{
-      if(!confirm('Cancel this order? Stock will be restored.\n确定取消订单吗？库存会自动补回。')) return;
-      cancelBtn.disabled=true; cancelBtn.textContent='Cancelling… 取消中…';
+      if(!confirm('Cancel? 确定取消？')) return;
+      cancelBtn.disabled=true; cancelBtn.textContent='…';
       try{
         const result = await DB.customerCancelOrder(o.id);
         if(result.ok){
-          toast('Cancelled 已取消 · Stock restored 库存已补回');
+          toast('Cancelled 已取消');
         }else{
-          toast('Kitchen started, ask staff 厨房已制作，请找店员');
+          toast('Ask staff 请找店员');
         }
         await draw();
       }catch(e){
         cancelBtn.disabled=false;
-        cancelBtn.textContent='Cancel order 取消订单';
-        toast('Cancel failed 取消失败：'+(e.message||e));
+        cancelBtn.textContent='Cancel 取消';
+        toast('Failed 失败：'+(e.message||e));
       }
     };
     document.getElementById('back-menu').onclick = ()=>{ location.search='?table='+encodeURIComponent(o.table_no); };
@@ -1673,14 +1784,14 @@ async function renderOrderStatus(orderId){
 async function renderModifyOrder(orderId){
   clearInterval(custPoll);
   const app=document.getElementById('app'); app.className='';
-  app.innerHTML=headerHTML('<span class="pill">Modify 修改订单</span>')+demoBanner()+
+  app.innerHTML=headerHTML('<span class="pill">Modify 修改</span>')+demoBanner()+
     '<main class="no-cart" id="modify-main"><div class="skel" style="height:220px;margin-top:6px"></div></main>';
   let order,menu;
-  try{ [order,menu]=await Promise.all([DB.getOrder(orderId),DB.getMenu()]); }
+  try{ [order,menu]=await Promise.all([DB.getOrder(orderId),DB.getMenu(),DB.getRemarkSettings()]); }
   catch(e){ document.getElementById('modify-main').innerHTML=
-    '<div class="empty">Load failed 加载失败：'+esc(e.message||e)+'</div>'; return; }
+    '<div class="empty">Load failed 加载失败</div>'; return; }
   if(!order || order.status!=='pending'){
-    toast('Kitchen started — modify unavailable 厨房已制作，不能修改，请找店员');
+    toast('Ask staff 请找店员');
     renderOrderStatus(orderId); return;
   }
   const originalQty={};
@@ -1713,17 +1824,16 @@ async function renderModifyOrder(orderId){
     return st===null ? 999 : st+old;
   };
   const draw=()=>{
-    let html='<div class="card"><h2 style="margin:0 0 6px">Modify order 修改订单</h2>'+
-      '<div style="color:var(--mut);font-size:13.5px;line-height:1.65">Table '+esc(order.table_no)+
-      ' · '+esc(order.table_no)+' 号桌<br>Change quantity, remove or add dishes, edit notes. '+
-      '可改数量、删菜、加菜、改备注。</div></div><div class="card">';
+    let html='<div class="card"><h2 style="margin:0 0 6px">Modify 修改</h2>'+
+      '<div style="color:var(--mut);font-size:13.5px">Table '+esc(order.table_no)+
+      ' · '+esc(order.table_no)+' 号桌</div></div><div class="card">';
     const rowHTML=(key,it,m)=>{
       const max=m?maxQty(m):999, sold=m&&max<=0;
       const otherQty=m?Object.keys(edit).filter(k=>k!==key&&String(edit[k].menu_item_id)===String(m.id))
         .reduce((sum,k)=>sum+edit[k].qty,0):0;
       const rowMax=m?Math.max(0,max-otherQty):999;
       let h='<div class="edit-line" data-edit-row="'+esc(key)+'"><div class="nm">'+dishNameHTML(it)+
-        '<div style="color:var(--mut);font-size:13px">'+money(it.price)+' each 每份'+
+        '<div style="color:var(--mut);font-size:13px">'+money(it.price)+
         (sold?' · Sold out 售罄':'')+'</div></div>'+
         '<span class="stepper"><button type="button" data-edit-dec="'+esc(key)+'"'+
         (it.qty<=0?' disabled':'')+'>−</button>'+
@@ -1731,7 +1841,7 @@ async function renderModifyOrder(orderId){
         '<button type="button" class="plus" data-edit-inc="'+esc(key)+'"'+
         (it.qty>=rowMax?' disabled':'')+'>+</button></span>'+
         '<button type="button" class="edit-remove" data-edit-remove="'+esc(key)+'"'+
-        (it.qty<=0?' disabled':'')+'>Remove 删除</button>'+
+        (it.qty<=0?' disabled':'')+'>×</button>'+
         '<span class="amt">'+money(it.price*it.qty)+'</span></div>';
       if(it.qty>0){
         const available=m?dishToppings(m):[];
@@ -1749,8 +1859,12 @@ async function renderModifyOrder(orderId){
               '" data-top-id="'+esc(t.id)+'" value="'+q+'">'+
               '<button type="button" class="plus" data-edit-top-inc="'+esc(key)+'" data-top-id="'+esc(t.id)+'">+</button></span></div>';
           }).join('')+'</div>';
-        h+='<input class="remark-input" data-edit-remark="'+esc(key)+
-          '" placeholder="Note 备注，如：少辣 Less spicy" value="'+esc(it.remark)+'">';
+        const selChips=enabledRemarkPresets().map(remarkValue)
+          .filter(v=>String(it.remark||'').split(/[、；;]/).map(x=>x.trim()).includes(v));
+        h+='<div class="chips">'+remarkChipsHTML(selChips,'data-edit-chip',key)+'</div>';
+        if(remarkSettings.allow_custom)
+          h+='<input class="remark-input" data-edit-remark="'+esc(key)+
+            '" placeholder="Note 备注" value="'+esc(it.remark)+'">';
       }
       return h;
     };
@@ -1763,9 +1877,9 @@ async function renderModifyOrder(orderId){
     Object.keys(edit).filter(k=>k.startsWith('x:')).forEach(key=>{
       html+=rowHTML(key,edit[key],null);
     });
-    html+='<div class="sum-row grand"><span>New total 新合计</span><span>'+money(total())+'</span></div></div>'+
-      '<button class="big-btn" id="save-modify">Save changes 保存修改 · '+money(total())+'</button>'+
-      '<button class="ghost-btn" id="cancel-modify">Back 返回订单</button>';
+    html+='<div class="sum-row grand"><span>Total 合计</span><span>'+money(total())+'</span></div></div>'+
+      '<button class="big-btn" id="save-modify">Save 保存 · '+money(total())+'</button>'+
+      '<button class="ghost-btn" id="cancel-modify">Back 返回</button>';
     main.innerHTML=html;
     const setQty=(key,qty)=>{
       const it=edit[key]; if(!it) return;
@@ -1788,6 +1902,13 @@ async function renderModifyOrder(orderId){
       setQty(inp.dataset.editQty,inp.value));
     main.querySelectorAll('[data-edit-remark]').forEach(inp=>inp.oninput=()=>{
       if(edit[inp.dataset.editRemark]) edit[inp.dataset.editRemark].remark=inp.value; });
+    main.querySelectorAll('[data-edit-chip]').forEach(b=>b.onclick=()=>{
+      const it=edit[b.dataset.id]; if(!it) return;
+      const vals=String(it.remark||'').split(/[、；;]/).map(x=>x.trim()).filter(Boolean);
+      const v=b.dataset.editChip, i=vals.indexOf(v);
+      if(i>=0) vals.splice(i,1); else vals.push(v);
+      it.remark=vals.join('、'); draw();
+    });
     const setTopping=(key,topId,qty)=>{
       const it=edit[key]; if(!it) return;
       const dish=menu.find(m=>String(m.id)===String(it.menu_item_id));
@@ -1815,22 +1936,22 @@ async function renderModifyOrder(orderId){
     document.getElementById('cancel-modify').onclick=()=>renderOrderStatus(orderId);
     document.getElementById('save-modify').onclick=async ev=>{
       const items=Object.values(edit).filter(it=>it.qty>0);
-      if(!items.length){ toast('Order is empty — cancel instead 订单为空，请直接取消订单'); return; }
-      const btn=ev.currentTarget; btn.disabled=true; btn.textContent='Saving… 保存中…';
+      if(!items.length){ toast('Empty 空订单'); return; }
+      const btn=ev.currentTarget; btn.disabled=true; btn.textContent='…';
       try{
         const result=await DB.modifyOrder(orderId,items,Math.round(total()*100)/100);
         if(result.ok) toast('Modified 已修改 · '+money(total()));
-        else toast('Kitchen started — modify unavailable 厨房已制作，不能修改，请找店员');
+        else toast('Ask staff 请找店员');
         renderOrderStatus(orderId);
       }catch(e){
         const msg=String(e.message||e);
         if(msg.includes('SOLD_OUT')){
           const dish=(msg.split('SOLD_OUT:')[1]||'').split('|')[0].trim();
-          toast('Sold out 售罄：'+dish+'，请调整数量');
+          toast('Sold out 售罄：'+dish);
           renderModifyOrder(orderId);
         }else{
-          btn.disabled=false; btn.textContent='Save changes 保存修改 · '+money(total());
-          toast('Save failed 保存失败：'+msg);
+          btn.disabled=false; btn.textContent='Save 保存 · '+money(total());
+          toast('Failed 失败：'+msg);
         }
       }
     };
@@ -2141,7 +2262,7 @@ function renderAdmin(){
 async function refreshAdmin(first,force){
   try{
     const [orders,menu] = await Promise.all([
-      DB.listOrders(), DB.getMenu()]);
+      DB.listOrders(), DB.getMenu(), DB.getRemarkSettings()]);
     const ids = new Set(orders.map(o=>o.id));
     if(knownOrderIds && !first){
       const fresh = orders.filter(o=>!knownOrderIds.has(o.id) && o.status==='pending');
@@ -2163,8 +2284,10 @@ async function refreshAdmin(first,force){
       ae.closest && ae.closest('#admin-main');
     /* don't wipe a half-filled dish form (incl. uploaded photo) on poll */
     const mName=document.getElementById('m-name');
-    const editingDish = adminTab==='menu' && mName &&
-      (mName.value.trim() || document.getElementById('m-id').value || dishFormImageUrl);
+    const editingDish = (adminTab==='menu' && mName &&
+      (mName.value.trim() || document.getElementById('m-id').value || dishFormImageUrl)) ||
+      (adminTab==='settings' && document.getElementById('remark-rows') &&
+       document.getElementById('remark-rows').dataset.dirty==='1');
     if((!typing && !editingDish) || first || force) drawAdmin();
   }catch(e){
     const main=document.getElementById('admin-main');
@@ -2513,6 +2636,26 @@ function adminQRHTML(){
     '<button class="ghost-btn" id="qr-print">打印二维码页</button></div>' +
     '<div class="qr-grid" id="qr-grid"></div>';
 }
+function remarkAdminRowHTML(x,i,n){
+  return '<div class="remark-admin-row'+(x.enabled?'':' off')+'" data-remark-row="'+i+'">' +
+    '<span class="remark-move"><button type="button" data-remark-up="'+i+'"'+(i===0?' disabled':'')+' aria-label="Move up 上移">▲</button>' +
+    '<button type="button" data-remark-down="'+i+'"'+(i===n-1?' disabled':'')+' aria-label="Move down 下移">▼</button></span>' +
+    '<input type="text" data-remark-en placeholder="English 英文，如 Less spicy" value="'+esc(x.name_en)+'">' +
+    '<input type="text" data-remark-zh placeholder="中文，如 少辣" value="'+esc(x.name)+'">' +
+    '<label class="switch" title="Enabled 启用"><input type="checkbox" data-remark-enabled'+(x.enabled?' checked':'')+'><i></i></label>' +
+    '<button type="button" class="remark-del" data-remark-del="'+i+'">Delete 删除</button></div>';
+}
+function collectRemarkForm(){
+  const rows=[...document.querySelectorAll('[data-remark-row]')];
+  return {presets:rows.map((row,i)=>({
+      id:'remark-'+i+'-'+(row.querySelector('[data-remark-en]').value.trim()||
+        row.querySelector('[data-remark-zh]').value.trim()),
+      name_en:row.querySelector('[data-remark-en]').value.trim(),
+      name:row.querySelector('[data-remark-zh]').value.trim(),
+      enabled:row.querySelector('[data-remark-enabled]').checked}))
+      .filter(x=>x.name||x.name_en),
+    allow_custom:document.getElementById('s-remark-custom').checked};
+}
 function adminSettingsHTML(){
   const conn = LS.get('qr_conn',null) || {};
   const rc = receiptSettings();
@@ -2535,6 +2678,19 @@ function adminSettingsHTML(){
     '想完全静默打印见 README 的 --kiosk-printing 说明）</span></div>' +
     '<button class="big-btn" id="s-rc-save">保存打印设置</button>' +
     '<button class="ghost-btn" id="s-rc-test">打印测试小票（商家联+客户联）</button></div>' +
+    '<div class="card"><h3 style="margin-top:0">Remark presets 备注选项</h3>' +
+    '<p style="color:var(--mut);line-height:1.6;font-size:14px">顾客购物车里的备注按钮由商家控制：' +
+    '可新增、编辑、删除、启用/停用和上下排序，保存后所有设备同步（正式模式存云端）。' +
+    'Customer note chips are merchant-controlled and sync to all devices.</p>' +
+    '<div id="remark-rows">' +
+      remarkSettings.presets.map((x,i)=>remarkAdminRowHTML(x,i,remarkSettings.presets.length)).join('') +
+    '</div>' +
+    '<button type="button" class="ghost-btn" id="s-remark-add">+ Add preset 添加备注选项</button>' +
+    '<div class="field"><label>Allow custom note 允许顾客自己写备注</label>' +
+    '<label class="switch"><input type="checkbox" id="s-remark-custom"'+
+    (remarkSettings.allow_custom?' checked':'')+'><i></i></label>' +
+    '<span style="font-size:13px;color:var(--mut);margin-left:10px">关：顾客只能点上面的备注选项</span></div>' +
+    '<button class="big-btn" id="s-remark-save">Save remark presets 保存备注选项</button></div>' +
     '<div class="card"><h3 style="margin-top:0">Local backup 本地备份</h3>' +
     '<p style="color:var(--mut);line-height:1.6;font-size:14px">每天 <b>Close day 今日结账</b> 时自动下载备份文件 ' +
     '<b>7pm-bbq-backup-日期.json</b>（全部菜单含加料/库存/图片、全部订单、结账记录、店铺与小票设置；' +
@@ -2899,6 +3055,48 @@ function bindAdminTab(){
     gen();
   }
   if(adminTab==='settings'){
+    const remarkBox=document.getElementById('remark-rows');
+    const markRemarkDirty=()=>{ if(remarkBox) remarkBox.dataset.dirty='1'; };
+    const rerenderRemarkRows=list=>{
+      remarkBox.innerHTML=list.map((x,i)=>remarkAdminRowHTML(x,i,list.length)).join('');
+      bindRemarkRows(); markRemarkDirty();
+    };
+    const bindRemarkRows=()=>{
+      remarkBox.querySelectorAll('input').forEach(inp=>{
+        inp.oninput=markRemarkDirty; inp.onchange=()=>{ markRemarkDirty();
+          const row=inp.closest('[data-remark-row]');
+          if(row&&inp.hasAttribute('data-remark-enabled'))
+            row.classList.toggle('off',!inp.checked); }; });
+      remarkBox.querySelectorAll('[data-remark-del]').forEach(b=>b.onclick=()=>{
+        const cur=collectRemarkForm().presets;
+        cur.splice(parseInt(b.dataset.remarkDel),1); rerenderRemarkRows(cur); });
+      remarkBox.querySelectorAll('[data-remark-up],[data-remark-down]').forEach(b=>b.onclick=()=>{
+        const cur=collectRemarkForm().presets;
+        const i=parseInt(b.dataset.remarkUp||b.dataset.remarkDown);
+        const j=b.hasAttribute('data-remark-up')?i-1:i+1;
+        if(j<0||j>=cur.length) return;
+        [cur[i],cur[j]]=[cur[j],cur[i]]; rerenderRemarkRows(cur); });
+    };
+    bindRemarkRows();
+    document.getElementById('s-remark-custom').onchange=markRemarkDirty;
+    document.getElementById('s-remark-add').onclick=()=>{
+      const cur=collectRemarkForm().presets;
+      cur.push({id:'remark-new-'+Date.now(),name:'',name_en:'',enabled:true});
+      rerenderRemarkRows(cur);
+      const rows=remarkBox.querySelectorAll('[data-remark-row]');
+      const last=rows[rows.length-1];
+      if(last) last.querySelector('[data-remark-en]').focus();
+    };
+    document.getElementById('s-remark-save').onclick=async ev=>{
+      const btn=ev.currentTarget; btn.disabled=true;
+      try{
+        await DB.saveRemarkSettings(collectRemarkForm());
+        if(remarkBox) remarkBox.dataset.dirty='';
+        toast('Remark presets saved 备注选项已保存（'+
+          enabledRemarkPresets().length+' 个启用）');
+        drawAdmin();
+      }catch(e){ toast(e.message||'保存失败'); btn.disabled=false; }
+    };
     document.getElementById('s-shop-save').onclick=()=>{
       const v=document.getElementById('s-shop').value.trim();
       if(!v){ toast('店名不能为空'); return; }
