@@ -1,5 +1,3 @@
-  to anon, authenticated;
-
 -- ============================================================
 -- Merchant modify order 商家修改订单 (2026-12-21)
 -- Pending/cooking + unpaid only; bypasses customer session token.
