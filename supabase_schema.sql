@@ -1396,3 +1396,105 @@ end;
 $$;
 grant execute on function public.cancel_order(uuid, boolean, text)
   to anon, authenticated;
+
+-- ============================================================
+-- Bugfix 2026-12-21: modify_order "column reference m.id is ambiguous"
+-- Cause: plpgsql variable `m` collided with table alias `m` in
+-- UPDATE menu_items m ... WHERE m.id = agg.menu_item_id.
+-- Fix: variable renamed v_item, table alias renamed mi everywhere.
+-- Also re-assert cancel_order with unambiguous alias.
+-- Run this segment in Supabase SQL Editor, then deploy index.html.
+-- ============================================================
+create or replace function public.modify_order(
+  p_order_id uuid, p_items jsonb, p_total numeric,
+  p_session_token text default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_order public.orders; r record; v_item public.menu_items; v_old_qty int;
+begin
+  if p_items is null or jsonb_array_length(p_items) = 0 then
+    raise exception 'EMPTY_ORDER';
+  end if;
+  select * into v_order from public.orders where id = p_order_id for update;
+  if not found or v_order.status <> 'pending' then return null; end if;
+  if v_order.session_token is not null
+     and v_order.session_token is distinct from p_session_token then
+    return null;
+  end if;
+  for r in
+    select (e->>'menu_item_id') as mid, sum((e->>'qty')::int) as qty
+    from jsonb_array_elements(p_items) e
+    where (e->>'menu_item_id') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+    group by 1 order by 1
+  loop
+    if r.qty <= 0 then raise exception 'EMPTY_ORDER'; end if;
+    select * into v_item from public.menu_items where id = r.mid::uuid for update;
+    if not found then continue; end if;
+    select coalesce(sum(qty),0) into v_old_qty from public.order_items
+    where order_id = p_order_id and menu_item_id = r.mid::uuid;
+    if (not v_item.available and r.qty > v_old_qty)
+       or (v_item.stock is not null and r.qty > v_item.stock + v_old_qty) then
+      raise exception 'SOLD_OUT:%|%', coalesce(nullif(v_item.name_en,''),v_item.name), v_item.name;
+    end if;
+  end loop;
+  update public.menu_items mi set stock = mi.stock + agg.qty
+  from (select menu_item_id, sum(qty) as qty from public.order_items
+        where order_id = p_order_id and menu_item_id is not null
+        group by menu_item_id) agg
+  where mi.id = agg.menu_item_id and mi.stock is not null;
+  update public.menu_items mi set stock = mi.stock - agg.qty
+  from (select (e->>'menu_item_id')::uuid as menu_item_id, sum((e->>'qty')::int) as qty
+        from jsonb_array_elements(p_items) e
+        where (e->>'menu_item_id') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+        group by 1) agg
+  where mi.id = agg.menu_item_id and mi.stock is not null;
+  delete from public.order_items where order_id = p_order_id;
+  insert into public.order_items
+    (order_id, menu_item_id, name, name_en, price, qty, remark, toppings)
+  select p_order_id,
+    case when (e->>'menu_item_id') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+      then (e->>'menu_item_id')::uuid else null end,
+    e->>'name', coalesce(e->>'name_en',''), (e->>'price')::numeric,
+    (e->>'qty')::int, coalesce(e->>'remark',''), coalesce(e->'toppings','[]'::jsonb)
+  from jsonb_array_elements(p_items) e
+  where (e->>'qty')::int > 0;
+  update public.orders set total = p_total, modified_at = now()
+  where id = p_order_id returning * into v_order;
+  return to_jsonb(v_order) - 'session_token';
+end;
+$$;
+grant execute on function public.modify_order(uuid, jsonb, numeric, text)
+  to anon, authenticated;
+
+create or replace function public.cancel_order(
+  p_order_id uuid, p_from_customer boolean default false,
+  p_session_token text default null)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare v_id uuid;
+begin
+  update public.orders set status = 'cancelled'
+  where id = p_order_id and status <> 'cancelled'
+    and (not coalesce(p_from_customer,false) or status = 'pending')
+    and (not coalesce(p_from_customer,false)
+         or session_token is null
+         or session_token = p_session_token)
+  returning id into v_id;
+  if v_id is null then return false; end if;
+  update public.menu_items mi set stock = mi.stock + agg.qty
+  from (select menu_item_id, sum(qty) as qty from public.order_items
+        where order_id = p_order_id and menu_item_id is not null
+        group by menu_item_id) agg
+  where mi.id = agg.menu_item_id and mi.stock is not null;
+  return true;
+end;
+$$;
+grant execute on function public.cancel_order(uuid, boolean, text)
+  to anon, authenticated;
