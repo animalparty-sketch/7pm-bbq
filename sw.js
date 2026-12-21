@@ -2,7 +2,7 @@
    Live data (Supabase REST/Realtime/Storage, any cross-origin or non-GET)
    is NEVER cached: orders/menu always come from the network. */
 'use strict';
-const CACHE = '7pm-bbq-shell-v1';
+const CACHE = '7pm-bbq-shell-v2';
 const SHELL = [
   './', './index.html', './config.js', './qrcode.min.js',
   './manifest-customer.webmanifest', './manifest-merchant.webmanifest',
