@@ -6,6 +6,6 @@
 window.QR_ORDER_CONFIG = {
   supabaseUrl: 'https://kcrxhenmrqgdxkrflptf.supabase.co',
   supabaseAnonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtjcnhoZW5tcnFnZHhrcmZscHRmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc4MjMzMDMsImV4cCI6MjExMzM5OTMwM30._qe7jGLSqSTuhGzXsn-j5j2G9CA78y7GnIF6bJ6F4Ks',
-  shopName: '示例餐厅',
+  shopName: '7PM BBQ 七点烧烤',
   currency: 'RM'
 };
