@@ -452,8 +452,22 @@ display:inline-flex;align-items:center;justify-content:center}
 .img-preview{background:linear-gradient(155deg,#2b2118,#171310);border-radius:12px;
 box-shadow:none;border:1px solid #3a2f22;color:var(--gold);
 font-family:Georgia,serif;font-size:34px;font-weight:600}
-.qr-card{border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
-.qr-card .tno{font-family:Georgia,"Songti SC",serif;font-weight:600;color:var(--ink)}
+/* QR tent card: 7PM BBQ charcoal + champagne gold, matches printed card */
+.qr-card{background:linear-gradient(165deg,#2b2118,#171310 55%);border:1px solid #8a6f3f;
+border-radius:14px;box-shadow:var(--shadow),inset 0 0 0 5px #171310,inset 0 0 0 6px rgba(201,168,106,.55);
+color:#f6efe2;padding:26px 18px 22px}
+.qr-card .qr-mtn{color:#c9a86a;display:flex;justify-content:center;margin-bottom:6px}
+.qr-card .qr-brand{font-family:Georgia,"Songti SC",serif;font-size:21px;font-weight:700;
+letter-spacing:4px;color:#e2c791}
+.qr-card .qr-sub{font-size:11px;letter-spacing:5px;color:#beaj;margin:5px 0 12px}
+.qr-card .qr-scan{font-size:13px;font-weight:700;letter-spacing:3px;color:#f6efe2;margin-bottom:12px}
+.qr-card .qr-box{background:#fff;border:2px solid #c9a86a;border-radius:14px;
+padding:12px;width:fit-content;margin:0 auto}
+.qr-card .tno{font-family:Georgia,"Songti SC",serif;font-weight:600;color:#e2c791;
+font-size:20px;margin:14px auto 4px;border:1px solid #c9a86a;border-radius:999px;
+width:fit-content;padding:5px 22px}
+.qr-card .shop{color:#beaj}
+.qr-card .url{color:#8f7f66}
 h3{font-family:Georgia,"Songti SC",serif;font-weight:600;letter-spacing:.8px}
 .switch input:checked+i{background:var(--ok)}
 
@@ -1858,8 +1872,11 @@ function bindAdminTab(){
         const t=start+i, url=base+'?table='+t;
         const card=document.createElement('div');
         card.className='qr-card';
-        card.innerHTML='<div class="tno">'+t+' 号桌</div><div class="shop">'+
-          esc(CFG.shopName)+' · 扫码点餐</div><div class="qr-box"></div>'+
+        card.innerHTML='<div class="qr-mtn"><svg width="150" height="42" viewBox="0 0 150 42" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M8 36 L34 14 L46 24 L66 6 L80 20 L92 12 L112 28 L124 20 L142 36"/><path d="M34 24 L52 12 L66 22 L84 14 L104 30" opacity=".55"/></svg></div>'+
+          '<div class="qr-brand">7PM BBQ</div><div class="qr-sub">BBQ &amp; BEER</div>'+
+          '<div class="qr-scan">SCAN TO ORDER 扫码点餐</div><div class="qr-box"></div>'+
+          '<div class="tno">Table '+t+' · '+t+'号桌</div>'+
+          '<div class="shop">'+esc(CFG.shopName)+'</div>'+
           '<div class="url">'+esc(url)+'</div>';
         grid.appendChild(card);
         const box=card.querySelector('.qr-box');
