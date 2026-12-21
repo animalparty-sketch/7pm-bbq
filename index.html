@@ -471,6 +471,39 @@ width:fit-content;padding:5px 22px}
 h3{font-family:Georgia,"Songti SC",serif;font-weight:600;letter-spacing:.8px}
 .switch input:checked+i{background:var(--ok)}
 
+
+/* ---------- closing / daily statistics 结账统计 ---------- */
+.closing-head{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;justify-content:space-between}
+.closing-head .field{margin-top:0}
+.closing-head input[type=date]{padding:11px 13px;border:1px solid var(--line);border-radius:10px;background:#fff;font-weight:650}
+.closing-actions{display:flex;gap:9px;flex-wrap:wrap}
+.closing-actions .mini-btn{padding:12px 17px}
+.closing-actions .primary{background:#1d1712;color:#e8d9b8;border-color:#1d1712}
+.closed-badge{display:inline-block;padding:4px 13px;border-radius:999px;background:#e6efe8;color:#2e6b4f;font-weight:650;font-size:13px;border:1px solid #b9d4c2}
+.stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:16px 0}
+.stat-card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:16px}
+.stat-card .sl{font-size:12px;letter-spacing:1.1px;text-transform:uppercase;color:var(--mut);font-weight:650}
+.stat-card .sv{font-family:Georgia,"Songti SC",serif;font-size:27px;font-weight:600;margin-top:6px;color:var(--ink)}
+.stat-card .ss{font-size:12.5px;color:var(--mut);margin-top:3px}
+.stat-card.hero{background:linear-gradient(160deg,#241b13,#171310);border-color:#3a2f22}
+.stat-card.hero .sl{color:#b8a98f}.stat-card.hero .sv{color:#e8d9b8}.stat-card.hero .ss{color:#9c8c72}
+.closing-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+.closing-cols .card h3{margin-top:0}
+.rank-row{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px dashed var(--line);font-size:15px}
+.rank-row:last-child{border-bottom:none}
+.rank-row .rn{color:var(--brass);font-family:Georgia,serif;margin-right:8px}
+.hour-chart{display:flex;align-items:flex-end;gap:3px;height:128px;margin-top:14px;border-bottom:1px solid var(--line);padding:0 2px}
+.hour-bar{flex:1;display:flex;flex-direction:column;justify-content:flex-end;height:100%;min-width:0}
+.hour-bar i{display:block;background:linear-gradient(180deg,var(--gold),#9a7a3f);border-radius:3px 3px 0 0;min-height:2px}
+.hour-bar.zero i{background:#e7dcc6}
+.hour-labels{display:flex;gap:3px;margin-top:5px}
+.hour-labels span{flex:1;text-align:center;font-size:10.5px;color:var(--mut);min-width:0}
+.pay-row{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:13px}
+.pay-row .pl{font-size:12px;letter-spacing:1px;text-transform:uppercase;color:var(--mut);font-weight:650;margin-right:2px}
+.pay-btn{padding:8px 14px;border-radius:999px;border:1px solid #d8c9ab;background:transparent;font-weight:650;font-size:13.5px;color:var(--ink)}
+.pay-btn.on{background:#1d1712;color:#e8d9b8;border-color:#1d1712}
+.pay-btn:disabled{opacity:.45}
+
 /* ---------- receipt printing (58/80mm thermal) ---------- */
 #print-area{display:none}
 .btn-print{background:#fff;color:var(--teal-d)!important;border:2px solid var(--teal);
@@ -857,6 +890,62 @@ const DB = {
     if(error) throw error;
     return data;
   },
+  async listOrdersForDate(dateStr){
+    const range = mytDayRange(dateStr);
+    if(!LIVE){
+      return LS.get('qr_orders',[]).filter(o=>{
+        const t=new Date(o.created_at).getTime();
+        return t>=range.start && t<range.end;
+      }).sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
+    }
+    const {data,error} = await sb.from('orders').select('*')
+      .gte('created_at',new Date(range.start).toISOString())
+      .lt('created_at',new Date(range.end).toISOString())
+      .order('created_at',{ascending:false});
+    if(error) throw error;
+    if(!data.length) return data;
+    const ids=data.map(o=>o.id);
+    const r=await sb.from('order_items').select('*').in('order_id',ids);
+    if(r.error) throw r.error;
+    const byOrder={};
+    (r.data||[]).forEach(it=>{(byOrder[it.order_id]=byOrder[it.order_id]||[]).push(it);});
+    data.forEach(o=>o.items=byOrder[o.id]||[]);
+    return data;
+  },
+  async setPaidMethod(id,method){
+    if(!LIVE){
+      const orders=LS.get('qr_orders',[]);
+      const o=orders.find(x=>String(x.id)===String(id));
+      if(o){ o.paid_method=method; LS.set('qr_orders',orders); }
+      return;
+    }
+    const {error}=await sb.from('orders').update({paid_method:method}).eq('id',id);
+    if(error) throw error;
+  },
+  async getClosing(dateStr){
+    if(!LIVE){
+      const all=LS.get('qr_closings',{});
+      return all[dateStr]||null;
+    }
+    const {data,error}=await sb.from('daily_closings').select('*')
+      .eq('business_date',dateStr).maybeSingle();
+    if(error) throw error;
+    return data;
+  },
+  async saveClosing(dateStr,totals){
+    if(!LIVE){
+      const all=LS.get('qr_closings',{});
+      all[dateStr]={business_date:dateStr,totals,created_at:new Date().toISOString(),
+        updated_at:new Date().toISOString()};
+      LS.set('qr_closings',all);
+      return all[dateStr];
+    }
+    const {data,error}=await sb.from('daily_closings')
+      .upsert({business_date:dateStr,totals},{onConflict:'business_date'})
+      .select().single();
+    if(error) throw error;
+    return data;
+  },
   /* 实时订阅：正式模式用 Realtime，失败/演示模式返回 null，调用方轮询兜底 */
   subscribe(onChange){
     if(!LIVE || !sb) return null;
@@ -1154,7 +1243,7 @@ async function submitOrder(){
   const btn = document.getElementById('submit-order');
   btn.disabled = true; btn.textContent = '提交中…';
   const order = {id:uid(),table_no:table,customer_name:'',phone:'',
-    total:Math.round(cartTotal()*100)/100,status:'pending',
+    total:Math.round(cartTotal()*100)/100,status:'pending',paid_method:'',
     created_at:new Date().toISOString(),items:cartList()};
   try{
     const saved = await DB.createOrder(order);
@@ -1284,7 +1373,8 @@ function customerReceiptHTML(o){
     '<div class="rc-hr"></div>' +
     '<div class="rc-row rc-total"><span>TOTAL <span class="rc-zh">合计</span></span><span>'+money(o.total)+'</span></div>' +
     '<div class="rc-hr"></div>' +
-    '<div class="rc-center rc-meta">Pay at counter: DuitNow / Touch \'n Go / Cash <span class="rc-zh">· 柜台付款</span></div>' +
+    (o.paid_method?'<div class="rc-center rc-meta">Paid <span class="rc-zh">已付款</span>: '+esc(payLabel(o.paid_method))+'</div>'
+      :'<div class="rc-center rc-meta">Pay at counter: DuitNow / Touch \'n Go / Cash <span class="rc-zh">· 柜台付款</span></div>') +
     '<div class="rc-thanks">Thank you! <span class="rc-zh">谢谢光临，欢迎再来！</span></div>' +
     '</div>';
 }
@@ -1316,6 +1406,142 @@ function printReceipts(orders,copies){
 }
 function printOrderReceipt(o){ return printReceipts([o],'both'); }
 
+
+/* ================= Closing 结账统计（马来西亚时间 MYT, UTC+8） ================= */
+const PAY_METHODS = [['cash','Cash 现金'],['duitnow','DuitNow'],['tng',"TNG 钱包"]];
+function payLabel(m){ const hit=PAY_METHODS.find(x=>x[0]===m); return hit?hit[1]:'Unpaid 未付'; }
+function mytDateStr(d){
+  d = d ? new Date(d) : new Date();
+  const parts = new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kuala_Lumpur',
+    year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(d);
+  const g=t=>parts.find(x=>x.type===t).value;
+  return g('year')+'-'+g('month')+'-'+g('day');
+}
+function mytDayRange(dateStr){
+  const m=String(dateStr||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const base = m ? Date.UTC(+m[1],+m[2]-1,+m[3]) : Date.now();
+  const start = base - 8*3600*1000; /* MYT midnight = 16:00 UTC previous day */
+  return {start, end:start+24*3600*1000};
+}
+function mytHour(iso){
+  const h=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kuala_Lumpur',
+    hour:'2-digit',hourCycle:'h23'}).format(new Date(iso));
+  return parseInt(h)%24;
+}
+function fmtMYT(iso){
+  const d=new Date(iso); if(isNaN(d)) return '';
+  return new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kuala_Lumpur',
+    year:'numeric',month:'2-digit',day:'2-digit',
+    hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'})
+    .format(d).replace(',','');
+}
+const r2 = n => Math.round(Number(n||0)*100)/100;
+function closingStats(orders,dateStr){
+  const list=orders||[];
+  const done=list.filter(o=>o.status==='done');
+  const cancelled=list.filter(o=>o.status==='cancelled');
+  const active=list.filter(o=>['pending','cooking','served'].includes(o.status));
+  const nonCancelled=list.filter(o=>o.status!=='cancelled');
+  const sum=arr=>r2(arr.reduce((s,o)=>s+Number(o.total||0),0));
+  const revenue=sum(done), revenueAll=sum(nonCancelled);
+  const dishMap={};
+  let itemsSold=0;
+  done.forEach(o=>(o.items||[]).forEach(it=>{
+    const qty=Number(it.qty||0), amt=r2(Number(it.price||0)*qty);
+    itemsSold+=qty;
+    const key=(it.name_en||dishEn(it)||'')+'|'+(it.name||'');
+    if(!dishMap[key]) dishMap[key]={name:it.name||'',name_en:it.name_en||dishEn(it),
+      qty:0,revenue:0};
+    dishMap[key].qty+=qty; dishMap[key].revenue=r2(dishMap[key].revenue+amt);
+  }));
+  const topDishes=Object.values(dishMap)
+    .sort((a,b)=>b.qty-a.qty||b.revenue-a.revenue).slice(0,10);
+  const byHour=Array.from({length:24},(_,h)=>({hour:h,orders:0,revenue:0}));
+  done.forEach(o=>{ const b=byHour[mytHour(o.created_at)];
+    b.orders++; b.revenue=r2(b.revenue+Number(o.total||0)); });
+  const tableMap={};
+  done.forEach(o=>{ const t=String(o.table_no||'');
+    if(!tableMap[t]) tableMap[t]={table:t,orders:0,revenue:0};
+    tableMap[t].orders++; tableMap[t].revenue=r2(tableMap[t].revenue+Number(o.total||0)); });
+  const byTable=Object.values(tableMap).sort((a,b)=>b.revenue-a.revenue);
+  const byMethod={};
+  PAY_METHODS.forEach(([k])=>byMethod[k]={orders:0,amount:0});
+  let unpaidOrders=0, unpaidAmount=0;
+  done.forEach(o=>{
+    const m=o.paid_method||'';
+    if(byMethod[m]){ byMethod[m].orders++; byMethod[m].amount=r2(byMethod[m].amount+Number(o.total||0)); }
+    else { unpaidOrders++; unpaidAmount=r2(unpaidAmount+Number(o.total||0)); }
+  });
+  return {date:dateStr,totalOrders:list.length,completed:done.length,
+    cancelled:cancelled.length,cancelledAmount:sum(cancelled),
+    active:active.length,pending:list.filter(o=>o.status==='pending').length,
+    cooking:list.filter(o=>['cooking','served'].includes(o.status)).length,
+    revenue,revenueAll,avgOrder:done.length?r2(revenue/done.length):0,
+    itemsSold,topDishes,byHour,byTable,byMethod,unpaidOrders,unpaidAmount};
+}
+function closingCSV(orders){
+  const cell=v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"';
+  const head=['Order No. 单号','DateTime (MYT) 时间','Table 桌号','Status 状态',
+    'Paid method 付款方式','Total (RM) 合计','Items 明细'];
+  const rows=(orders||[]).slice()
+    .sort((a,b)=>new Date(a.created_at)-new Date(b.created_at)).map(o=>[
+      shortOrderNo(o),fmtMYT(o.created_at),o.table_no,STATUS[o.status]||o.status,
+      o.paid_method?payLabel(o.paid_method):'Unpaid 未付',
+      Number(o.total||0).toFixed(2),
+      (o.items||[]).map(it=>((it.name_en||dishEn(it)||it.name)+' '+(it.name||''))
+        .trim()+' x'+it.qty+(it.remark?' ('+it.remark+')':'')).join('; ')
+    ].map(cell).join(','));
+  return '\ufeff'+[head.map(cell).join(',')].concat(rows).join('\r\n');
+}
+function closingReceiptHTML(st){
+  const row=(en,zh,val)=>'<div class="rc-row"><span>'+en+
+    ' <span class="rc-zh">'+zh+'</span></span><span>'+val+'</span></div>';
+  return '<div class="receipt">' +
+    '<div class="rc-center"><div class="rc-shop">'+esc(CFG.shopName)+'</div>' +
+    '<span class="rc-copy">DAILY CLOSING <span class="rc-zh">· 今日结账</span></span>' +
+    '<div class="rc-meta">'+esc(st.date)+' (MYT)</div></div>' +
+    '<div class="rc-hr"></div>' +
+    row('Revenue (completed)','营业额',money(st.revenue)) +
+    row('All non-cancelled','未取消合计',money(st.revenueAll)) +
+    row('Orders','订单',st.totalOrders+' (done '+st.completed+
+      ' / cancelled '+st.cancelled+' / open '+st.active+')') +
+    row('Avg order','平均单价',money(st.avgOrder)) +
+    row('Items sold','售出件数',st.itemsSold) +
+    '<div class="rc-hr"></div>' +
+    '<div><b>By payment <span class="rc-zh">付款方式</span></b></div>' +
+    PAY_METHODS.map(([k,label])=>row(label.split(' ')[0],
+      label.replace(/^\S+\s*/,''),money(st.byMethod[k].amount)+
+      ' ('+st.byMethod[k].orders+')')).join('') +
+    row('Unpaid','未付款',money(st.unpaidAmount)+' ('+st.unpaidOrders+')') +
+    '<div class="rc-hr"></div>' +
+    '<div><b>Top items <span class="rc-zh">热销</span></b></div>' +
+    (st.topDishes.slice(0,5).map((d,i)=>'<div class="rc-row"><span>'+(i+1)+'. '+
+      rcDishHTML(d)+' × '+d.qty+'</span><span>'+money(d.revenue)+'</span></div>').join('')
+      || '<div class="rc-meta">—</div>') +
+    '<div class="rc-hr"></div>' +
+    row('Cancelled','已取消',st.cancelled+' · '+money(st.cancelledAmount)) +
+    '<div class="rc-meta" style="margin-top:10px">Closed at <span class="rc-zh">结账时间</span> '+
+      esc(fmtMYT(new Date().toISOString()))+'</div>' +
+    '<div class="rc-meta" style="margin-top:22px">Signature <span class="rc-zh">签名</span> ____________</div>' +
+    '</div>';
+}
+function printClosingReceipt(st){
+  const stg=receiptSettings();
+  const area=document.getElementById('print-area');
+  area.style.width=stg.width+'mm';
+  area.innerHTML=closingReceiptHTML(st);
+  let pageStyle=document.getElementById('receipt-page-style');
+  if(!pageStyle){ pageStyle=document.createElement('style'); pageStyle.id='receipt-page-style';
+    document.head.appendChild(pageStyle); }
+  pageStyle.textContent='@media print{@page{size:'+stg.width+'mm auto;margin:2mm}}';
+  document.body.classList.add('printing-receipt');
+  const cleanup=()=>document.body.classList.remove('printing-receipt');
+  window.addEventListener('afterprint',cleanup,{once:true});
+  try{ window.print(); }catch(e){ cleanup(); return false; }
+  setTimeout(cleanup,1500);
+  return true;
+}
+
 /* ================= 商家后台 ================= */
 const DEFAULT_PIN = '1234';
 function pinHash(pin){ /* 演示级混淆，非真加密；正式版应接 Supabase Auth */
@@ -1329,6 +1555,8 @@ let dishFormImageUrl = '', dishImageUploading = false;
 let dishFormCategory = '烤串', dishFormCategoryEn = 'Skewers',
     dishFormCategoryEmoji = 'skewers', newCatEmoji = 'seafood';
 let knownOrderIds = null, adminPoll = null, audioCtx = null;
+let closingDate = null, closingOrders = null, closingSnapshot = null,
+    closingLoading = false, showFinishedAfterClose = false;
 
 function beep(){
   try{
@@ -1424,7 +1652,7 @@ function drawAdmin(){
   const lowN = adminMenu.filter(m=>{const st=stockOf(m);return st!==null&&st<=LOW_STOCK;}).length;
   const tabs = [['orders','Orders 订单'+(pending?'（'+pending+' 待接）':'')],
 ['menu','Menu 菜单管理'],['inventory','Inventory 库存'+(lowN?'（'+lowN+' 低）':'')],
-['qr','QR 桌号二维码'],['settings','Settings 设置']];
+['closing','Closing 结账'],['qr','QR 桌号二维码'],['settings','Settings 设置']];
   let html = '<div class="admin-tabs no-print">' + tabs.map(t=>
     '<button class="cat'+(adminTab===t[0]?' on':'')+'" data-tab="'+t[0]+'">'+t[1]+'</button>').join('') +
     '<button class="cat" id="admin-refresh">刷新</button>' +
@@ -1432,6 +1660,7 @@ function drawAdmin(){
   if(adminTab==='orders') html += adminOrdersHTML();
   else if(adminTab==='menu') html += adminMenuHTML();
   else if(adminTab==='inventory') html += adminInventoryHTML();
+  else if(adminTab==='closing') html += adminClosingHTML();
   else if(adminTab==='qr') html += adminQRHTML();
   else if(adminTab==='settings') html += adminSettingsHTML();
   main.innerHTML = html;
@@ -1458,6 +1687,13 @@ function orderCardHTML(o){
       (it.remark?' <span class="r">'+esc(it.remark)+'</span>':'')+
       '</span><span>'+money(it.price*it.qty)+'</span></div>').join('') + '</div>' +
     '<div class="sum-row grand"><span>合计</span><span>'+money(o.total)+'</span></div>' +
+    (o.status!=='cancelled'
+      ? '<div class="pay-row no-print"><span class="pl">Paid 付款</span>' +
+        PAY_METHODS.map(([k,label])=>'<button type="button" class="pay-btn'+
+          ((o.paid_method||'')===k?' on':'')+'" data-paid="'+k+'" data-id="'+o.id+'">'+
+          label+'</button>').join('') +
+        ((o.paid_method||'')?'<button type="button" class="pay-btn" data-paid="" data-id="'+
+          o.id+'">Unpaid 未付</button>':'') + '</div>' : '') +
     '<div class="oc-actions no-print">'+nextBtn+
       ((o.status==='pending'||o.status==='cooking')
         ? '<button class="btn-cancel" data-status="cancelled" data-id="'+o.id+'">取消</button>':'')+
@@ -1470,9 +1706,103 @@ function adminOrdersHTML(){
   let html = '<h3 style="margin:4px 0 12px">进行中（'+active.length+'）</h3>';
   html += active.length ? '<div class="board">'+active.map(orderCardHTML).join('')+'</div>'
     : '<div class="empty"><span class="big">7</span>暂无进行中的订单<br>顾客扫码下单后这里会响铃提醒</div>';
-  if(finished.length)
+  const closedToday = closingSnapshot &&
+    closingSnapshot.business_date===mytDateStr();
+  if(finished.length && closedToday && !showFinishedAfterClose)
+    html += '<h3 style="margin:22px 0 12px;color:var(--mut)">已结束（最近 '+finished.length+
+      '）· 今日已结账 Closed</h3>' +
+      '<button class="mini-btn no-print" id="show-finished">Show 显示已结束订单</button>';
+  else if(finished.length)
     html += '<h3 style="margin:22px 0 12px;color:var(--mut)">已结束（最近 '+finished.length+'）</h3>'+
       '<div class="board">'+finished.map(orderCardHTML).join('')+'</div>';
+  return html;
+}
+
+async function loadClosing(force){
+  if(!closingDate) closingDate=mytDateStr();
+  if(closingLoading) return;
+  if(closingOrders && !force) return;
+  closingLoading=true;
+  try{
+    const [orders,snap]=await Promise.all([
+      DB.listOrdersForDate(closingDate),
+      DB.getClosing(closingDate).catch(()=>null)]);
+    closingOrders=orders; closingSnapshot=snap;
+  }catch(e){
+    closingOrders=[];
+    toast('Closing load failed 结账数据加载失败：'+e.message+
+      (LIVE?'（请确认已运行结账 SQL）':''));
+  }
+  closingLoading=false;
+  if(adminTab==='closing') drawAdmin();
+}
+function adminClosingHTML(){
+  if(!closingDate) closingDate=mytDateStr();
+  if(!closingOrders && !closingLoading) setTimeout(()=>loadClosing(false),0);
+  const st=closingStats(closingOrders||[],closingDate);
+  const maxHour=Math.max(1,...st.byHour.map(b=>b.revenue));
+  const stat=(label,zh,val,sub,hero)=>'<div class="stat-card'+(hero?' hero':'')+'">' +
+    '<div class="sl">'+label+' '+zh+'</div><div class="sv">'+val+'</div>' +
+    (sub?'<div class="ss">'+sub+'</div>':'')+'</div>';
+  let html='<div class="closing-head"><div>' +
+    '<h3 style="margin:0 0 4px">Closing 结账统计</h3>' +
+    '<div style="color:var(--mut);font-size:13px">Business day (MYT) 营业日 · '+
+      esc(closingDate)+
+      (closingSnapshot?' &nbsp;<span class="closed-badge">Closed 已结账</span>':'')+
+    '</div></div>' +
+    '<div class="closing-actions no-print">' +
+    '<span class="field"><label>Date 日期</label>' +
+    '<input type="date" id="closing-date" value="'+esc(closingDate)+'"></span>' +
+    '<button class="mini-btn" id="closing-csv">Export CSV 导出</button>' +
+    '<button class="mini-btn" id="closing-print">Print closing 打印结账单</button>' +
+    '<button class="mini-btn primary" id="closing-close">'+
+      (closingSnapshot?'Re-close 重新结账':'Close day 今日结账')+'</button>' +
+    '</div></div>';
+  if(closingLoading && !closingOrders)
+    return html+'<div class="skel" style="height:150px;margin-top:16px"></div>';
+  html += '<div class="stat-grid">' +
+    stat('Revenue','营业额（已完成）',money(st.revenue),
+      'All non-cancelled 未取消合计 '+money(st.revenueAll),true) +
+    stat('Orders','订单总数',st.totalOrders,
+      'Done 已完成 '+st.completed+' · Cancelled 已取消 '+st.cancelled) +
+    stat('Open','进行中',st.active,
+      'Pending 待接单 '+st.pending+' · Cooking 制作中 '+st.cooking) +
+    stat('Avg order','平均单价',money(st.avgOrder),'per completed order 每完成单') +
+    stat('Items sold','售出件数',st.itemsSold,'completed orders 已完成订单') +
+    stat('Unpaid','未付款（已完成）',money(st.unpaidAmount),
+      st.unpaidOrders+' orders 单 · mark Paid on order card 在订单卡标记') +
+    '</div>';
+  html += '<div class="closing-cols">' +
+    '<div class="card"><h3>By payment 付款方式</h3>' +
+      PAY_METHODS.map(([k,label])=>'<div class="rank-row"><span>'+label+
+        ' <span style="color:var(--mut)">'+st.byMethod[k].orders+' 单</span></span><b>'+
+        money(st.byMethod[k].amount)+'</b></div>').join('') +
+      '<div class="rank-row"><span>Unpaid 未付 <span style="color:var(--mut)">'+
+        st.unpaidOrders+' 单</span></span><b>'+money(st.unpaidAmount)+'</b></div>' +
+      '<div style="color:var(--mut);font-size:12.5px;margin-top:9px">'+
+      'Counter payment is marked manually on each order card. 柜台付款在订单卡上手动标记。</div></div>' +
+    '<div class="card"><h3>Top dishes 热销排行</h3>' +
+      (st.topDishes.length ? st.topDishes.map((d,i)=>'<div class="rank-row"><span>'+
+        '<span class="rn">'+(i+1)+'</span><b>'+dishNameHTML(d)+'</b> × '+d.qty+
+        '</span><b>'+money(d.revenue)+'</b></div>').join('')
+        : '<div style="color:var(--mut)">No completed orders 暂无已完成订单</div>') +
+    '</div>' +
+    '<div class="card"><h3>Revenue by hour 每小时营业额</h3>' +
+      '<div class="hour-chart">'+st.byHour.map(b=>
+        '<div class="hour-bar'+(b.revenue?'':' zero')+'" title="'+
+        String(b.hour).padStart(2,'0')+':00 · '+money(b.revenue)+' · '+b.orders+' 单">' +
+        '<i style="height:'+Math.max(2,Math.round(b.revenue/maxHour*100))+'%"></i></div>'
+        ).join('')+'</div>' +
+      '<div class="hour-labels">'+st.byHour.map(b=>'<span>'+
+        (b.hour%3===0?String(b.hour).padStart(2,'0'):'')+'</span>').join('')+'</div>' +
+    '</div>' +
+    '<div class="card"><h3>By table 各桌营业额</h3>' +
+      (st.byTable.length ? st.byTable.map(t=>'<div class="rank-row"><span>Table '+
+        esc(t.table)+' <span class="name-zh">'+esc(t.table)+'号桌</span> '+
+        '<span style="color:var(--mut)">'+t.orders+' 单</span></span><b>'+
+        money(t.revenue)+'</b></div>').join('')
+        : '<div style="color:var(--mut)">No completed orders 暂无已完成订单</div>') +
+    '</div></div>';
   return html;
 }
 function categoryTilesHTML(){
@@ -1771,6 +2101,71 @@ function bindAdminTab(){
     catch(e){ toast('库存保存失败：'+e.message); }
     refreshAdmin(false);
   });
+
+  main.querySelectorAll('[data-paid]').forEach(b=>b.onclick=async()=>{
+    b.disabled=true;
+    try{
+      await DB.setPaidMethod(b.dataset.id,b.dataset.paid);
+      const o=adminOrders.find(x=>String(x.id)===String(b.dataset.id));
+      if(o) o.paid_method=b.dataset.paid;
+      if(closingOrders){
+        const c=closingOrders.find(x=>String(x.id)===String(b.dataset.id));
+        if(c) c.paid_method=b.dataset.paid;
+      }
+      toast(b.dataset.paid?('Paid 已标记：'+payLabel(b.dataset.paid)):'Marked unpaid 已设未付');
+      drawAdmin();
+    }catch(e){
+      toast('Paid mark failed 付款标记失败：'+e.message+
+        (LIVE?'（请先运行结账 SQL 加 paid_method 列）':''));
+      b.disabled=false;
+    }
+  });
+  const showFin=document.getElementById('show-finished');
+  if(showFin) showFin.onclick=()=>{ showFinishedAfterClose=true; drawAdmin(); };
+  if(adminTab==='closing'){
+    const dateInp=document.getElementById('closing-date');
+    if(dateInp) dateInp.onchange=()=>{
+      closingDate=dateInp.value||mytDateStr();
+      closingOrders=null; closingSnapshot=null;
+      drawAdmin(); loadClosing(true);
+    };
+    const csvBtn=document.getElementById('closing-csv');
+    if(csvBtn) csvBtn.onclick=()=>{
+      const csv=closingCSV(closingOrders||[]);
+      window.__lastClosingCSV=csv;
+      const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});
+      const a=document.createElement('a');
+      a.href=URL.createObjectURL(blob);
+      a.download='7pm-bbq-closing-'+closingDate+'.csv';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+      toast('CSV exported 已导出 '+(closingOrders||[]).length+' 单');
+    };
+    const printBtn=document.getElementById('closing-print');
+    if(printBtn) printBtn.onclick=()=>{
+      if(!printClosingReceipt(closingStats(closingOrders||[],closingDate)))
+        toast('打印被浏览器拦截，请再点一次');
+    };
+    const closeBtn=document.getElementById('closing-close');
+    if(closeBtn) closeBtn.onclick=async()=>{
+      const st=closingStats(closingOrders||[],closingDate);
+      const warn=st.active?('\n还有 '+st.active+' 单进行中未完成。'):'';
+      if(!confirm('Close day '+closingDate+'？今日结账？\nRevenue 营业额 '+
+        money(st.revenue)+' · Orders 订单 '+st.totalOrders+warn)) return;
+      closeBtn.disabled=true;
+      try{
+        closingSnapshot=await DB.saveClosing(closingDate,st);
+        showFinishedAfterClose=false;
+        toast('Closed 已结账：'+closingDate+' · '+money(st.revenue));
+        drawAdmin();
+        if(!printClosingReceipt(st)) toast('打印被浏览器拦截，请点「打印结账单」');
+      }catch(e){
+        toast('Closing failed 结账失败：'+e.message+
+          (LIVE?'（请先运行结账 SQL 建 daily_closings 表）':''));
+        closeBtn.disabled=false;
+      }
+    };
+  }
   if(adminTab==='inventory'){
     document.getElementById('inv-restock').onclick=async()=>{
       const qty=parseInt(document.getElementById('inv-restock-qty').value);
