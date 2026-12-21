@@ -650,6 +650,48 @@ box-shadow:0 0 0 3px rgba(201,163,92,.18)}
 .kds-flow .flow-step i{width:24px;height:24px;font-size:11.5px}
 .customer-paid-badge{display:inline-block;margin-left:7px;padding:4px 11px;border-radius:999px;
 border:1px solid #b9d4c2;background:#e6efe8;color:#2e6b4f;font-size:12.5px;font-weight:750;letter-spacing:.3px}
+/* ---------- merchant misclick protection 商家防误触 ---------- */
+.oc-actions button:disabled,.pay-btn:disabled,.kds-main:disabled{opacity:.45;pointer-events:none}
+.oc-cancel-row{display:flex;justify-content:flex-end;margin-top:10px}
+.oc-actions .btn-cancel,.oc-cancel-row .btn-cancel{flex:0 0 auto!important;padding:7px 12px!important;
+font-size:12.5px!important;font-weight:650!important;border-radius:999px!important;background:transparent;
+color:#9c2b1e!important;border:1px solid #e3c4bd;letter-spacing:.3px}
+.confirm-mask{position:fixed;inset:0;z-index:120;background:rgba(23,19,16,.55);
+display:flex;align-items:center;justify-content:center;padding:20px}
+.confirm-box{width:min(380px,100%);background:#fffdf9;border:1px solid #e3d9c8;border-radius:18px;
+box-shadow:0 24px 60px rgba(0,0,0,.35);padding:24px 22px 20px;text-align:center}
+.confirm-box h3{margin:0 0 8px;font-size:21px}
+.confirm-meta{font-size:16px;color:var(--mut);margin-bottom:20px}
+.confirm-meta b{color:var(--ink);font-size:19px}
+.confirm-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.confirm-actions button{min-height:52px;border-radius:12px;font-size:16px;font-weight:750}
+.confirm-back{background:#fff;border:1.5px solid #d8c9ab;color:var(--ink)}
+.confirm-go{background:#1d1712;border:1.5px solid #1d1712;color:#e8d9b8}
+.confirm-go.danger{background:#9c2b1e;border-color:#9c2b1e;color:#fff}
+.confirm-actions button:disabled{opacity:.45}
+.undo-toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,110px);z-index:110;
+display:flex;align-items:center;gap:16px;background:#1d1712;color:#f3ead9;border:1px solid #3a2f22;
+border-radius:14px;padding:13px 14px 13px 19px;box-shadow:0 16px 38px rgba(0,0,0,.38);
+transition:transform .3s;max-width:94vw;font-size:15px;font-weight:650;overflow:hidden}
+.undo-toast.show{transform:translate(-50%,0)}
+.undo-toast button{flex:0 0 auto;background:#e8d9b8;color:#1d1712;border:none;border-radius:10px;
+padding:10px 18px;font-size:15px;font-weight:800}
+.undo-toast button:disabled{opacity:.45}
+.undo-bar{position:absolute;left:0;bottom:0;height:3px;background:var(--gold);width:100%;
+transform-origin:left}
+.undo-toast.show .undo-bar{animation:undo-count 10s linear forwards}
+@keyframes undo-count{from{transform:scaleX(1)}to{transform:scaleX(0)}}
+.order-timer{display:inline-flex;gap:8px;align-items:center;margin-top:8px;padding:5px 12px;
+border-radius:999px;font-size:13.5px;font-weight:750;font-variant-numeric:tabular-nums;
+background:#e6efe8;color:#2e6b4f;border:1px solid #b9d4c2}
+.order-timer.warn{background:#fbf0d3;color:#8a6a24;border-color:#e3cf9a}
+.order-timer.late{background:#f6e3de;color:#9c2b1e;border-color:#e3b3a8}
+.order-timer .stage{opacity:.82;font-weight:650}
+.overdue-badge{display:inline-block;padding:3px 10px;border-radius:999px;background:#9c2b1e;
+color:#fff;font-size:12px;font-weight:800;letter-spacing:.4px}
+.pin-modal-input{width:100%;padding:14px;font-size:22px;text-align:center;letter-spacing:8px;
+border:1.5px solid #d8c9ab;border-radius:12px;margin-bottom:16px;background:#fff}
+@media print{.confirm-mask,.undo-toast{display:none!important}}
 
 /* ---------- receipt printing (58/80mm thermal) ---------- */
 #print-area{display:none}
@@ -688,6 +730,7 @@ flex:0 0 auto!important;padding-left:18px!important;padding-right:18px!important
 <div id="app"></div>
 <div id="print-area"></div>
 <div class="toast" id="toast"></div>
+<div class="undo-toast" id="undo-toast" role="status" aria-live="polite"></div>
 <script>
 'use strict';
 /* ================= 配置 ================= */
@@ -1093,19 +1136,30 @@ const DB = {
         });
         LS.set('qr_menu',menu);
       }
-      o.status=status; o.updated_at=new Date().toISOString(); LS.set('qr_orders',orders);
+      o.status=status; o.updated_at=new Date().toISOString();
+      if(status==='cooking' && !o.accepted_at) o.accepted_at=o.updated_at;
+      LS.set('qr_orders',orders);
       return;
     }
     const cur=await sb.from('orders').select('status').eq('id',id).maybeSingle();
     if(cur.error) throw cur.error;
     if(!cur.data || !(allowed[cur.data.status]||[]).includes(status)) throw flowError();
     if(status==='cancelled'){
-      const {error} = await sb.rpc('cancel_order',{p_order_id:id});
+      const {data:cancelled,error} = await sb.rpc('cancel_order',{p_order_id:id});
       if(error) throw error;
+      if(cancelled===false) throw flowError();
       return;
     }
-    const {data,error} = await sb.from('orders').update({status})
+    const patch={status};
+    if(status==='cooking') patch.accepted_at=new Date().toISOString();
+    let {data,error} = await sb.from('orders').update(patch)
       .eq('id',id).eq('status',cur.data.status).select('id');
+    if(error && patch.accepted_at && /accepted_at/.test(String(error.message||''))){
+      /* pre-migration fallback until accepted_at SQL runs */
+      const r=await sb.from('orders').update({status})
+        .eq('id',id).eq('status',cur.data.status).select('id');
+      data=r.data; error=r.error;
+    }
     if(error) throw error;
     if(!data || !data.length) throw flowError();
   },
@@ -1228,28 +1282,75 @@ const DB = {
     data.forEach(o=>o.items=byOrder[o.id]||[]);
     return data;
   },
-  async setPaid(id,paid){
+  async setPaid(id,paid,expectedPaid){
     paid=!!paid;
     const flowError=()=>new Error('Complete first, then Paid 先完成制作，再付款');
     if(!LIVE){
       const orders=LS.get('qr_orders',[]);
       const o=orders.find(x=>String(x.id)===String(id));
-      if(!o || o.status!=='done') throw flowError();
+      if(!o || o.status!=='done' ||
+         (expectedPaid!==undefined && isPaid(o)!==!!expectedPaid)) throw flowError();
       o.paid=paid; o.paid_method=paid?'cash':''; LS.set('qr_orders',orders);
       return;
     }
-    let {data,error}=await sb.from('orders')
+    let q=sb.from('orders')
       .update({paid:paid,paid_method:paid?'cash':''})
-      .eq('id',id).eq('status','done').select('id');
+      .eq('id',id).eq('status','done');
+    if(expectedPaid!==undefined) q=q.eq('paid',!!expectedPaid);
+    let {data,error}=await q.select('id');
     if(error && /paid/.test(String(error.message||''))){
       /* pre-migration fallback: paid_method still records paid/unpaid */
-      const r=await sb.from('orders')
+      let fq=sb.from('orders')
         .update({paid_method:paid?'cash':''})
-        .eq('id',id).eq('status','done').select('id');
+        .eq('id',id).eq('status','done');
+      if(expectedPaid!==undefined)
+        fq=expectedPaid?fq.neq('paid_method',''):fq.eq('paid_method','');
+      const r=await fq.select('id');
       data=r.data; error=r.error;
     }
     if(error) throw error;
     if(!data || !data.length) throw flowError();
+  },
+  /* 商家误触撤销：只在订单仍处于刚操作后的状态时才恢复，
+     撤销取消会在同一事务里重新扣库存（库存不足则整单不恢复）。 */
+  async undoOrderAction(id,action){
+    const undoError=()=>new Error('Cannot undo — order changed 无法撤销，订单已变化');
+    if(action.kind==='paid'){
+      await DB.setPaid(id,action.restorePaid,action.expectedPaid);
+      return;
+    }
+    const pairs={'cooking>pending':1,'done>cooking':1,'done>served':1,
+      'cancelled>pending':1,'cancelled>cooking':1,'cancelled>served':1};
+    if(!pairs[action.expectedStatus+'>'+action.restoreStatus]) throw undoError();
+    if(!LIVE){
+      const orders=LS.get('qr_orders',[]);
+      const o=orders.find(x=>String(x.id)===String(id));
+      if(!o || o.status!==action.expectedStatus) throw undoError();
+      if(action.expectedStatus==='cancelled'){
+        const menu=LS.get('qr_menu',[]), want={};
+        (o.items||[]).forEach(it=>{ if(it.menu_item_id)
+          want[it.menu_item_id]=(want[it.menu_item_id]||0)+Number(it.qty||0); });
+        for(const mid of Object.keys(want)){
+          const m=menu.find(x=>String(x.id)===String(mid));
+          if(m && stockOf(m)!==null && stockOf(m)<want[mid])
+            throw new Error('Cannot undo — sold out 无法撤销，库存不足');
+        }
+        Object.keys(want).forEach(mid=>{
+          const m=menu.find(x=>String(x.id)===String(mid));
+          if(m && stockOf(m)!==null) m.stock=stockOf(m)-want[mid];
+        });
+        LS.set('qr_menu',menu);
+      }
+      o.status=action.restoreStatus; o.updated_at=new Date().toISOString();
+      if(action.restoreStatus==='pending') o.accepted_at=null;
+      LS.set('qr_orders',orders);
+      return;
+    }
+    const {data,error}=await sb.rpc('undo_order_status',{
+      p_order_id:id,p_expected_status:action.expectedStatus,
+      p_restore_status:action.restoreStatus});
+    if(error) throw error;
+    if(data!==true) throw undoError();
   },
   async getClosing(dateStr){
     if(!LIVE){
@@ -2321,6 +2422,43 @@ function pinHash(pin){ /* 演示级混淆，非真加密；正式版应接 Supab
 }
 function storedPinHash(){ return localStorage.getItem('qr_pin') || pinHash(DEFAULT_PIN); }
 let adminTab = 'orders', adminOrders = [], adminMenu = [];
+let kitchenMode = false;
+try{ kitchenMode = sessionStorage.getItem('qr_kitchen_mode')==='1'; }catch(e){}
+function setKitchenMode(on){
+  kitchenMode=!!on;
+  try{ on ? sessionStorage.setItem('qr_kitchen_mode','1')
+          : sessionStorage.removeItem('qr_kitchen_mode'); }catch(e){}
+  if(on) adminTab='kitchen';
+}
+function promptAdminPin(){
+  return new Promise(resolve=>{
+    document.querySelectorAll('.confirm-mask').forEach(el=>el.remove());
+    const mask=document.createElement('div');
+    mask.className='confirm-mask'; mask.id='kitchen-pin-modal';
+    mask.setAttribute('role','alertdialog'); mask.setAttribute('aria-modal','true');
+    mask.innerHTML='<div class="confirm-box"><h3>Admin PIN 管理员密码</h3>'+
+      '<div class="confirm-meta">Exit kitchen mode 退出后厨模式</div>'+
+      '<input class="pin-modal-input" id="kitchen-exit-pin" type="password" '+
+      'inputmode="numeric" maxlength="8" placeholder="••••" autocomplete="off">'+
+      '<div class="confirm-actions">'+
+      '<button type="button" class="confirm-back" id="kitchen-pin-back">Back 返回</button>'+
+      '<button type="button" class="confirm-go" id="kitchen-pin-go">Exit 退出</button>'+
+      '</div></div>';
+    document.body.appendChild(mask);
+    const input=mask.querySelector('#kitchen-exit-pin');
+    const done=v=>{ mask.remove(); document.removeEventListener('keydown',onKey); resolve(v); };
+    const submit=()=>{
+      if(pinHash(input.value.trim())===storedPinHash()) done(true);
+      else { toast('PIN 不对，再试一次'); input.value=''; input.focus(); }
+    };
+    const onKey=e=>{ if(e.key==='Escape') done(false); if(e.key==='Enter') submit(); };
+    document.addEventListener('keydown',onKey);
+    mask.addEventListener('click',e=>{ if(e.target===mask) done(false); });
+    mask.querySelector('#kitchen-pin-back').onclick=()=>done(false);
+    mask.querySelector('#kitchen-pin-go').onclick=submit;
+    input.focus();
+  });
+}
 let dishFormImageUrl = '', dishImageUploading = false;
 let dishFormToppings = [];
 let dishFormCategory = '烤串', dishFormCategoryEn = 'Skewers',
@@ -2328,6 +2466,84 @@ let dishFormCategory = '烤串', dishFormCategoryEn = 'Skewers',
 let knownOrderIds = null, adminPoll = null, audioCtx = null, kdsTimer = null;
 let closingDate = null, closingOrders = null, closingSnapshot = null,
     closingLoading = false, showFinishedAfterClose = false;
+
+/* ---------- merchant misclick protection 商家防误触 ---------- */
+const orderActionBusy = new Set();
+function findAdminOrder(id){
+  return adminOrders.find(x=>String(x.id)===String(id)) ||
+    (closingOrders||[]).find(x=>String(x.id)===String(id)) || null;
+}
+function setOrderButtonsDisabled(id,disabled){
+  document.querySelectorAll('[data-status][data-id="'+CSS.escape(String(id))+'"],'+
+    '[data-paid-toggle][data-id="'+CSS.escape(String(id))+'"]')
+    .forEach(b=>{ b.disabled=disabled; });
+}
+function confirmMerchantAction(o,titleEn,titleZh,goEn,goZh,danger){
+  return new Promise(resolve=>{
+    document.querySelectorAll('.confirm-mask').forEach(el=>el.remove());
+    const mask=document.createElement('div');
+    mask.className='confirm-mask'; mask.id='merchant-confirm';
+    mask.setAttribute('role','alertdialog'); mask.setAttribute('aria-modal','true');
+    mask.innerHTML='<div class="confirm-box"><h3>'+esc(titleEn)+' '+esc(titleZh)+'</h3>'+
+      '<div class="confirm-meta">Table '+esc(o.table_no)+' · '+esc(o.table_no)+' 号桌<br>'+
+      '<b>'+money(o.total)+'</b></div>'+
+      '<div class="confirm-actions">'+
+      '<button type="button" class="confirm-back" id="confirm-back">Back 返回</button>'+
+      '<button type="button" class="confirm-go'+(danger?' danger':'')+'" id="confirm-go">'+
+      esc(goEn)+' '+esc(goZh)+'</button></div></div>';
+    document.body.appendChild(mask);
+    const done=v=>{ mask.remove(); document.removeEventListener('keydown',onKey); resolve(v); };
+    const onKey=e=>{ if(e.key==='Escape') done(false); };
+    document.addEventListener('keydown',onKey);
+    mask.addEventListener('click',e=>{ if(e.target===mask) done(false); });
+    mask.querySelector('#confirm-back').onclick=()=>done(false);
+    mask.querySelector('#confirm-go').onclick=e=>{
+      e.currentTarget.disabled=true;
+      mask.querySelector('#confirm-back').disabled=true;
+      done(true);
+    };
+    mask.querySelector('#confirm-back').focus();
+  });
+}
+let undoTimer=null, undoAction=null;
+function hideUndoToast(){
+  const t=document.getElementById('undo-toast');
+  if(t){ t.classList.remove('show'); t.innerHTML=''; }
+  clearTimeout(undoTimer); undoAction=null;
+}
+function showUndoToast(label,action){
+  const t=document.getElementById('undo-toast'); if(!t) return;
+  clearTimeout(undoTimer); undoAction=action;
+  t.innerHTML='<span>'+esc(label)+'</span>'+
+    '<button type="button" id="undo-btn">Undo 撤销</button><i class="undo-bar"></i>';
+  t.classList.remove('show'); void t.offsetWidth; t.classList.add('show');
+  undoTimer=setTimeout(hideUndoToast,10000);
+  t.querySelector('#undo-btn').onclick=async e=>{
+    if(!undoAction || orderActionBusy.has(String(action.id))) return;
+    const btn=e.currentTarget; btn.disabled=true;
+    orderActionBusy.add(String(action.id));
+    setOrderButtonsDisabled(action.id,true);
+    try{
+      await DB.undoOrderAction(action.id,action);
+      [adminOrders,closingOrders||[]].forEach(list=>{
+        const o=list.find(x=>String(x.id)===String(action.id));
+        if(!o) return;
+        if(action.kind==='paid'){ o.paid=action.restorePaid;
+          o.paid_method=action.restorePaid?'cash':''; }
+        else { o.status=action.restoreStatus;
+          if(action.restoreStatus==='pending') o.accepted_at=null; }
+      });
+      hideUndoToast(); toast('Undone 已撤销');
+      drawAdmin(); refreshAdmin(false);
+    }catch(err){
+      toast(err.message||'Cannot undo 无法撤销');
+      btn.disabled=false;
+    }finally{
+      orderActionBusy.delete(String(action.id));
+      setOrderButtonsDisabled(action.id,false);
+    }
+  };
+}
 
 function beep(){
   try{
@@ -2346,7 +2562,7 @@ function beep(){
 function renderAdmin(){
   const app = document.getElementById('app');
   app.className='wide';
-  if(sessionStorage.getItem('qr_admin_ok')!=='1'){
+  if(sessionStorage.getItem('qr_admin_ok')!=='1' && !kitchenMode){
     app.innerHTML = headerHTML('<span class="pill">商家后台</span>') + demoBanner() +
       '<main class="no-cart"><div class="pin-wrap card">' +
       '<div class="dish-mono" style="font-size:40px;color:var(--brass)">7</div><h2>商家后台</h2>' +
@@ -2428,7 +2644,9 @@ function drawAdmin(){
 ['kitchen','Kitchen 后厨'+(kdsActive?'（'+kdsActive+'）':'')],
 ['menu','Menu 菜单管理'],['inventory','Inventory 库存'+(lowN?'（'+lowN+' 低）':'')],
 ['closing','Closing 结账'],['qr','QR 桌号二维码'],['settings','Settings 设置']];
-  let html = '<div class="admin-tabs no-print">' + tabs.map(t=>
+  if(kitchenMode) adminTab='kitchen';
+  let html = kitchenMode ? '' :
+    '<div class="admin-tabs no-print">' + tabs.map(t=>
     '<button class="cat'+(adminTab===t[0]?' on':'')+'" data-tab="'+t[0]+'">'+t[1]+'</button>').join('') +
     '<button class="cat" id="admin-refresh">刷新</button>' +
     '<button class="cat" id="admin-lock">锁定</button></div>';
@@ -2441,10 +2659,61 @@ function drawAdmin(){
   else if(adminTab==='settings') html += adminSettingsHTML();
   main.innerHTML = html;
   main.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{adminTab=b.dataset.tab;drawAdmin();});
-  document.getElementById('admin-refresh').onclick=()=>refreshAdmin(false);
-  document.getElementById('admin-lock').onclick=()=>{
+  const refreshBtn=document.getElementById('admin-refresh');
+  if(refreshBtn) refreshBtn.onclick=()=>refreshAdmin(false);
+  const lockBtn=document.getElementById('admin-lock');
+  if(lockBtn) lockBtn.onclick=()=>{
     sessionStorage.removeItem('qr_admin_ok'); clearInterval(adminPoll); clearInterval(kdsTimer); renderAdmin(); };
-  bindAdminTab();
+  bindAdminTab(); startOrderTimerTick();
+}
+
+/* ---------- live order timers 订单计时 ---------- */
+function elapsedText(ms){
+  const sec=Math.max(0,Math.floor(ms/1000)), h=Math.floor(sec/3600),
+    m=Math.floor(sec%3600/60), ss=sec%60;
+  const mm=String(m).padStart(2,'0'), s2=String(ss).padStart(2,'0');
+  return h>0 ? h+':'+mm+':'+s2 : mm+':'+s2;
+}
+function timerClass(ms){ return ms>=10*60000?'late':(ms>=5*60000?'warn':''); }
+function orderTimerHTML(o){
+  if(!['pending','cooking','served'].includes(o.status)) return '';
+  const created=new Date(o.created_at).getTime();
+  if(isNaN(created)) return '';
+  const ms=Math.max(0,Date.now()-created);
+  const stageStart=(o.status==='pending') ? created :
+    (o.accepted_at ? new Date(o.accepted_at).getTime() :
+     (o.updated_at ? new Date(o.updated_at).getTime() : created));
+  const stageLabel=o.status==='pending' ? 'Waiting 等待接单' : 'Cooking 制作中';
+  return '<div><span class="order-timer '+timerClass(ms)+'" data-order-timer '+
+    'data-created="'+esc(o.created_at)+'" data-stage-start="'+stageStart+'" '+
+    'data-stage-label="'+stageLabel+'">'+
+    '<span>Elapsed 已等 <b data-elapsed>'+elapsedText(ms)+'</b></span>'+
+    '<span class="stage">'+stageLabel+' <b data-stage-elapsed>'+
+      elapsedText(Math.max(0,Date.now()-stageStart))+'</b></span>'+
+    (ms>=10*60000?'<span class="overdue-badge" data-overdue>Overdue 超时</span>':'')+
+    '</span></div>';
+}
+let adminTimerTick=null;
+function startOrderTimerTick(){
+  if(adminTimerTick) return;
+  adminTimerTick=setInterval(()=>{
+    document.querySelectorAll('[data-order-timer]').forEach(el=>{
+      const created=new Date(el.dataset.created).getTime();
+      const ms=Math.max(0,Date.now()-created);
+      const e=el.querySelector('[data-elapsed]');
+      if(e) e.textContent=elapsedText(ms);
+      const st=el.querySelector('[data-stage-elapsed]');
+      if(st) st.textContent=elapsedText(Math.max(0,Date.now()-Number(el.dataset.stageStart)));
+      el.classList.toggle('warn',ms>=5*60000&&ms<10*60000);
+      el.classList.toggle('late',ms>=10*60000);
+      let badge=el.querySelector('[data-overdue]');
+      if(ms>=10*60000 && !badge){
+        badge=document.createElement('span');
+        badge.className='overdue-badge'; badge.dataset.overdue='';
+        badge.textContent='Overdue 超时'; el.appendChild(badge);
+      }
+    });
+  },1000);
 }
 function orderCardHTML(o){
   const nextBtn = {
@@ -2460,7 +2729,7 @@ function orderCardHTML(o){
     '<span class="badge b-'+o.status+'">'+STATUS[o.status]+'</span>'+
     (o.modified_at?' <span class="badge modified-badge">Modified 已修改</span>':'')+
     (o.status==='done'?' <span class="badge '+(isPaid(o)?'b-served':'b-pending')+'">'+paidLabel(o)+'</span>':'')+'</div>' +
-    orderFlowHTML(o) +
+    orderFlowHTML(o) + orderTimerHTML(o) +
     '<div class="oc-time">'+fmtTime(o.created_at)+
     (o.modified_at?' · Modified 已修改 '+esc(fmtDateTime(o.modified_at)):'')+'</div>' +
     '<div style="margin-top:8px">' + (o.items||[]).map(it=>
@@ -2474,15 +2743,17 @@ function orderCardHTML(o){
         '" aria-pressed="'+isPaid(o)+'">'+
         (isPaid(o)?'Mark unpaid 设为未付款':'Mark paid 已付款')+'</button></div>' : '') +
     '<div class="oc-actions no-print">'+nextBtn+
-      ((o.status==='pending'||o.status==='cooking')
-        ? '<button class="btn-cancel" data-status="cancelled" data-id="'+o.id+'">取消</button>':'')+
       '<button class="btn-print" data-print="'+o.id+'">打印小票</button></div>' +
+    ((o.status==='pending'||o.status==='cooking'||o.status==='served')
+      ? '<div class="oc-cancel-row no-print"><button class="btn-cancel" data-status="cancelled" data-id="'+
+        o.id+'">Cancel order 取消订单</button></div>' : '') +
     '</div>';
 }
 function adminOrdersHTML(){
-  const active = adminOrders.filter(o=>['pending','cooking','served'].includes(o.status));
+  const active = adminOrders.filter(o=>['pending','cooking','served'].includes(o.status))
+    .sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
   const finished = adminOrders.filter(o=>['done','cancelled'].includes(o.status)).slice(0,12);
-  let html = '<h3 style="margin:4px 0 12px">进行中（'+active.length+'）</h3>';
+  let html = '<h3 style="margin:4px 0 12px">进行中（'+active.length+'）· Oldest first 先到先做</h3>';
   html += active.length ? '<div class="board">'+active.map(orderCardHTML).join('')+'</div>'
     : '<div class="empty"><span class="big">7</span>暂无进行中的订单<br>顾客扫码下单后这里会响铃提醒</div>';
   const closedToday = closingSnapshot &&
@@ -2501,10 +2772,7 @@ function adminOrdersHTML(){
 /* ================= Kitchen Display KDS 后厨屏 ================= */
 function kdsElapsedMs(o){ const t=new Date(o.created_at).getTime();
   return isNaN(t)?0:Math.max(0,Date.now()-t); }
-function kdsElapsedText(ms){
-  const sec=Math.floor(ms/1000), m=Math.floor(sec/60), s=sec%60;
-  return String(m).padStart(2,'0')+':'+String(s).padStart(2,'0');
-}
+function kdsElapsedText(ms){ return elapsedText(ms); }
 function kdsTimerClass(ms){ return ms>=10*60000?'late':(ms>=5*60000?'warn':''); }
 function kdsCardHTML(o){
   const cooking=o.status==='cooking'||o.status==='served';
@@ -2549,8 +2817,11 @@ function adminKitchenHTML(){
     '<div class="kds-stats">'+stat(pending,'Pending','待接单')+
       stat(cooking,'Cooking','制作中')+stat(doneToday,'Done today','今日完成')+'</div>' +
     '<div class="kds-tools no-print">' +
-      '<button class="kds-tool'+(rc.autoPrint?' on':'')+'" id="kds-auto-print" '+
-        'aria-pressed="'+!!rc.autoPrint+'">Auto print 自动打印商家联 '+(rc.autoPrint?'ON 开':'OFF 关')+'</button>' +
+      (kitchenMode
+        ? '<button class="kds-tool" id="kds-exit-lock">Exit kitchen mode 退出后厨模式</button>'
+        : '<button class="kds-tool'+(rc.autoPrint?' on':'')+'" id="kds-auto-print" '+
+          'aria-pressed="'+!!rc.autoPrint+'">Auto print 自动打印商家联 '+(rc.autoPrint?'ON 开':'OFF 关')+'</button>' +
+          '<button class="kds-tool" id="kds-lock">Kitchen mode 后厨模式</button>') +
       '<button class="kds-tool" id="kds-fullscreen">Fullscreen 全屏</button>' +
     '</div></div>' +
     (active.length
@@ -2592,6 +2863,19 @@ function bindKitchen(){
     const o=adminOrders.find(x=>String(x.id)===String(b.dataset.kdsPrint));
     if(o && !printReceipts([o],'merchant')) toast('打印被浏览器拦截，请再点一次');
   });
+  const lockKitchen=document.getElementById('kds-lock');
+  if(lockKitchen) lockKitchen.onclick=()=>{
+    setKitchenMode(true); drawAdmin();
+    toast('Kitchen mode 后厨模式 · Start / Done / Print only');
+  };
+  const exitKitchen=document.getElementById('kds-exit-lock');
+  if(exitKitchen) exitKitchen.onclick=async()=>{
+    if(await promptAdminPin()){
+      setKitchenMode(false);
+      try{ sessionStorage.setItem('qr_admin_ok','1'); }catch(e){}
+      adminTab='orders'; drawAdmin(); toast('Admin 管理员模式');
+    }
+  };
 }
 
 async function loadClosing(force){
@@ -3087,20 +3371,26 @@ function bindAdminTab(){
   });
 
   main.querySelectorAll('[data-paid-toggle]').forEach(b=>b.onclick=async()=>{
-    const paid=b.dataset.paidToggle==='true';
-    b.disabled=true;
+    const id=b.dataset.id, paid=b.dataset.paidToggle==='true';
+    if(orderActionBusy.has(String(id))) return;
+    const o=findAdminOrder(id); if(!o) return;
+    orderActionBusy.add(String(id)); setOrderButtonsDisabled(id,true);
     try{
-      await DB.setPaid(b.dataset.id,paid);
+      if(paid && !await confirmMerchantAction(o,'Mark paid?','确认已付款？','Paid','已付款',false))
+        return;
+      await DB.setPaid(id,paid,!paid);
       [adminOrders,closingOrders||[]].forEach(list=>{
-        const o=list.find(x=>String(x.id)===String(b.dataset.id));
-        if(o){ o.paid=paid; o.paid_method=paid?'cash':''; }
+        const x=list.find(y=>String(y.id)===String(id));
+        if(x){ x.paid=paid; x.paid_method=paid?'cash':''; }
       });
-      toast(paid?'Paid 已付款':'Unpaid 未付款');
       drawAdmin();
+      showUndoToast((paid?'Paid 已付款':'Unpaid 未付款')+' · Table '+o.table_no+' 号桌',
+        {kind:'paid',id,expectedPaid:paid,restorePaid:!paid});
     }catch(e){
       toast('Paid mark failed 付款标记失败：'+e.message+
         (LIVE?'（请先运行结账 SQL 加 paid 列）':''));
-      b.disabled=false;
+    }finally{
+      orderActionBusy.delete(String(id)); setOrderButtonsDisabled(id,false);
     }
   });
   const showFin=document.getElementById('show-finished');
@@ -3169,10 +3459,31 @@ function bindAdminTab(){
     };
   }
   main.querySelectorAll('[data-status]').forEach(b=>b.onclick=async()=>{
-    b.disabled=true;
-    try{ await DB.setOrderStatus(b.dataset.id,b.dataset.status); toast('已更新：'+STATUS[b.dataset.status]); }
-    catch(e){ toast('操作失败：'+e.message); }
-    refreshAdmin(false);
+    const id=b.dataset.id, next=b.dataset.status;
+    if(orderActionBusy.has(String(id))) return;
+    const o=findAdminOrder(id); if(!o) return;
+    const prev=o.status;
+    orderActionBusy.add(String(id)); setOrderButtonsDisabled(id,true);
+    try{
+      if(next==='done' &&
+         !await confirmMerchantAction(o,'Complete?','确认完成制作？','Complete','完成',false)) return;
+      if(next==='cancelled' &&
+         !await confirmMerchantAction(o,'Cancel order?','确认取消订单？','Cancel','取消订单',true)) return;
+      await DB.setOrderStatus(id,next);
+      [adminOrders,closingOrders||[]].forEach(list=>{
+        const x=list.find(y=>String(y.id)===String(id));
+        if(x){ x.status=next; if(next==='cooking'&&!x.accepted_at) x.accepted_at=new Date().toISOString(); }
+      });
+      drawAdmin();
+      const label={cooking:'Accepted 已接单',done:'Done 已完成',
+        cancelled:'Cancelled 已取消'}[next]||('已更新：'+STATUS[next]);
+      showUndoToast(label+' · Table '+o.table_no+' 号桌',
+        {kind:'status',id,expectedStatus:next,restoreStatus:prev});
+      refreshAdmin(false);
+    }catch(e){ toast('操作失败：'+e.message); }
+    finally{
+      orderActionBusy.delete(String(id)); setOrderButtonsDisabled(id,false);
+    }
   });
   if(adminTab==='menu'){
     bindDishImageField();
