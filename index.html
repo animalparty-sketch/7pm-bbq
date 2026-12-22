@@ -941,6 +941,14 @@ padding:9px 16px;font-weight:800;cursor:pointer;min-height:42px}
 .review-comment{width:100%;box-sizing:border-box;min-height:74px;border:1px solid var(--line,#ddd);border-radius:10px;padding:10px;font:inherit;resize:vertical}
 .thankyou-card{text-align:center;padding:38px 22px}
 .thankyou-card .ty-big{font-size:30px;font-weight:800;margin:10px 0 6px}
+.qr-scanner-box{width:min(420px,100%)}
+.qr-scanner-view{position:relative;border-radius:14px;overflow:hidden;background:#171310;
+aspect-ratio:1/1;margin:14px 0 10px}
+.qr-scanner-view video{width:100%;height:100%;object-fit:cover;display:block}
+.qr-scanner-frame{position:absolute;inset:16%;border:3px solid #e8d9b8;border-radius:16px;
+box-shadow:0 0 0 999px rgba(23,19,16,.45);pointer-events:none}
+.qr-scanner-status{color:var(--mut);line-height:1.55;margin:8px 0 14px;font-size:15px}
+.qr-scanner-status b{color:var(--ink)}
 .confirm-mask{position:fixed;inset:0;z-index:120;background:rgba(23,19,16,.55);
 display:flex;align-items:center;justify-content:center;padding:20px}
 .confirm-box{width:min(380px,100%);background:#fffdf9;border:1px solid #e3d9c8;border-radius:18px;
@@ -4525,8 +4533,122 @@ function finishPaidSession(table){
     '<div class="ty-big">Thank you 谢谢惠顾</div>'+
     '<p>Please rescan the QR code on your table to order again<br>'+
     '请重新扫桌上二维码点餐</p>'+
-    '<button class="big-btn" id="thankyou-order" disabled>'+
+    '<button class="big-btn" id="thankyou-order">'+
     'Rescan QR to order 扫码点餐</button></div></main>';
+  const scanBtn=document.getElementById('thankyou-order');
+  if(scanBtn) scanBtn.onclick=openQrScanner;
+}
+/* 感谢页扫码：相机 BarcodeDetector 扫桌上二维码，解析 table 后带
+   时间戳跳转（触发重扫解锁；设备冷却仍由服务器判定）。
+   无 BarcodeDetector/相机被拒时给系统相机扫码指引，不开放手填桌号。 */
+let qrScannerStream=null, qrScannerTimer=null, qrScannerBusy=false;
+function parseTableQrUrl(text){
+  const raw=String(text||'').trim();
+  if(!raw) return null;
+  let table=null;
+  try{
+    const u=new URL(raw,location.href);
+    if(u.origin!==location.origin) return null;
+    table=u.searchParams.get('table');
+  }catch(e){
+    const m=raw.match(/(?:^|[?&])table=(\d{1,2})(?:&|$)/);
+    if(m) table=m[1];
+  }
+  const n=parseInt(table,10);
+  if(!Number.isFinite(n)||n<1||n>normalizeTableCount(tableCount)) return null;
+  return n;
+}
+function stopQrScanner(){
+  if(qrScannerTimer){ clearInterval(qrScannerTimer); qrScannerTimer=null; }
+  if(qrScannerStream){
+    qrScannerStream.getTracks().forEach(t=>{ try{t.stop();}catch(e){} });
+    qrScannerStream=null;
+  }
+  qrScannerBusy=false;
+}
+function closeQrScanner(){
+  stopQrScanner();
+  const mask=document.getElementById('qr-scanner-modal');
+  if(mask) mask.remove();
+}
+async function openQrScanner(){
+  closeQrScanner();
+  const mask=document.createElement('div');
+  mask.className='confirm-mask'; mask.id='qr-scanner-modal';
+  mask.setAttribute('role','dialog'); mask.setAttribute('aria-modal','true');
+  mask.setAttribute('aria-label','Scan QR 扫码点餐');
+  mask.innerHTML='<div class="confirm-box qr-scanner-box">'+
+    '<h3>Scan table QR 扫桌上二维码</h3>'+
+    '<div class="qr-scanner-view"><video id="qr-scanner-video" '+
+    'playsinline muted autoplay></video>'+
+    '<div class="qr-scanner-frame"></div></div>'+
+    '<p class="qr-scanner-status" id="qr-scanner-status">'+
+    'Opening camera… 正在打开相机…</p>'+
+    '<div class="confirm-actions" style="grid-template-columns:1fr">'+
+    '<button type="button" class="confirm-back" id="qr-scanner-close">'+
+    'Close 关闭</button></div></div>';
+  document.body.appendChild(mask);
+  const status=mask.querySelector('#qr-scanner-status');
+  const fallback=msg=>{
+    stopQrScanner();
+    const view=mask.querySelector('.qr-scanner-view');
+    if(view) view.style.display='none';
+    status.innerHTML='<b>'+esc(msg)+'</b><br>'+
+      'Please scan the QR code on your table with your phone Camera app, '+
+      'then tap the link.<br>请用手机相机扫桌上二维码，点开链接点餐。';
+  };
+  mask.querySelector('#qr-scanner-close').onclick=closeQrScanner;
+  mask.addEventListener('click',e=>{ if(e.target===mask) closeQrScanner(); });
+  if(!('BarcodeDetector' in window)){
+    fallback('In-page scanning is not supported on this browser. '+
+      '此浏览器不支持页内扫码。');
+    return;
+  }
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+    fallback('Camera is not available. 相机不可用。');
+    return;
+  }
+  let detector;
+  try{
+    detector=new BarcodeDetector({formats:['qr_code']});
+  }catch(e){
+    fallback('In-page scanning is not supported on this browser. '+
+      '此浏览器不支持页内扫码。');
+    return;
+  }
+  try{
+    qrScannerStream=await navigator.mediaDevices.getUserMedia(
+      {video:{facingMode:{ideal:'environment'}},audio:false});
+  }catch(e){
+    fallback('Camera permission was denied. 相机权限被拒绝。');
+    return;
+  }
+  if(!document.getElementById('qr-scanner-modal')){ stopQrScanner(); return; }
+  const video=mask.querySelector('#qr-scanner-video');
+  video.srcObject=qrScannerStream;
+  try{ await video.play(); }catch(e){}
+  status.textContent='Point the camera at the QR code on your table. '+
+    '把相机对准桌上二维码。';
+  qrScannerTimer=setInterval(async()=>{
+    if(qrScannerBusy||!qrScannerStream) return;
+    qrScannerBusy=true;
+    try{
+      const codes=await detector.detect(video);
+      for(const code of codes||[]){
+        const table=parseTableQrUrl(code.rawValue);
+        if(table){
+          closeQrScanner();
+          location.href=location.pathname+'?table='+table+
+            '&t='+Date.now();
+          return;
+        }
+      }
+      if(codes&&codes.length)
+        status.textContent='That is not a table QR code. '+
+          '这不是桌号二维码，请扫桌上的码。';
+    }catch(e){ /* frame not ready yet; keep scanning */ }
+    qrScannerBusy=false;
+  },250);
 }
 function showReviewPrompt(order){
   reviewPromptOpen=true;
