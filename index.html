@@ -1413,6 +1413,9 @@ function customerErrorText(e){
   }
   if(msg.includes('DEVICE_BLOCKED')) return 'This device is in cooldown — rescan the table QR in store to order again, or ask staff 本机冷却中，请在店内重新扫桌上二维码点餐，或找店员解除';
   if(msg.includes('SESSION_ENDED')) return 'Session ended 本桌已结束，请重新扫桌上二维码';
+  if(msg.includes('RATE_LIMIT_PENDING')) return 'Too many pending orders — please wait for staff to accept 待接单太多，请等店员接单后再点';
+  if(msg.includes('RATE_LIMIT_TOO_FAST')) return 'Too fast — wait a few seconds and retry 下单太快，请等几秒再试';
+  if(msg.includes('RATE_LIMIT_TABLE')) return 'This table has too many pending orders — please ask staff 本桌待接单太多，请找店员';
   if(msg.includes('TABLE_IN_USE')) return 'Table in use 本桌使用中，请找店员';
   if(msg.includes('EMPTY_ORDER')) return 'Empty order 空订单';
   if(/failed to fetch|network|load failed/i.test(msg))
@@ -2669,9 +2672,23 @@ const DB = {
       qty:it.qty,remark:it.remark||'',toppings:normalizeToppings(it.toppings).filter(t=>t.qty>0)}));
     const token=deviceToken();
     order.session_token=token; order.device_hash=stableDeviceHash();
+    /* 稳定设备哈希必须随单发送：冷却/速率限制都按它认设备，
+       不发则服务器只能用 session token 哈希，扫码轮换就换身份 */
+    order.device_hash=order.device_hash||stableDeviceHash();
     if(!LIVE){
       const existing=LS.get('qr_orders',[]).find(o=>String(o.id)===String(order.id));
       if(existing) return existing; /* idempotent retry 防重复下单 */
+      /* demo 速率限制与 place_order RPC 同规则（重放已在上面返回） */
+      const demoOrders=LS.get('qr_orders',[]);
+      const mine=demoOrders.filter(o=>String(o.device_hash||'')===String(order.device_hash));
+      if(mine.filter(o=>o.status==='pending').length>=3)
+        throw new Error('RATE_LIMIT_PENDING');
+      if(mine.some(o=>o.status!=='cancelled' &&
+           Date.now()-new Date(o.created_at||0).getTime()<10000))
+        throw new Error('RATE_LIMIT_TOO_FAST');
+      if(demoOrders.filter(o=>String(o.table_no)===String(order.table_no) &&
+           o.status==='pending').length>=15)
+        throw new Error('RATE_LIMIT_TABLE');
       /* demo: check stock, session guard, then decrement (like RPC tx) */
       const menu = LS.get('qr_menu',[]);
       const want = stockRequirements(items,menu);
