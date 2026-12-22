@@ -280,13 +280,13 @@ background:#2b2118;color:#fff8ec;padding:13px 22px;border-radius:18px;font-weigh
 transition:transform .32s cubic-bezier(.3,1.2,.4,1),opacity .25s;box-shadow:0 14px 32px rgba(0,0,0,.32);
 width:max-content;max-width:min(86vw,440px);text-align:center;white-space:normal;overflow-wrap:anywhere}
 .toast.show{transform:translate(-50%,0);opacity:1}
-.offline-indicator{pointer-events:none;position:fixed;left:10px;bottom:calc(94px + env(safe-area-inset-bottom));z-index:95;opacity:.92;display:none;align-items:center;gap:7px;background:#7b1d12;color:#fff8ec;border:1px solid #e8b4a8;border-radius:999px;padding:9px 13px;font-size:13px;font-weight:800;box-shadow:0 10px 26px rgba(0,0,0,.28)}
+.offline-indicator{pointer-events:none;position:fixed;left:10px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:95;opacity:.92;display:none;align-items:center;gap:7px;background:#7b1d12;color:#fff8ec;border:1px solid #e8b4a8;border-radius:999px;padding:9px 13px;font-size:13px;font-weight:800;box-shadow:0 10px 26px rgba(0,0,0,.28)}
 .offline-indicator.show{display:flex}.offline-indicator .dot{width:9px;height:9px;border-radius:50%;background:#ffb3a3}
 .offline-indicator.online{background:rgba(29,23,18,.88);border-color:#c9b896;color:#f3e5c3;padding:6px 10px;font-size:11.5px}
 .offline-indicator.online.idle{padding:4px 8px;opacity:.8}.offline-indicator.online.idle .offline-label{font-size:10px}
 .offline-indicator.online .dot{background:#7bc47f}
 @media print{.offline-indicator{display:none!important}}
-body{padding-bottom:54px}
+body{padding-bottom:128px}
 @media print{body{padding-bottom:0}}
 .dish .pic{position:relative;border:0;padding:0;cursor:default}
 .dish .pic.has-photo{cursor:zoom-in}
@@ -974,11 +974,11 @@ box-shadow:0 24px 60px rgba(0,0,0,.35);padding:24px 22px 20px;text-align:center}
 .confirm-go{background:#1d1712;border:1.5px solid #1d1712;color:#e8d9b8}
 .confirm-go.danger{background:#9c2b1e;border-color:#9c2b1e;color:#fff}
 .confirm-actions button:disabled{opacity:.45}
-.undo-toast{pointer-events:none;position:fixed;left:50%;bottom:calc(94px + env(safe-area-inset-bottom));transform:translate(-50%,110px);z-index:110;
+.undo-toast{pointer-events:none;position:fixed;left:50%;top:calc(var(--toast-top,96px) + 62px + env(safe-area-inset-top));transform:translate(-50%,-16px);opacity:0;z-index:110;
 display:flex;align-items:center;gap:16px;background:#1d1712;color:#f3ead9;border:1px solid #3a2f22;
 border-radius:14px;padding:13px 14px 13px 19px;box-shadow:0 16px 38px rgba(0,0,0,.38);
 transition:transform .3s;max-width:94vw;font-size:15px;font-weight:650;overflow:hidden}
-.undo-toast.show{transform:translate(-50%,0)}
+.undo-toast.show{transform:translate(-50%,0);opacity:1}
 .undo-toast button{pointer-events:auto;flex:0 0 auto;background:#e8d9b8;color:#1d1712;border:none;border-radius:10px;
 padding:10px 18px;font-size:15px;font-weight:800}
 .undo-toast button:disabled{opacity:.45}
@@ -1079,8 +1079,8 @@ font-size:12px;color:var(--mut);white-space:nowrap;padding-left:8px}
  .board,.table-rounds{grid-template-columns:1fr}
 }
 @media print{.merchant-order-dock{position:static;box-shadow:none}}
-.back-to-top{position:fixed;right:16px;bottom:calc(18px + env(safe-area-inset-bottom));
-z-index:90;width:52px;height:52px;border-radius:50%;background:#1d1712;color:#e8d9b8;
+.back-to-top{position:fixed;right:12px;bottom:calc(14px + env(safe-area-inset-bottom));
+z-index:90;width:44px;height:44px;border-radius:50%;background:#1d1712;color:#e8d9b8;
 border:1.5px solid #c9a35c;font-size:22px;font-weight:900;line-height:1;
 box-shadow:0 10px 24px rgba(29,23,18,.38);opacity:0;pointer-events:none;
 transform:translateY(10px);transition:opacity .2s,transform .2s}
@@ -1310,6 +1310,7 @@ try{
 }catch(e){}
 const LIVE = !!(CFG.supabaseUrl && CFG.supabaseAnonKey);
 const CUR = CFG.currency || 'RM';
+const orderCountText = n => n+' order'+(Number(n)===1?'':'s')+' 单';
 const money = n => CUR + (Math.round(Number(n||0)*100)/100).toFixed(2);
 const r2price = n => Math.round((Number(n)||0)*100)/100;
 const esc = s => String(s==null?'':s).replace(/[&<>"']/g,
@@ -5195,8 +5196,8 @@ function showReviewPrompt(order){
       '\u2605</button>').join('')+'</div>'+
     '<textarea class="review-comment" id="review-comment" maxlength="500" '+
     'placeholder="Comment 留言（可选）"></textarea>'+
-    '<p style="color:var(--mut);font-size:13px;margin:8px 0 0">Please rate to finish 请评分后完成</p>'+
-    '<div class="confirm-actions">'+
+    '<p id="review-hint" style="color:var(--mut);font-size:13px;margin:10px 0 14px">Please rate to finish 请评分后完成</p>'+
+    '<div class="confirm-actions" style="grid-template-columns:1fr">'+
     '<button type="button" class="confirm-go" id="review-submit" disabled>'+
     'Submit review 提交评价</button></div></div>';
   document.body.appendChild(mask);
@@ -5205,6 +5206,8 @@ function showReviewPrompt(order){
     b.classList.toggle('on',Number(b.dataset.reviewStar)<=rating));
   mask.querySelectorAll('[data-review-star]').forEach(b=>b.onclick=()=>{
     rating=Number(b.dataset.reviewStar); paint(); submit.disabled=false;
+    const hint=mask.querySelector('#review-hint');
+    if(hint) hint.textContent=rating+' star'+(rating>1?'s':'')+' — tap Submit. 已选 '+rating+' 星，点提交。';
   });
   const done=()=>{ mask.remove(); reviewPromptOpen=false;
     rememberCustomerHistory(order);
@@ -5318,7 +5321,7 @@ async function renderOrderStatus(orderId){
       ? 'ETA 预计 '+new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kuala_Lumpur',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(etaAt)+
         ' · ~'+etaMin+' min 分钟' : '';
     html += '<div class="card"><div class="order-meta-line">'+
-      '<span>Order <b>#'+esc(shortOrderNo(o))+'</b></span>'+
+      '<span>Order <b># '+esc(shortOrderNo(o))+'</b></span>'+
       (etaText?'<span>'+esc(etaText)+'</span>':'')+'</div>'+
       '<h3 style="margin:10px 0 8px">Items 明细</h3>' +
       (o.items||[]).map(it=>'<div class="order-line"><span>'+dishNameHTML(it)+' × '+it.qty+
@@ -5724,12 +5727,20 @@ function recordPrintJob(label,parts){
     tickets:parts.length,status:'sent 已发送'});
   LS.set('qr_print_queue',q.slice(0,20));
 }
+function cancelPrintJob(i){
+  const q=printQueue();
+  LS.set('qr_print_queue',i<0?[]:q.filter((_,x)=>x!==i));
+  toast('Print job cancelled 已取消打印任务');
+  if(typeof drawAdmin==='function') drawAdmin();
+}
 function printQueueHTML(){
   const q=printQueue();
   return '<h3 style="margin:16px 0 6px">Print queue 打印队列（本机）</h3>'+
-    (q.length?q.map(j=>'<div class="print-queue-row"><span>'+
+    (q.length?q.map((j,i)=>'<div class="print-queue-row"><span>'+
       esc(fmtDateTime(j.at))+' · '+esc(j.label)+'</span><span>'+
-      j.tickets+' ticket(s) 张 · '+esc(j.status)+'</span></div>').join('')
+      j.tickets+' ticket(s) 张 · '+esc(j.status)+
+      ' <button type="button" class="mini-btn" onclick="cancelPrintJob('+i+')">Cancel 取消</button></span></div>').join('')+
+      '<button type="button" class="ghost-btn" onclick="cancelPrintJob(-1)">Clear print queue 清空打印队列</button>'
     :'<p style="color:var(--mut);font-size:13px">No print jobs yet on this device 本机暂无打印记录。'+
      'Preview: use Print test receipt below — the browser print dialog is the preview. '+
      '预览：点下方测试小票，浏览器打印弹窗即预览。</p>');
@@ -6538,7 +6549,7 @@ function renderAdmin(){
       '<main class="no-cart"><div class="pin-wrap card">' +
       '<div class="dish-mono" style="font-size:20px;color:var(--brass);letter-spacing:2px">7PM</div><h2>'+
       (kitchenMode?'Kitchen 后厨':'Merchant 商家后台')+'</h2>' +
-      '<p style="color:var(--mut)">Enter PIN 请输入密码（Admin 管理员 / Cashier 收银 / Kitchen 后厨）<br>'+
+      '<p style="color:var(--mut)">Enter PIN (Admin / Cashier / Kitchen). 请输入密码。<br>'+
       'Change the PIN in Settings after signing in. 登录后请在设置里修改。</p>' +
       '<input id="pin" type="password" inputmode="numeric" maxlength="8" placeholder="PIN" autocomplete="off">' +
       '<button class="big-btn pin-go-btn" id="pin-go">Enter 进入后台</button>' +
@@ -7084,7 +7095,7 @@ function adminTableOverviewHTML(open){
     '<div class="order-filters" role="group" aria-label="Filter 筛选">'+
     filters.map(([k,label])=>'<button type="button" data-order-filter="'+k+'"'+
       (adminOrderFilter===k&&!adminTableFilter?' class="on" aria-pressed="true"':' aria-pressed="false"')+
-      '>'+label+' · '+cnt[k]+' orders 单</button>').join('')+
+      '>'+label+' · '+orderCountText(cnt[k])+'</button>').join('')+
     (adminTableFilter?'<button type="button" class="on" data-clear-table-filter '+
       'aria-pressed="true">T'+esc(adminTableFilter)+' ✕</button>':'')+
     '<span class="dock-hint">Tap a table to filter 点桌号只看该桌</span>'+
@@ -7783,8 +7794,8 @@ function reconPanelHTML(st,orders){
   const blocked=active.length||unpaid.length;
   const checkHTML=blocked?
     '<div class="recon-check bad" id="recon-check" role="alert">'+
-    '<b>⚠ Before closing 关账前检查:</b> Open 进行中 '+active.length+' orders 单 '+
-    reconMoney(sumAmt(active))+' · Done unpaid 完成未付 '+unpaid.length+' orders 单 '+
+    '<b>⚠ Before closing 关账前检查:</b> Open 进行中 '+orderCountText(active.length)+' '+
+    reconMoney(sumAmt(active))+' · Done unpaid 完成未付 '+orderCountText(unpaid.length)+' '+
     reconMoney(sumAmt(unpaid))+
     '<br>Finish and collect first 先完成收款再关账, or tomorrow will not balance '+
     '不然明天对不上. Warning only 只警告, not blocked 不硬拦.'+
@@ -7805,9 +7816,9 @@ function reconPanelHTML(st,orders){
     '+ Cash expense 现金支出) + Transfer net 转账净到账 − (Paid 已付 − Refund 退款)'+
     ' · Saved here 本机保存, to cloud on Close day 关账存云端</p>'+
     '<div class="recon-grid">'+
-    cell('EXPECTED PAID 应收已付',money(st.paidAmount),st.paidOrders+' orders 单')+
-    cell('UNPAID DONE 完成未付',money(st.unpaidAmount),st.unpaidOrders+' orders 单')+
-    cell('OPEN 进行中',reconMoney(sumAmt(active)),active.length+' orders 单')+
+    cell('EXPECTED PAID 应收已付',money(st.paidAmount),orderCountText(st.paidOrders))+
+    cell('UNPAID DONE 完成未付',money(st.unpaidAmount),orderCountText(st.unpaidOrders))+
+    cell('OPEN 进行中',reconMoney(sumAmt(active)),orderCountText(active.length))+
     cell('ORDERS TABLES 单桌',st.totalOrders+' / '+st.tablesUsed,
       'done '+st.completed+' · open '+st.active)+
     cell('PRINTED 本机打印',printToday+' 张','tickets today 今日小票')+
@@ -7918,7 +7929,7 @@ function dashboardHTML(){
         '<summary>Table '+esc(g.table)+' '+esc(g.table)+'号桌 · '+
         g.devices+' devices 台设备 · max gap 最大间隔 '+g.maxGapMin+' min</summary>'+
         (g.detail||[]).map(d=>'<div class="rank-row"><span>Device 设备 '+
-          esc(d.hash)+'… · '+d.orders+' orders 单</span><b>'+money(d.total)+
+          esc(d.hash)+'… · '+orderCountText(d.orders)+'</span><b>'+money(d.total)+
           '</b></div><div style="color:var(--mut);font-size:12.5px">'+
           esc(fmtDateTime(d.first))+' → '+esc(fmtDateTime(d.last))+
           '</div>').join('')+'</details>').join('')
@@ -8326,7 +8337,7 @@ function adminSettingsHTML(){
     'Role: 角色：<b>'+esc(staffRole())+'</b><br>'+
     (LIVE&&tokExp?'Merchant token expires 商家令牌到期：<b>'+
       esc(fmtDateTime(new Date(tokExp).toISOString()))+'</b> '+
-      '(auto-renews before expiry; each session lasts seven days. 到期前自动续期。)<br>'
+      'Auto-renews before expiry; each session lasts seven days. 到期前自动续期。<br>'
       :LIVE?'Merchant token: sign in again if actions ask for PIN 商家令牌：操作时提示 PIN 就重新登录<br>'
       :'Demo mode 演示模式<br>')+
     'Cloud-synced 云端同步：menu, tables, cooldown/idle, remarks, dashboard, staff PINs 菜单、桌数、冷却、备注、仪表盘、员工密码。<br>'+
@@ -9125,9 +9136,9 @@ function bindAdminTab(){
       const activeAmt=r2((closingOrders||[])
         .filter(o=>['pending','cooking','served'].includes(o.status))
         .reduce((n,o)=>n+Number(o.total||0),0));
-      const warn=(st.active?('\n⚠ Open 进行中 '+st.active+' orders 单 '+
+      const warn=(st.active?('\n⚠ Open 进行中 '+orderCountText(st.active)+' '+
           money(activeAmt).replace(/^RM/,'RM ')+' not finished 未完成 — tomorrow will not balance 明天对不上.'):'')+
-        (st.unpaidOrders?('\n⚠ Done unpaid 完成未付 '+st.unpaidOrders+' orders 单 '+
+        (st.unpaidOrders?('\n⚠ Done unpaid 完成未付 '+orderCountText(st.unpaidOrders)+' '+
           money(st.unpaidAmount).replace(/^RM/,'RM ')+' not collected 还没收款.'):'');
       if(!await confirmDialog('Close day '+closingDate+'？今日结账？',
         'Revenue 营业额 '+money(st.revenue)+' · Orders 订单 '+st.totalOrders+warn,
@@ -9533,8 +9544,8 @@ function bindAdminTab(){
       try{
         const rows=await DB.listOperationLog(50);
         box.innerHTML=rows.length?rows.map(r=>
-          '<div class="rank-row"><span><b>'+esc(r.action)+'</b>'+
-          '<span style="color:var(--mut)"> · '+esc(r.role||'')+' · '+
+          '<div class="rank-row"><span><b>'+esc(r.action)+' · '+esc(r.role||'')+'</b>'+
+          '<span style="color:var(--mut)"> · '+
           esc(fmtMYT(r.at||r.created_at))+'</span></span><span>'+
           esc(JSON.stringify(r.detail||{}).slice(0,60))+'</span></div>').join('')
           :'<div style="color:var(--mut)">No log yet 暂无日志</div>';
