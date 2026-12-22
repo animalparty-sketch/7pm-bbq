@@ -1023,6 +1023,65 @@ border-radius:999px;padding:9px 16px;font-weight:800;font-size:14px;cursor:point
 @media(max-width:640px){.table-tiles{grid-template-columns:repeat(3,1fr)}
 .table-tile{min-height:80px;padding:9px}.table-tile .tt-no{font-size:17px}}
 @media(prefers-reduced-motion:reduce){.table-tile.pending{animation:none}}
+/* compact merchant orders: 14 tables one-screen sticky dock 满桌紧凑 */
+.merchant-order-dock{position:sticky;top:var(--admin-header-h,100px);z-index:25;
+margin:0 -6px 10px;padding:8px 6px 7px;background:rgba(253,246,234,.96);
+backdrop-filter:blur(8px);border-bottom:1px solid var(--line);
+box-shadow:0 10px 18px -16px rgba(60,26,5,.65)}
+.merchant-order-dock .table-overview{margin:0 0 7px}
+.merchant-order-dock .table-tiles{grid-template-columns:repeat(7,1fr);gap:5px}
+.merchant-order-dock .table-tile{min-height:54px;padding:5px 7px;border-radius:10px;
+display:flex;flex-direction:column;justify-content:center;overflow:hidden}
+.merchant-order-dock .table-tile .tt-no{font-size:16px;line-height:1.05}
+.merchant-order-dock .table-tile .tt-state{font-size:11px;margin-top:1px;white-space:nowrap}
+.merchant-order-dock .table-tile .tt-meta{font-size:10.5px;margin-top:1px;line-height:1.25;
+white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.merchant-order-dock .table-tile.sel{outline:3px solid #1d1712;outline-offset:-3px}
+.merchant-order-dock .order-filters{margin:0;gap:6px;flex-wrap:nowrap;overflow-x:auto;
+scrollbar-width:none;padding-bottom:1px}
+.merchant-order-dock .order-filters::-webkit-scrollbar{display:none}
+.merchant-order-dock .order-filters button{flex:0 0 auto;padding:6px 13px;min-height:36px;font-size:13px}
+.merchant-order-dock .order-filters .dock-hint{margin-left:auto;align-self:center;
+font-size:12px;color:var(--mut);white-space:nowrap;padding-left:8px}
+.board{grid-template-columns:repeat(auto-fill,minmax(262px,1fr));gap:9px}
+.order-card{padding:10px 11px;font-size:14px;border-radius:14px}
+.oc-table{font-size:21px}.round-title{font-size:16px}
+.badge{padding:2px 9px;font-size:11.5px}
+.order-flow{margin:8px 2px 1px}.flow-step{font-size:10px}
+.flow-step i{width:21px;height:21px;margin-bottom:2px;font-size:10.5px}
+.flow-step b{font-size:10.5px}.order-flow:before{top:10px}
+.order-timer{margin-top:5px;padding:3px 9px;font-size:12px}
+.oc-time{font-size:12px;margin-top:4px}
+.order-line{padding:4px 0;font-size:14px}
+.sum-row{padding-top:8px;font-size:14px}.sum-row.grand{font-size:16.5px}
+.oc-actions{gap:7px;margin-top:9px}.oc-actions button{padding:9px 5px;font-size:14px}
+.oc-cancel-row{margin-top:6px}.btn-modify{min-height:36px;padding:6px 13px}
+.table-card{padding:10px;border-radius:14px}
+.table-card-head{padding-bottom:7px}.table-card-title{font-size:20px}
+.table-card-title small{font-size:11.5px;margin-top:1px}
+.table-rounds{gap:9px;margin-top:9px;grid-template-columns:repeat(auto-fill,minmax(262px,1fr))}
+.table-card-actions{gap:7px;margin-top:9px;padding-top:8px}
+.table-card-actions button{min-height:42px;padding:8px 14px;font-size:14px}
+.pay-row{margin-top:8px}
+@media(max-width:640px){
+ .merchant-order-dock{top:var(--admin-header-h,98px);margin:0 -8px 8px;padding:6px 5px}
+ .merchant-order-dock .table-tiles{gap:4px}
+ .merchant-order-dock .table-tile{min-height:48px;padding:4px 4px;text-align:center;align-items:center}
+ .merchant-order-dock .table-tile .tt-no{font-size:14.5px}
+ .merchant-order-dock .table-tile .tt-state{font-size:10px}
+ .merchant-order-dock .table-tile .tt-meta{font-size:9.5px;max-width:100%}
+ .merchant-order-dock .order-filters .dock-hint{display:none}
+ .board,.table-rounds{grid-template-columns:1fr}
+}
+@media print{.merchant-order-dock{position:static;box-shadow:none}}
+.back-to-top{position:fixed;right:16px;bottom:calc(18px + env(safe-area-inset-bottom));
+z-index:90;width:52px;height:52px;border-radius:50%;background:#1d1712;color:#e8d9b8;
+border:1.5px solid #c9a35c;font-size:22px;font-weight:900;line-height:1;
+box-shadow:0 10px 24px rgba(29,23,18,.38);opacity:0;pointer-events:none;
+transform:translateY(10px);transition:opacity .2s,transform .2s}
+.back-to-top.show{opacity:1;pointer-events:auto;transform:none}
+.back-to-top:active{transform:scale(.94)}
+@media print{.back-to-top{display:none!important}}
 
 
 /* ---------- finished orders: compact collapsed rows 已结束订单 ---------- */
@@ -5868,7 +5927,7 @@ function promptClosingPinForBackup(actionEn,actionZh){
   });
 }
 let adminTab = 'orders', adminOrders = [], adminMenu = [], adminTableSessions = [], adminDeviceBlocks = [];
-let adminOrderFilter = 'all';
+let adminOrderFilter = 'all', adminTableFilter = null;
 let adminFinishedQuery='', adminFinishedFilter='all';
 const expandedFinished=new Set();
 let kitchenMode = false;
@@ -6299,9 +6358,31 @@ function suspiciousAlertHTML(){
     '<button type="button" class="mini-btn" data-suspicious-dismiss="'+
     esc(a.sig)+'">Dismiss 知道了</button></div>').join('');
 }
+function ensureBackToTop(){
+  let btn=document.getElementById('back-to-top');
+  if(!btn){
+    btn=document.createElement('button');
+    btn.type='button'; btn.id='back-to-top'; btn.className='back-to-top no-print';
+    btn.textContent='↑'; btn.title='Back to top 回到顶部';
+    btn.setAttribute('aria-label','Back to top 回到顶部');
+    btn.onclick=()=>window.scrollTo({top:0,behavior:'smooth'});
+    document.body.appendChild(btn);
+    const onScroll=()=>btn.classList.toggle('show',
+      window.scrollY>500 && !!document.getElementById('admin-main'));
+    window.addEventListener('scroll',onScroll,{passive:true});
+    btn._onScroll=onScroll;
+  }
+  btn.classList.toggle('show',window.scrollY>500);
+  btn.style.bottom=document.querySelector('.install-bar')
+    ? 'calc(96px + env(safe-area-inset-bottom))' : '';
+}
 function drawAdmin(){
   const main = document.getElementById('admin-main');
   if(!main) return;
+  ensureBackToTop();
+  const hdr=document.querySelector('header.top');
+  if(hdr) document.getElementById('app').style
+    .setProperty('--admin-header-h',hdr.offsetHeight+'px');
   const pending = adminOrders.filter(o=>o.status==='pending').length;
   const lowN = adminMenu.filter(m=>{const st=stockOf(m);return st!==null&&st<=lowStockThreshold();}).length;
   const kdsActive = adminOrders.filter(o=>['pending','cooking','served'].includes(o.status)).length;
@@ -6635,32 +6716,48 @@ function adminTableOverviewHTML(open){
       ? '<span data-tile-elapsed data-created="'+esc(st.oldest.created_at)+'">'+
         elapsedText(Math.max(0,Date.now()-new Date(st.oldest.created_at).getTime()))+'</span>'
       : '—';
-    return '<button type="button" class="table-tile '+st.state+'" data-table-tile="'+
-      esc(t)+'" data-tile-state="'+st.state+'" aria-label="Table '+esc(t)+' '+esc(st.label)+'">'+
+    const short={pending:'待接单',cooking:'制作中',unpaid:'完成未付',
+      occupied:'已入座',empty:'空桌'}[st.state]||st.label;
+    const sel=String(adminTableFilter)===String(t);
+    return '<button type="button" class="table-tile '+st.state+(sel?' sel':'')+
+      '" data-table-tile="'+esc(t)+'" data-tile-state="'+st.state+
+      '" aria-pressed="'+sel+'" title="Table '+esc(t)+' '+esc(st.label)+
+      (st.unpaid>0.004?' · Unpaid 未付 '+money(st.unpaid):'')+
+      '" aria-label="Table '+esc(t)+' '+esc(st.label)+'">'+
       '<div class="tt-no">T'+esc(t)+'</div>'+
-      '<div class="tt-state">'+esc(st.label)+'</div>'+
-      '<div class="tt-meta">'+(st.oldest?'Wait 等待 ':'')+elapsed+
-      (st.rounds?' · '+st.rounds+(st.rounds===1?' round':' rounds')+' 轮':'')+
-      ((st.counts.pending&&st.counts.cooking)||st.counts.unpaidDone&&st.rounds>1
-        ?'<br>Pending 待接 '+st.counts.pending+' · Cooking 制作 '+st.counts.cooking+
-         (st.counts.unpaidDone?' · Unpaid 未付 '+st.counts.unpaidDone:''):'')+
-      (st.unpaid>0.004?'<br>Unpaid 未付 '+money(st.unpaid):'')+
+      '<div class="tt-state">'+short+'</div>'+
+      '<div class="tt-meta">'+(st.state==='unpaid'&&st.unpaid>0.004
+        ? money(st.unpaid)
+        : (st.oldest?elapsed:'—')+(st.rounds>1?' · '+st.rounds+'轮':''))+
       '</div></button>';
   }).join('');
+  const cnt={all:open.length,
+    pending:open.filter(o=>o.status==='pending').length,
+    cooking:open.filter(o=>['cooking','served'].includes(o.status)).length,
+    unpaid:open.filter(o=>o.status==='done'&&!isPaid(o)).length};
   const filters=[['all','All 全部'],['pending','Pending 待接单'],
-    ['cooking','Cooking 制作中'],['unpaid','Unpaid 未付款']];
-  return '<div class="table-overview"><div class="table-tiles">'+tiles+'</div></div>'+
+    ['cooking','Cooking 制作中'],['unpaid','Done unpaid 完成未付']];
+  return '<div class="merchant-order-dock no-print" data-order-dock>'+
+    '<div class="table-overview"><div class="table-tiles">'+tiles+'</div></div>'+
     '<div class="order-filters" role="group" aria-label="Filter 筛选">'+
     filters.map(([k,label])=>'<button type="button" data-order-filter="'+k+'"'+
-      (adminOrderFilter===k?' class="on" aria-pressed="true"':' aria-pressed="false"')+
-      '>'+label+'</button>').join('')+'</div>';
+      (adminOrderFilter===k&&!adminTableFilter?' class="on" aria-pressed="true"':' aria-pressed="false"')+
+      '>'+label+' '+cnt[k]+'</button>').join('')+
+    (adminTableFilter?'<button type="button" class="on" data-clear-table-filter '+
+      'aria-pressed="true">T'+esc(adminTableFilter)+' ✕</button>':'')+
+    '<span class="dock-hint">Tap a table to filter 点桌号只看该桌</span>'+
+    '</div></div>';
 }
 function unitMatchesFilter(unit){
   const rounds=unit.rounds;
+  if(adminTableFilter &&
+     !rounds.some(o=>String(o.table_no)===String(adminTableFilter)))
+    return false;
   if(adminOrderFilter==='pending') return rounds.some(o=>o.status==='pending');
   if(adminOrderFilter==='cooking')
     return rounds.some(o=>['cooking','served'].includes(o.status));
-  if(adminOrderFilter==='unpaid') return rounds.some(o=>!isPaid(o));
+  if(adminOrderFilter==='unpaid')
+    return rounds.some(o=>o.status==='done'&&!isPaid(o));
   return true;
 }
 
@@ -6938,13 +7035,13 @@ function adminOrdersHTML(){
   const finished = adminOrders
     .filter(o=>['done','cancelled'].includes(o.status) && !displayed.has(String(o.id)))
     .sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
-  let html = '<h3 style="margin:4px 0 12px">In progress 进行中（'+activeCount+'）'+
+  let html = '<h3 style="margin:2px 0 8px;font-size:16px">In progress 进行中（'+activeCount+'）'+
     (unpaidDoneCount?' · Done unpaid 已完成未付款（'+unpaidDoneCount+'）':'')+
     ' · Oldest first 先到先做</h3>';
   html += adminTableOverviewHTML(open);
   html += adminIdleTableSessionsHTML(open);
   const shownUnits=units.filter(unitMatchesFilter);
-  html += shownUnits.length ? '<div class="board">'+shownUnits.map(unit=>
+  html += shownUnits.length ? '<div class="board" data-order-board>'+shownUnits.map(unit=>
       unit.rounds.length>1 ? tableCardHTML(unit.rounds) : orderCardHTML(unit.rounds[0])
     ).join('')+'</div>'
     : '<div class="empty"><span class="big">7</span>'+
@@ -8039,7 +8136,9 @@ function bindAdminTab(){
   main.querySelectorAll('[data-merchant-modify]').forEach(b=>b.onclick=()=>
     openMerchantModify(b.dataset.merchantModify));
   main.querySelectorAll('[data-order-filter]').forEach(b=>b.onclick=()=>{
-    adminOrderFilter=b.dataset.orderFilter; drawAdmin(); });
+    adminOrderFilter=b.dataset.orderFilter; adminTableFilter=null; drawAdmin(); });
+  main.querySelectorAll('[data-clear-table-filter]').forEach(b=>b.onclick=()=>{
+    adminTableFilter=null; drawAdmin(); });
   main.querySelectorAll('[data-finished-filter]').forEach(b=>b.onclick=()=>{
     adminFinishedFilter=b.dataset.finishedFilter; drawAdmin(); });
   const finSearch=main.querySelector('#finished-search');
@@ -8061,17 +8160,25 @@ function bindAdminTab(){
   });
   main.querySelectorAll('[data-table-tile]').forEach(b=>b.onclick=()=>{
     const table=b.dataset.tableTile;
-    const find=()=>main.querySelector(
-      '[data-table-card="'+CSS.escape(table)+'"],'+
-      '.order-card[data-table-no="'+CSS.escape(table)+'"]');
-    let target=find();
-    if(!target && adminOrderFilter!=='all'){
-      adminOrderFilter='all'; drawAdmin(); return;
+    if(String(adminTableFilter)===String(table)){
+      adminTableFilter=null; drawAdmin(); return;
     }
-    if(!target){ toast('Table '+table+' · Empty 空桌'); return; }
-    target.scrollIntoView({behavior:'smooth',block:'start'});
-    target.classList.add('table-detail-flash');
-    setTimeout(()=>target.classList.remove('table-detail-flash'),1600);
+    const has=adminOrders.some(o=>isOpenTableOrder(o) &&
+      String(o.table_no)===String(table));
+    if(!has){ toast('Table '+table+' · Empty 空桌'); return; }
+    adminTableFilter=table; adminOrderFilter='all'; drawAdmin();
+    const board=document.querySelector('[data-order-board]');
+    const dock=document.querySelector('[data-order-dock]');
+    if(board){
+      const y=board.getBoundingClientRect().top+window.scrollY-
+        ((document.querySelector('header.top')||{}).offsetHeight||100)-
+        ((dock||{}).offsetHeight||0)-8;
+      window.scrollTo({top:Math.max(0,y),behavior:'smooth'});
+      const target=board.querySelector('[data-table-card="'+CSS.escape(table)+'"],'+
+        '.order-card[data-table-no="'+CSS.escape(table)+'"]');
+      if(target){ target.classList.add('table-detail-flash');
+        setTimeout(()=>target.classList.remove('table-detail-flash'),1600); }
+    }
   });
   main.querySelectorAll('[data-backup-now]').forEach(b=>b.onclick=async()=>{
     b.disabled=true;
