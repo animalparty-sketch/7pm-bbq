@@ -275,12 +275,12 @@ box-shadow:var(--shadow);padding:19px;margin-bottom:14px}
 .order-line{display:flex;justify-content:space-between;gap:12px;padding:7px 0;font-size:15.5px;
 font-variant-numeric:tabular-nums}
 .order-line .r{color:var(--warn);font-size:13.5px;font-weight:700}
-.toast{pointer-events:none;position:fixed;left:50%;bottom:calc(104px + env(safe-area-inset-bottom));transform:translate(-50%,24px);opacity:0;z-index:90;
+.toast{pointer-events:none;position:fixed;left:50%;top:calc(var(--toast-top,96px) + env(safe-area-inset-top));transform:translate(-50%,-10px);opacity:0;z-index:90;
 background:#2b2118;color:#fff8ec;padding:13px 22px;border-radius:18px;font-weight:800;font-size:15px;line-height:1.45;
 transition:transform .32s cubic-bezier(.3,1.2,.4,1),opacity .25s;box-shadow:0 14px 32px rgba(0,0,0,.32);
 width:max-content;max-width:min(86vw,440px);text-align:center;white-space:normal;overflow-wrap:anywhere}
 .toast.show{transform:translate(-50%,0);opacity:1}
-.offline-indicator{pointer-events:none;position:fixed;left:10px;bottom:calc(10px + env(safe-area-inset-bottom));z-index:95;opacity:.92;display:none;align-items:center;gap:7px;background:#7b1d12;color:#fff8ec;border:1px solid #e8b4a8;border-radius:999px;padding:9px 13px;font-size:13px;font-weight:800;box-shadow:0 10px 26px rgba(0,0,0,.28)}
+.offline-indicator{pointer-events:none;position:fixed;left:10px;bottom:calc(94px + env(safe-area-inset-bottom));z-index:95;opacity:.92;display:none;align-items:center;gap:7px;background:#7b1d12;color:#fff8ec;border:1px solid #e8b4a8;border-radius:999px;padding:9px 13px;font-size:13px;font-weight:800;box-shadow:0 10px 26px rgba(0,0,0,.28)}
 .offline-indicator.show{display:flex}.offline-indicator .dot{width:9px;height:9px;border-radius:50%;background:#ffb3a3}
 .offline-indicator.online{background:rgba(29,23,18,.88);border-color:#c9b896;color:#f3e5c3;padding:6px 10px;font-size:11.5px}
 .offline-indicator.online.idle{padding:4px 8px;opacity:.8}.offline-indicator.online.idle .offline-label{font-size:10px}
@@ -974,12 +974,12 @@ box-shadow:0 24px 60px rgba(0,0,0,.35);padding:24px 22px 20px;text-align:center}
 .confirm-go{background:#1d1712;border:1.5px solid #1d1712;color:#e8d9b8}
 .confirm-go.danger{background:#9c2b1e;border-color:#9c2b1e;color:#fff}
 .confirm-actions button:disabled{opacity:.45}
-.undo-toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,110px);z-index:110;
+.undo-toast{pointer-events:none;position:fixed;left:50%;bottom:calc(94px + env(safe-area-inset-bottom));transform:translate(-50%,110px);z-index:110;
 display:flex;align-items:center;gap:16px;background:#1d1712;color:#f3ead9;border:1px solid #3a2f22;
 border-radius:14px;padding:13px 14px 13px 19px;box-shadow:0 16px 38px rgba(0,0,0,.38);
 transition:transform .3s;max-width:94vw;font-size:15px;font-weight:650;overflow:hidden}
 .undo-toast.show{transform:translate(-50%,0)}
-.undo-toast button{flex:0 0 auto;background:#e8d9b8;color:#1d1712;border:none;border-radius:10px;
+.undo-toast button{pointer-events:auto;flex:0 0 auto;background:#e8d9b8;color:#1d1712;border:none;border-radius:10px;
 padding:10px 18px;font-size:15px;font-weight:800}
 .undo-toast button:disabled{opacity:.45}
 .undo-bar{position:absolute;left:0;bottom:0;height:3px;background:var(--gold);width:100%;
@@ -1350,6 +1350,9 @@ const LANG_EN2ZH={'Merchant':'商家后台','Menu':'菜单','Order':'订单','Or
 const langOrigText=new WeakMap(), langOrigAttr=new WeakMap();
 function langTransformText(orig){
   if(uiLang==='bi' || !orig || !orig.trim()) return orig;
+  /* separator-only inline nodes (" · " between <b>login</b> and role)
+     must survive, else neighbours glue into "loginadmin" */
+  if(!/[\u3400-\u9fffA-Za-z0-9]/.test(orig)) return orig;
   const hasCJK=/[\u3400-\u9fff]/.test(orig);
   /* "English sentence. 中文句子。": the Chinese sentence is a repeat,
      drop it whole so embedded QR/PIN/800px/X/0 cannot survive as tails
@@ -1430,7 +1433,13 @@ function langTransformText(orig){
        .replace(/\s+=\s+(PIN|RM|\d+)\s*$/,(m,w)=>
         (t.slice(0,-m.length).includes(w)?'':m))
        .replace(/([A-Za-z]):\s*(\d)/g,'$1: $2').replace(/(\d):\s+(\d{2})\b/g,'$1:$2')
-       .replace(/\b(Note)\s+(\d+)\s*$/,'$1 (max $2 chars)');
+       .replace(/\b(Note)\s+(\d+)\s*$/,'$1 (max $2 chars)')
+       /* bilingual repeat tail: "…and retry 30" (30 already stated) */
+       .replace(/\s+(\d+)\s*$/,(m,n)=>
+        (new RegExp('\\b'+n+'\\b').test(t.slice(0,-m.length)) &&
+         /[A-Za-z]{3,}\s*$/.test(t.slice(0,-m.length)))?'':m)
+       .replace(/\s*\/\s*(\d+)\s*$/,(m,n)=>
+        (new RegExp('\\b'+n+'\\b').test(t.slice(0,-m.length)))?'':m);
   }
   /* Stripped other-language text at an edge acted as the separator
      between inline fragments: "Role 角色：" + <b>admin</b> must not
@@ -1535,7 +1544,10 @@ document.addEventListener('DOMContentLoaded',()=>{
 });
 
 let toastT=null;
-function toast(msg){ const t=document.getElementById('toast'); t.textContent=langTransformText(msg);
+function toast(msg){ const t=document.getElementById('toast');
+  const hdr=document.querySelector('header.top');
+  t.style.setProperty('--toast-top',((hdr?hdr.getBoundingClientRect().bottom:88)+8)+'px');
+  t.textContent=langTransformText(msg);
   t.classList.add('show'); clearTimeout(toastT);
   toastT=setTimeout(()=>t.classList.remove('show'),2600); }
 function priceInputValue(n){ const v=Number(n); return isFinite(v)?v.toFixed(2):''; }
@@ -1548,7 +1560,7 @@ function customerErrorText(e){
   if(msg.includes('DEVICE_BLOCKED')) return 'This device is in cooldown — rescan the table QR in store to order again, or ask staff 本机冷却中，请在店内重新扫桌上二维码点餐，或找店员解除';
   if(msg.includes('SESSION_ENDED')) return 'Session ended 本桌已结束，请重新扫桌上二维码';
   if(msg.includes('RATE_LIMIT_PENDING')) return 'Too many pending orders — please wait for staff to accept 待接单太多，请等店员接单后再点';
-  if(msg.includes('RATE_LIMIT_TOO_FAST')) return 'Too fast — wait '+orderCooldownSeconds()+' seconds between orders and retry 下单太快，两单间隔需 '+orderCooldownSeconds()+' 秒，请稍后再试';
+  if(msg.includes('RATE_LIMIT_TOO_FAST')) return 'Too fast — wait '+orderCooldownSeconds()+' seconds between orders, then retry. 下单太快，请稍后再试。';
   if(msg.includes('RATE_LIMIT_TABLE')) return 'This table has too many pending orders — please ask staff 本桌待接单太多，请找店员';
   if(msg.includes('TABLE_IN_USE')) return 'Table in use 本桌使用中，请找店员';
   if(msg.includes('EMPTY_ORDER')) return 'Empty order 空订单';
@@ -1760,6 +1772,7 @@ function deviceIdleMinutes(){
 }
 let lastCustomerActivity=(()=>{try{return Number(JSON.parse(localStorage.getItem('qr_last_customer_activity')||'0'))||Date.now();}catch(e){return Date.now();}})();
 let lastActivityPersist=0;
+let idleBannerShown=false;
 function idleLockActive(){ return !!LS.get('qr_idle_locked',false); }
 function markCustomerActivity(e){
   if(e && e.isTrusted===false) return;
@@ -1774,14 +1787,34 @@ function idleExpired(){
   return idleLockActive() || expired;
 }
 function clearIdleLockByScanner(){
-  LS.set('qr_idle_locked',false); lastCustomerActivity=Date.now();
+  LS.set('qr_idle_locked',false); idleBannerShown=false;
+  lastCustomerActivity=Date.now();
   LS.set('qr_last_customer_activity',lastCustomerActivity);
 }
 ['pointerdown','keydown','touchstart'].forEach(ev=>
   document.addEventListener(ev,markCustomerActivity,{passive:true}));
 /* Polling/rerenders must never count as activity: check on a timer
    so an untouched open page locks itself when idle time passes. */
-setInterval(()=>{ idleExpired(); },5000);
+function checkIdleLockProactive(){
+  const locked=idleExpired();
+  if(locked && !idleBannerShown){
+    idleBannerShown=true;
+    /* proactive: banner + locked steppers appear on the open page,
+       not only when the customer finally taps Order */
+    if(document.getElementById('cust-main')){
+      if(typeof drawTableLockBanner==='function') drawTableLockBanner();
+      if(typeof drawMenu==='function') drawMenu();
+      if(typeof drawCartBar==='function') drawCartBar();
+      const dr=document.getElementById('drawer');
+      if(dr && dr.classList.contains('open') &&
+         typeof drawDrawer==='function') drawDrawer();
+    }
+  }else if(!locked) idleBannerShown=false;
+  return locked;
+}
+setInterval(checkIdleLockProactive,5000);
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden) checkIdleLockProactive(); });
 function lowStockThreshold(){
   const n=parseInt(LS.get('qr_low_stock_threshold',5));
   return Number.isFinite(n)?Math.min(999,Math.max(0,n)):5;
@@ -3814,13 +3847,23 @@ async function uploadDishImage(file){
 
 /* ================= 顾客端 ================= */
 let menuCache = [], cart = {}, curCat = '全部', tableNo = '', lastOrderId = null;
+let cartOwnerTable=''; /* in-memory cart belongs to exactly one table */
 let cartRemarkChips=[], cartRemarkText='';
 let tableFromQR = false, submittingOrder = false;
 function cartStorageKey(){ return 'qr_cart_'+(tableNo||'x'); }
 function saveCart(){
+  /* never write one table's in-memory cart under another table's key
+     (table switch / status page / thank-you page in between) */
+  if(String(cartOwnerTable)!==String(tableNo||'')) return;
   try{ LS.set(cartStorageKey(),{saved_at:Date.now(),cart,cartRemarkChips,cartRemarkText}); }catch(e){}
 }
+function clearAllCarts(){
+  cart={}; cartRemarkChips=[]; cartRemarkText=''; cartOwnerTable=String(tableNo||'');
+  try{ Object.keys(localStorage).filter(k=>k.startsWith('qr_cart_'))
+    .forEach(k=>localStorage.removeItem(k)); }catch(e){}
+}
 function restoreCart(){
+  cartOwnerTable=String(tableNo||'');
   const v=LS.get(cartStorageKey(),{});
   /* 购物车只保留 2 小时，防下一桌客人看到旧购物车 */
   const fresh=v && v.cart && Date.now()-Number(v.saved_at||0)<2*60*60*1000;
@@ -3888,8 +3931,25 @@ function tableDeviceBlocked(table){
   return !!(t && tableSessionStatus && tableSessionStatus.device_blocked &&
     String(tableSessionStatus.table_no||t)===String(t));
 }
+function tableIdleLocked(){
+  return typeof idleExpired==='function' && idleExpired();
+}
+function idleBannerHTML(){
+  return '<div class="table-lock-banner" id="table-idle-banner" role="button" tabindex="0" data-rescan-scan="1">'+
+    '<span><b>Idle too long 闲置太久</b><br>'+
+    '<span class="lock-note">Please rescan the QR code on your table to order again. '+
+    '请重新扫桌上二维码点餐。</span></span>'+
+    '<span class="rescan-scan-cta">Scan now 点击扫码 ›</span></div>';
+}
+function orderingBlockedToast(){
+  if(tableIdleLocked()){
+    toast('Idle too long, please rescan table QR 闲置太久，请重新扫桌上二维码');
+    if(typeof openQrScanner==='function') openQrScanner();
+  }else toast('Table in use 本桌使用中，请找店员');
+}
 function tableOrderingBlocked(table){
   const t=table===undefined?tableNo:table;
+  if(tableIdleLocked()) return true;
   if(tableDeviceBlocked(t)) return true;
   if(tableSessionEnded(t)) return true;
   return !!(t && tableSessionStatus && tableSessionStatus.active &&
@@ -3900,12 +3960,12 @@ function deviceBlockedBannerHTML(){
   const until=tableSessionStatus && tableSessionStatus.blocked_until;
   const when=until ? ' · Until 至 '+new Intl.DateTimeFormat('en-GB',
     {timeZone:'Asia/Kuala_Lumpur',hour:'2-digit',minute:'2-digit',
-     hourCycle:'h23'}).format(new Date(until)) : '';
+     hourCycle:'h23'}).format(parseDbTime(until))+' MYT' : '';
   return '<div class="table-lock-banner" id="table-device-blocked-banner" role="button" tabindex="0" data-rescan-scan="1">'+
     '<span><b>Device blocked 本机暂时不能下单</b><br>'+
-    '<span class="lock-note">'+deviceCooldownMinutes()+' min after paid/release 付款/释放后'+deviceCooldownMinutes()+'分钟'+
-    esc(when)+' · Rescan the table QR in store to order again, or ask staff '+
-    '在店内重新扫桌上二维码即可再点，或找店员解除</span></span>'+
+    '<span class="lock-note">Cooldown '+deviceCooldownMinutes()+' min after payment or release.'+esc(when)+
+    ' Rescan the table QR in store to order again, or ask staff. '+
+    '付款或释放后冷却中，在店内重新扫桌上二维码即可再点，或找店员解除。</span></span>'+
     '<span class="rescan-scan-cta">Scan now 点击扫码 ›</span></div>';
 }
 function sessionEndedBannerHTML(){
@@ -3979,6 +4039,7 @@ function drawTableLockBanner(){
   const slot=document.getElementById('table-lock-slot');
   if(!slot){ startJoinCountdownTick(); return; }
   if(!tableNo){ slot.innerHTML=''; return; }
+  if(tableIdleLocked()){ slot.innerHTML=idleBannerHTML(); return; }
   if(tableDeviceBlocked()){ slot.innerHTML=deviceBlockedBannerHTML(); return; }
   if(tableSessionEnded()){ slot.innerHTML=sessionEndedBannerHTML(); return; }
   if(!tableSessionStatus.active){ slot.innerHTML=''; return; }
@@ -4147,7 +4208,7 @@ function rememberCustomerHistory(order){
   LS.set('qr_customer_history_'+order.table_no,list.slice(0,10));
 }
 async function refillCartFromOrder(order){
-  tableNo=String(order.table_no||tableNo);
+  tableNo=String(order.table_no||tableNo); cartOwnerTable=String(tableNo);
   try{ menuCache=await DB.getMenu(); await DB.getRemarkSettings(); }catch(e){}
   const norm=v=>String(v||'').trim().toLowerCase().replace(/\s+/g,' ');
   cart={}; cartRemarkChips=[]; cartRemarkText='';
@@ -4587,7 +4648,7 @@ function cartDishQty(menuId,exceptKey){
     .reduce((sum,k)=>sum+cart[k].qty,0);
 }
 function openToppingSheet(menuId,existingKey){
-  if(tableOrderingBlocked()){ toast('Table in use 本桌使用中，请找店员'); return; }
+  if(tableOrderingBlocked()){ orderingBlockedToast(); return; }
   const dish=menuCache.find(m=>String(m.id)===String(menuId)); if(!dish) return;
   const key=existingKey||String(dish.id);
   const line=cart[key]; if(!line||!(line.qty>0)) return;
@@ -4664,7 +4725,7 @@ function openToppingSheet(menuId,existingKey){
   draw();
 }
 function changeQty(id,delta){
-  if(tableOrderingBlocked()){ toast('Table in use 本桌使用中，请找店员'); return; }
+  if(tableOrderingBlocked()){ orderingBlockedToast(); return; }
   const existing=cart[id];
   const menuId=existing?existing.menu_item_id:id;
   const item = menuCache.find(m=>String(m.id)===String(menuId));
@@ -4685,7 +4746,7 @@ function changeQty(id,delta){
   if(document.getElementById('drawer').classList.contains('open')) drawDrawer();
 }
 function setQty(id,qty){
-  if(tableOrderingBlocked()){ toast('Table in use 本桌使用中，请找店员'); return; }
+  if(tableOrderingBlocked()){ orderingBlockedToast(); return; }
   const existing=cart[id];
   const menuId=existing?existing.menu_item_id:id;
   const item = menuCache.find(m=>String(m.id)===String(menuId));
@@ -4736,10 +4797,10 @@ function drawCartBar(){
   const n = cartCount();
   if(!n){ bar.style.display='none'; return; }
   bar.style.display='flex';
-  const locked=tableOrderingBlocked() && !tableDeviceBlocked() && !tableSessionEnded();
+  const locked=tableOrderingBlocked() && !tableDeviceBlocked() && !tableSessionEnded() && !tableIdleLocked();
   bar.innerHTML = '<div class="total">'+n+' · <b>'+money(cartTotal())+'</b></div>' +
     '<button class="go" id="open-cart"'+(locked?' disabled':'')+'>'+
-    (tableDeviceBlocked()?'Device blocked 本机暂时不能下单':tableSessionEnded()?'Session ended 本桌已结束':locked?'Table in use 本桌使用中':'Order 下单')+'</button>';
+    (tableIdleLocked()?'Idle — rescan 闲置请重扫':tableDeviceBlocked()?'Device blocked 本机暂时不能下单':tableSessionEnded()?'Session ended 本桌已结束':locked?'Table in use 本桌使用中':'Order 下单')+'</button>';
   document.getElementById('open-cart').onclick = openDrawer;
 }
 function openDrawer(){
@@ -4775,7 +4836,9 @@ function drawDrawer(){
       ? '<div class="field"><label>Table 桌号</label><div class="locked-table" aria-readonly="true">'+esc(tableNo)+'</div></div>'
       : '<div class="table-lock-banner" role="button" tabindex="0" data-rescan-scan="1"><b>Scan table QR 请扫桌上二维码</b><span class="rescan-scan-cta">Scan now 点击扫码 ›</span></div>') +
     '<div class="sum-row grand"><span>Total 合计</span><span>'+money(cartTotal())+'</span></div>' +
-    (tableDeviceBlocked()
+    (tableIdleLocked()
+      ? '<div style="margin-top:12px">'+idleBannerHTML()+'</div>'
+      : tableDeviceBlocked()
       ? '<div style="margin-top:12px">'+deviceBlockedBannerHTML()+'</div>'
       : tableSessionEnded()
       ? '<div style="margin-top:12px">'+sessionEndedBannerHTML()+'</div>'
@@ -4783,8 +4846,8 @@ function drawDrawer(){
       ? '<div class="table-lock-banner" style="margin-top:12px"><b>Table in use 本桌使用中</b>'+
         '<span class="lock-note">Ask tablemates or staff 请找同桌或店员</span></div>' : '') +
     '<button class="big-btn" id="submit-order"'+
-    ((tableOrderingBlocked()&&!tableDeviceBlocked()&&!tableSessionEnded())?' disabled':'')+'>'+
-    ((tableDeviceBlocked()||tableSessionEnded()||!(tableFromQR&&tableNo))
+    ((tableOrderingBlocked()&&!tableDeviceBlocked()&&!tableSessionEnded()&&!tableIdleLocked())?' disabled':'')+'>'+
+    ((tableIdleLocked()||tableDeviceBlocked()||tableSessionEnded()||!(tableFromQR&&tableNo))
       ?'Rescan QR to order 扫码点餐 · '+money(cartTotal())
       :tableOrderingBlocked()?'Table in use 本桌使用中':'Order 下单 · '+money(cartTotal()))+'</button>';
   d.innerHTML = html;
@@ -4853,7 +4916,7 @@ async function submitOrderOnce(){
     const saved = await DB.createOrder(order);
     try{ localStorage.removeItem(pendingKey); }catch(e){}
     await refreshTableSessionStatus(false);
-    cart = {}; cartRemarkChips=[]; cartRemarkText=''; saveCart(); closeDrawer(); drawMenu(); drawCartBar();
+    cart = {}; cartRemarkChips=[]; cartRemarkText=''; cartOwnerTable=String(tableNo||''); saveCart(); closeDrawer(); drawMenu(); drawCartBar();
     rememberCustomerOrder(table,saved.id);
     rememberCustomerHistory(Object.assign({},saved,{items,table_no:table}));
     toast('Ordered 已下单');
@@ -4895,7 +4958,7 @@ async function submitOrderOnce(){
         if(document.getElementById('drawer').classList.contains('open')) drawDrawer();
       }catch(e2){}
     }else if(msg.includes('OFFLINE_QUEUED')){
-      cart={}; cartRemarkChips=[]; cartRemarkText=''; saveCart();
+      cart={}; cartRemarkChips=[]; cartRemarkText=''; cartOwnerTable=String(tableNo||''); saveCart();
       closeDrawer(); drawMenu(); drawCartBar();
       toast('Offline — order queued, will send when back online 离线已排队，恢复网络自动发送');
     }else toast(customerErrorText(e));
@@ -4925,9 +4988,9 @@ function finishPaidSession(table){
   clearInterval(custPoll); custPoll=null;
   stopActiveOrderTimers(); activeOrderOrders=[];
   clearInterval(tableLockPoll); tableLockPoll=null;
-  cart={}; cartRemarkChips=[]; cartRemarkText=''; lastOrderId=null;
+  lastOrderId=null; clearAllCarts();
   /* history survives the thank-you page: paid orders stay reorderable */
-  ['qr_cart_','qr_tracked_orders_','qr_last_order_','qr_paid_seen_']
+  ['qr_tracked_orders_','qr_last_order_','qr_paid_seen_']
    .forEach(prefix=>{
     try{ localStorage.removeItem(prefix+key); }catch(e){}
   });
@@ -5116,6 +5179,9 @@ async function openQrScanner(){
 }
 function showReviewPrompt(order){
   reviewPromptOpen=true;
+  /* paid session is over: no leftover cart may greet the next
+     table/guest on this device, even if review is refreshed */
+  clearAllCarts();
   /* prompted flag is set only after a successful submit, so
      refreshing during the modal cannot bypass the review */
   let rating=0;
@@ -5722,8 +5788,17 @@ function mytHour(iso){
     hour:'2-digit',hourCycle:'h23'}).format(new Date(iso));
   return parseInt(h)%24;
 }
+function parseDbTime(iso){
+  if(iso instanceof Date) return iso;
+  let v=String(iso||'').trim();
+  /* naive server timestamps are UTC: without a zone JS would read
+     them as device-local and banners showed UTC time */
+  if(/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(v))
+    v=v.replace(' ','T')+'Z';
+  return new Date(v);
+}
 function fmtMYT(iso){
-  const d=new Date(iso); if(isNaN(d)) return '';
+  const d=parseDbTime(iso); if(isNaN(d)) return '';
   return new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kuala_Lumpur',
     year:'numeric',month:'2-digit',day:'2-digit',
     hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'})
@@ -6564,7 +6639,7 @@ async function refreshAdmin(first,force){
   }
 }
 function fmtTime(iso){
-  const d=new Date(iso); if(isNaN(d)) return '';
+  const d=parseDbTime(iso); if(isNaN(d)) return '';
   const hm=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kuala_Lumpur',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(d);
   const mins=Math.max(0,Math.round((Date.now()-d)/60000));
   return hm+' MYT · '+(mins>=60?Math.floor(mins/60)+'h '+(mins%60)+'m ago 小时前':mins+' min ago 分钟前');
@@ -6582,9 +6657,9 @@ function suspiciousAlerts(){
     const sess=adminTableSession(table);
     const devices=sess?Number(sess.device_count||0):0;
     const reasons=[];
-    if(devices>=3) reasons.push(devices+' devices joined 已加入'+devices+'台设备');
-    if(recent.length>=3) reasons.push(recent.length+' orders in 10 min 10分钟内'+recent.length+'单');
-    if(pending.length>=3) reasons.push(pending.length+' pending 待接单'+pending.length+'单');
+    if(devices>=3) reasons.push(devices+' devices joined. 多台设备已加入。');
+    if(recent.length>=3) reasons.push(recent.length+' orders in 10 min. 短时间内多单。');
+    if(pending.length>=3) reasons.push(pending.length+' pending. 多单待接。');
     const times=recent.map(o=>new Date(o.created_at).getTime()).sort((a,b)=>a-b);
     let rapid=0; for(let i=1;i<times.length;i++) if(times[i]-times[i-1]<60000) rapid++;
     if(rapid) reasons.push('rapid orders 快速连单 ×'+(rapid+1));
@@ -6592,7 +6667,7 @@ function suspiciousAlerts(){
     recent.forEach(o=>{ if(o.device_hash)
       byDev[o.device_hash]=(byDev[o.device_hash]||0)+1; });
     const maxDev=Math.max(0,...Object.values(byDev));
-    if(maxDev>=3) reasons.push('same device '+maxDev+' orders in 10 min 同一设备10分钟'+maxDev+'单');
+    if(maxDev>=3) reasons.push('same device '+maxDev+' orders in 10 min. 同一设备多单。');
     if(reasons.length) out.push({table,reasons,
       sig:table+':'+reasons.join('|')});
   });
@@ -6799,6 +6874,7 @@ function annotateTableSessions(orders){
       o._tableSessionId=key+'#'+seq;
       o._tableSessionDate=group.date;
       o._isAddOn=group.date===today && session.length>0;
+      o._roundNo=session.length+1;
       session.push(o);
     });
     sessions.forEach(sessionOrders=>{
@@ -6840,7 +6916,7 @@ function tableSessionActionsHTML(table,total){
 }
 function orderCardHTML(o,opts){
   opts=opts||{};
-  const merged=!!opts.merged, round=opts.round||1;
+  const merged=!!opts.merged, round=opts.round||o._roundNo||1;
   const nextBtn = {
     pending:'<button class="btn-accept" data-status="cooking" data-id="'+o.id+'">Accept 接单</button>',
     cooking:'<button class="btn-serve" data-status="done" data-id="'+o.id+'">Complete 完成制作</button>',
@@ -7340,7 +7416,8 @@ function kdsCardHTML(o){
     '<small>'+esc(o.table_no)+' 号桌 · #'+esc(shortOrderNo(o))+'</small></div>' +
     '<div class="kds-meta"><span class="kds-status">'+
       (cooking?'Cooking 制作中':'Pending 待接单')+'</span>' +
-    (o._isAddOn?'<br><span class="kds-addon-badge">Add-on 加菜</span>':'') +
+    (o._roundNo>1?'<br><span class="kds-addon-badge">Add-on Round '+o._roundNo+' 加菜第'+o._roundNo+'轮</span>'
+      :'<br><span class="kds-addon-badge">Round 1 第一轮</span>') +
     '<div class="kds-timer '+kdsTimerClass(ms)+'" data-kds-timer="'+esc(o.created_at)+'">'+
       kdsElapsedText(ms)+'</div>' +
     '<div class="kds-clock">'+esc(fmtDateTime(o.created_at).slice(11,16))+' 下单</div></div></div>' +
@@ -9456,8 +9533,8 @@ function bindAdminTab(){
       try{
         const rows=await DB.listOperationLog(50);
         box.innerHTML=rows.length?rows.map(r=>
-          '<div class="rank-row"><span><b>'+esc(r.action)+'</b> · '+
-          '<span style="color:var(--mut)">'+esc(r.role||'')+' · '+
+          '<div class="rank-row"><span><b>'+esc(r.action)+'</b>'+
+          '<span style="color:var(--mut)"> · '+esc(r.role||'')+' · '+
           esc(fmtMYT(r.at||r.created_at))+'</span></span><span>'+
           esc(JSON.stringify(r.detail||{}).slice(0,60))+'</span></div>').join('')
           :'<div style="color:var(--mut)">No log yet 暂无日志</div>';
