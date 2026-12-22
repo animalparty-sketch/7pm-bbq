@@ -275,14 +275,15 @@ box-shadow:var(--shadow);padding:19px;margin-bottom:14px}
 .order-line{display:flex;justify-content:space-between;gap:12px;padding:7px 0;font-size:15.5px;
 font-variant-numeric:tabular-nums}
 .order-line .r{color:var(--warn);font-size:13.5px;font-weight:700}
-.toast{pointer-events:none;position:fixed;left:50%;top:calc(14px + env(safe-area-inset-top));transform:translate(-50%,-24px);opacity:0;z-index:90;
+.toast{pointer-events:none;position:fixed;left:50%;top:calc(84px + env(safe-area-inset-top));transform:translate(-50%,-24px);opacity:0;z-index:90;
 background:#2b2118;color:#fff8ec;padding:13px 22px;border-radius:18px;font-weight:800;font-size:15px;line-height:1.45;
 transition:transform .32s cubic-bezier(.3,1.2,.4,1),opacity .25s;box-shadow:0 14px 32px rgba(0,0,0,.32);
-width:max-content;max-width:min(92vw,520px);text-align:center;white-space:normal;overflow-wrap:anywhere}
+width:max-content;max-width:min(86vw,440px);text-align:center;white-space:normal;overflow-wrap:anywhere}
 .toast.show{transform:translate(-50%,0);opacity:1}
 .offline-indicator{pointer-events:none;position:fixed;left:10px;bottom:calc(10px + env(safe-area-inset-bottom));z-index:95;opacity:.92;display:none;align-items:center;gap:7px;background:#7b1d12;color:#fff8ec;border:1px solid #e8b4a8;border-radius:999px;padding:9px 13px;font-size:13px;font-weight:800;box-shadow:0 10px 26px rgba(0,0,0,.28)}
 .offline-indicator.show{display:flex}.offline-indicator .dot{width:9px;height:9px;border-radius:50%;background:#ffb3a3}
 .offline-indicator.online{background:rgba(29,23,18,.88);border-color:#c9b896;color:#f3e5c3;padding:6px 10px;font-size:11.5px}
+.offline-indicator.online.idle{padding:5px;opacity:.55}.offline-indicator.online.idle .offline-label{display:none}
 .offline-indicator.online .dot{background:#7bc47f}
 @media print{.offline-indicator{display:none!important}}
 body{padding-bottom:54px}
@@ -1395,7 +1396,7 @@ function langTransformText(orig){
      .replace(/\s+/g,' ')
      .replace(/\s*·\s*(·\s*)+/g,' · ')
      .replace(/^\s*[·\-–—]\s*/,'').replace(/\s*[·\-–—]\s*$/,'')
-     .replace(/\(\s*\)/g,'').replace(/\s+([,.!?%:])/g,'$1')
+     .replace(/\(\s*\)/g,'').replace(/\s+([,.!?%:;)]])/g,'$1')
   /* preserve leading/trailing space of inline fragments */
   /* A node fully stripped by language filtering must leave a space,
      otherwise neighbouring inline fragments concatenate
@@ -1403,6 +1404,19 @@ function langTransformText(orig){
   if(!t.trim() && /[\u3400-\u9fffA-Za-z]/.test(orig)) return ' ';
   t=t.replace(/\b(Install App|App|PIN)(\s+\1)+\b/g,'$1')
      .replace(/\bInstall App\s+App\b/g,'Install App');
+  if(uiLang==='en' && hasCJK){
+    /* bilingual tail repeats a token already in the English part:
+       "...change PIN 登录后请在设置里改 PIN" -> "...change PIN PIN",
+       "7-day sessions 每次7天)" -> "7-day sessions 7 )" */
+    t=t.replace(/\s+(PIN|RM)\s*$/,(m,w)=>
+        (t.slice(0,-m.length).includes(w)?'':m))
+       .replace(/\s+(\d+)\s*(?=\))/,(m,n)=>
+        (new RegExp('\\b'+n+'\\b').test(t.slice(0,t.indexOf(m)))?'':m))
+       .replace(/\s+=\s+(PIN|RM|\d+)\s*$/,(m,w)=>
+        (t.slice(0,-m.length).includes(w)?'':m))
+       .replace(/:\s*(\d)/g,': $1')
+       .replace(/\b(Note)\s+(\d+)\s*$/,'$1 (max $2 chars)');
+  }
   /* Stripped other-language text at an edge acted as the separator
      between inline fragments: "Role 角色：" + <b>admin</b> must not
      glue into "Roleadmin", "Paid 已付款 " + "28 单" not "Paid28". */
@@ -1855,8 +1869,10 @@ function updateOfflineIndicator(){
      without having to go offline first */
   el.classList.add('show');
   el.classList.toggle('online',!off&&!q);
-  el.innerHTML='<span class="dot"></span>'+(off?'Offline 离线':'Online 已联网')+
-    ' · Queue 队列 '+q;
+  el.classList.toggle('idle',!off&&!q);
+  el.title=(off?'Offline 离线':'Online 已联网')+' · Queue 队列 '+q;
+  el.innerHTML='<span class="dot"></span><span class="offline-label">'+(off?'Offline 离线':'Online 已联网')+
+    ' · Queue 队列 '+q+'</span>';
 }
 function isNetworkError(e){
   const m=String((e&&e.message)||e||'');
@@ -2071,7 +2087,7 @@ function orderRemarkHTML(chips,text,chipAttr,inputAttr){
   return '<div class="order-remark"><div style="font-weight:700;margin:14px 0 6px">Note 备注</div>'+
     (remarkSettings.mode==='presets'
       ? '<div class="chips">'+remarkChipsHTML(chips||[],chipAttr,'order')+'</div>'
-      : '<input class="remark-input" maxlength="200" placeholder="Note 备注（最多200字）" value="'+esc(text||'')+
+      : '<input class="remark-input" maxlength="200" placeholder="Note (max 200 chars) 备注" value="'+esc(text||'')+
         '" '+inputAttr+'="order">')+'</div>';
 }
 function remarkChipsHTML(selected,attr,id){
@@ -4936,6 +4952,16 @@ async function openQrScanner(){
     '<div class="qr-scanner-frame"></div></div>'+
     '<p class="qr-scanner-status" id="qr-scanner-status">'+
     'Opening camera… 正在打开相机…</p>'+
+    '<div class="qr-staff-unlock" style="margin-top:14px;border-top:1px solid var(--line);padding-top:12px">'+
+    '<button type="button" class="ghost-btn" id="qr-staff-toggle">Camera not working? Ask staff 相机扫不了？找店员解锁</button>'+
+    '<div id="qr-staff-form" style="display:none;margin-top:10px;text-align:left">'+
+    '<label style="font-size:13px;color:var(--mut)">Table 桌号</label>'+
+    '<input id="qr-staff-table" type="number" min="1" max="50" inputmode="numeric" value="'+
+      esc(typeof tableNo!=='undefined'&&tableNo?tableNo:'')+'" style="width:100%;padding:12px;border:1px solid var(--line);border-radius:10px;margin:4px 0 8px">'+
+    '<label style="font-size:13px;color:var(--mut)">Staff PIN 员工密码（店员输入）</label>'+
+    '<input id="qr-staff-pin" type="password" inputmode="numeric" maxlength="8" placeholder="PIN" autocomplete="off" style="width:100%;padding:12px;border:1px solid var(--line);border-radius:10px;margin:4px 0 8px">'+
+    '<button type="button" class="big-btn" id="qr-staff-unlock">Staff unlock 店员解锁</button>'+
+    '<p id="qr-staff-err" style="color:var(--bad);font-size:13px;margin:8px 0 0"></p></div></div>'+
     '<div class="confirm-actions" style="grid-template-columns:1fr">'+
     '<button type="button" class="confirm-back" id="qr-scanner-close">'+
     'Close 关闭</button></div></div>';
@@ -4947,9 +4973,37 @@ async function openQrScanner(){
     if(view) view.style.display='none';
     status.innerHTML='<b>'+esc(msg)+'</b><br>'+
       'Please scan the QR code on your table with your phone Camera app, '+
-      'then tap the link.<br>请用手机相机扫桌上二维码，点开链接点餐。';
+      'then tap the link. Or ask staff to unlock below.<br>请用手机相机扫桌上二维码，点开链接点餐；或请店员在下方解锁。';
   };
   mask.querySelector('#qr-scanner-close').onclick=closeQrScanner;
+  const staffToggle=mask.querySelector('#qr-staff-toggle');
+  if(staffToggle) staffToggle.onclick=()=>{
+    const f=mask.querySelector('#qr-staff-form');
+    f.style.display=f.style.display==='none'?'block':'none';
+    if(f.style.display==='block') mask.querySelector('#qr-staff-pin').focus();
+  };
+  const staffBtn=mask.querySelector('#qr-staff-unlock');
+  if(staffBtn) staffBtn.onclick=async()=>{
+    const table=parseInt(mask.querySelector('#qr-staff-table').value);
+    const pin=mask.querySelector('#qr-staff-pin').value.trim();
+    const err=mask.querySelector('#qr-staff-err');
+    if(!table||table<1||table>(typeof tableCount!=='undefined'?tableCount:50)){
+      err.textContent='Invalid table 无效桌号'; return; }
+    staffBtn.disabled=true;
+    try{
+      const r=await merchantLogin(pin);
+      if(!r||!r.ok||staffRole()==='kitchen'){
+        err.textContent='Wrong staff PIN 员工密码不对'; staffBtn.disabled=false; return; }
+      /* release this device server-side, then drop the merchant
+         session so the customer phone keeps no staff access */
+      try{ await DB.releaseDeviceBlock(table,stableDeviceHash()); }catch(e){}
+      setMerchantToken(''); setStaffRole('admin');
+      try{ sessionStorage.removeItem('qr_admin_ok'); }catch(e){}
+      clearIdleLockByScanner(); unlockRescan(table);
+      closeQrScanner();
+      location.href=location.pathname+'?table='+table+'&t='+Date.now();
+    }catch(e){ err.textContent='Unlock failed 解锁失败，请重试'; staffBtn.disabled=false; }
+  };
   mask.addEventListener('click',e=>{ if(e.target===mask) closeQrScanner(); });
   if(!('BarcodeDetector' in window)){
     fallback('In-page scanning is not supported on this browser. '+
@@ -6349,10 +6403,10 @@ function renderAdmin(){
      (!kitchenMode || (LIVE && !merchantToken()))){
     app.innerHTML = headerHTML('<span class="pill">Merchant 商家后台</span>') + demoBanner() +
       '<main class="no-cart"><div class="pin-wrap card">' +
-      '<div class="dish-mono" style="font-size:40px;color:var(--brass)">7</div><h2>'+
+      '<div class="dish-mono" style="font-size:20px;color:var(--brass);letter-spacing:2px">7PM</div><h2>'+
       (kitchenMode?'Kitchen 后厨':'Merchant 商家后台')+'</h2>' +
       '<p style="color:var(--mut)">Enter PIN 请输入密码（Admin 管理员 / Cashier 收银 / Kitchen 后厨）<br>'+
-      'Change the PIN in Settings after signing in 登录后请在设置里改 PIN</p>' +
+      'Change the PIN in Settings after signing in. 登录后请在设置里修改。</p>' +
       '<input id="pin" type="password" inputmode="numeric" maxlength="8" placeholder="PIN" autocomplete="off">' +
       '<button class="big-btn pin-go-btn" id="pin-go">Enter 进入后台</button>' +
       '<button class="ghost-btn" onclick="location.hash=\'\';location.search=\'\'">Back to customer 返回顾客端</button>' +
@@ -6566,7 +6620,7 @@ function drawAdmin(){
       '<button class="mini-btn" id="offline-sync-now">Sync now 立即同步</button></div>';
   if(!kitchenMode && adminTab==='settings' && storedPinHash()===pinHash(DEFAULT_PIN))
     html += '<div class="table-lock-banner" style="margin-bottom:12px" role="alert">'+
-      '<span><b>Default PIN still in use 仍在使用默认 PIN</b><br>'+
+      '<span><b>Default PIN still in use. 仍在使用默认密码。</b><br>'+
       '<span class="lock-note">Change it in Settings 请在设置里修改，后厨锁也靠它</span></span></div>';
   if(adminTab==='orders'||adminTab==='kitchen') html += suspiciousAlertHTML();
   if(adminTab==='orders') html += adminOrdersHTML();
@@ -8137,7 +8191,7 @@ function adminSettingsHTML(){
     'Role: 角色：<b>'+esc(staffRole())+'</b><br>'+
     (LIVE&&tokExp?'Merchant token expires 商家令牌到期：<b>'+
       esc(fmtDateTime(new Date(tokExp).toISOString()))+'</b> '+
-      '(auto-renews before expiry, 7-day sessions 到期前自动续期，每次7天)<br>'
+      '(auto-renews before expiry; each session lasts seven days. 到期前自动续期。)<br>'
       :LIVE?'Merchant token: sign in again if actions ask for PIN 商家令牌：操作时提示 PIN 就重新登录<br>'
       :'Demo mode 演示模式<br>')+
     'Cloud-synced 云端同步：menu, tables, cooldown/idle, remarks, dashboard, staff PINs 菜单、桌数、冷却、备注、仪表盘、员工密码。<br>'+
@@ -8182,7 +8236,7 @@ function adminSettingsHTML(){
       (deviceIdleMinutes()===n?' selected':'')+'>'+
       (n===0?'Off 关闭':n+' min '+n+' 分钟')+'</option>').join('') +
     '</select></div>' +
-    '<p style="color:var(--mut);font-size:13px;line-height:1.6">If a customer phone sits idle this long with no taps, ordering pauses and they must rescan the table QR in store (in-page scanner) before ordering again. Refreshing or reopening the old link does not unlock. Default 15 min. 顾客手机闲置超过此时长没操作，再下单会暂停，必须在店内重新扫桌上二维码（页内扫码）才能继续；刷新或重开旧链接不能解锁。默认十五分钟。</p>' +
+    '<p style="color:var(--mut);font-size:13px;line-height:1.6">If a customer phone sits idle this long with no taps, ordering pauses and they must rescan the table QR in store (in-page scanner) before ordering again. Refreshing or reopening the old link does not unlock. If the camera fails, staff can unlock on the customer phone with a staff PIN from the scanner popup. Default 15 min. 顾客手机闲置超过此时长没操作，再下单会暂停，必须在店内重新扫桌上二维码（页内扫码）才能继续；刷新或重开旧链接不能解锁。相机扫不了时，店员可在扫码弹窗输入员工密码解锁。默认十五分钟。</p>' +
     '<button class="big-btn" id="s-device-idle-save">Save idle expiry 保存闲置过期</button>' +
     '<div class="field"><label>Order cooldown 下单冷却（同一手机两单最小间隔，服务器强制）</label>' +
     '<select id="s-order-cooldown">' +
@@ -8271,7 +8325,7 @@ function adminSettingsHTML(){
     '</select></div>' +
     '<button type="button" class="big-btn" id="s-alert-test">Test play 试听 + 震动</button></div>' +
     '<div class="card"><h3 style="margin-top:0">Staff roles 员工角色</h3>' +
-    '<p style="color:var(--mut);line-height:1.6;font-size:14px">Admin 管理员：全部。Cashier 收银：订单/后厨/结账/收款，不能改菜单库存设置。Kitchen 后厨：只能看后厨屏接单完成。留空保存 = 删除该角色 PIN。</p>' +
+    '<p style="color:var(--mut);line-height:1.6;font-size:14px">Admin 管理员：全部。Cashier 收银：订单/后厨/结账/收款，不能改菜单库存设置。Kitchen 后厨：只能看后厨屏接单完成。留空保存即删除该角色密码。</p>' +
     '<div class="field"><label>Cashier PIN 收银密码（4–8 位数字）</label>' +
     '<input id="s-cashier-pin" type="password" inputmode="numeric" maxlength="8" placeholder="PIN"></div>' +
     '<button class="big-btn" id="s-cashier-pin-save">Save cashier PIN 保存收银密码</button>' +
@@ -8286,7 +8340,7 @@ function adminSettingsHTML(){
     '<p style="color:var(--mut);line-height:1.6;font-size:14px">每天 <b>Close day 今日结账</b> 时自动下载备份文件 ' +
     '<b>7pm-bbq-backup-YYYY-MM-DD.json</b>（全部菜单含加料/库存/图片、全部订单、结账记录、店铺与小票设置；' +
     '<b>不含 PIN、密钥或密码</b>）。请把文件存到电脑/云盘。换设备或数据丢失时，用 Restore 恢复备份导入即可。' +
-    '<br><b>Backup / Restore 需要结账专用 PIN</b>（结账已解锁期间不用重复输入）。</p>' +
+    '<br><b>Backup and restore need the Closing PIN. 备份与恢复需要结账专用密码。</b></p>' +
     '<div style="display:flex;gap:8px;flex-wrap:wrap">'+backupButtonsHTML()+'</div></div>' +
     '<div class="card" id="closing-pin-settings"><h3 style="margin-top:0">' +
     'Closing PIN 结账专用 PIN</h3>' +
