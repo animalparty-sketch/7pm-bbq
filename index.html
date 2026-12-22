@@ -280,24 +280,6 @@ background:#2b2118;color:#fff8ec;padding:13px 22px;border-radius:999px;font-weig
 transition:transform .32s cubic-bezier(.3,1.2,.4,1);box-shadow:0 14px 32px rgba(0,0,0,.32);
 max-width:92vw;text-align:center;white-space:nowrap}
 .toast.show{transform:translate(-50%,0)}
-/* PWA install banner */
-.install-bar{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));
-z-index:85;max-width:536px;margin:0 auto;display:flex;align-items:center;gap:10px;
-background:linear-gradient(135deg,#241812,#1c130e);color:#fff8ec;border:1px solid #6b4d1f;
-border-radius:18px;padding:12px 14px;box-shadow:0 18px 44px -12px rgba(20,12,4,.65);
-transform:translateY(140%);transition:transform .38s cubic-bezier(.3,1.15,.4,1)}
-.install-bar.show{transform:translateY(0)}
-.install-bar.ib-customer{bottom:calc(96px + env(safe-area-inset-bottom))}
-.install-bar img{width:40px;height:40px;border-radius:11px;flex:0 0 auto}
-.install-bar .ib-text{flex:1;min-width:0;line-height:1.35}
-.install-bar .ib-text b{font-size:14px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.install-bar .ib-text span{font-size:11px;color:#e8cf9f;display:block;line-height:1.35}
-.install-bar .ib-go{flex:0 0 auto;background:linear-gradient(145deg,#f0a51c,#d98a08);color:#241505;
-font-weight:900;font-size:13.5px;border-radius:999px;padding:10px 14px;min-height:44px;white-space:nowrap}
-.install-bar .ib-x{flex:0 0 auto;color:#cbba97;width:44px;height:44px;font-size:22px;line-height:1}
-body.install-open{padding-bottom:104px}
-body.install-open .install-bar{pointer-events:none}
-body.install-open .install-bar button{pointer-events:auto}
 .dish .pic{position:relative;border:0;padding:0;cursor:default}
 .dish .pic.has-photo{cursor:zoom-in}
 .order-meta-line{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:10px;color:var(--mut);font-size:13.5px;font-weight:650}
@@ -339,8 +321,6 @@ body.install-open .install-bar button{pointer-events:auto}
  table.menu-tbl .switch i:before{width:16px;height:16px}
  table.menu-tbl .switch input:checked+i:before{left:17px}
  table.menu-tbl .stock-badge{white-space:normal;line-height:1.35;padding:3px 7px}
- .install-bar{left:8px;right:8px;padding:9px 10px;gap:8px}
- .install-bar img{width:34px;height:34px}
 }
 /* skeleton + empty */
 .skel{border-radius:var(--radius);background:linear-gradient(100deg,#f6ecda 40%,#fdf8ee 55%,#f6ecda 70%);
@@ -406,7 +386,6 @@ box-shadow:var(--shadow)}
 .pin-wrap{max-width:360px;margin:56px auto;text-align:center;padding:30px 26px}
 .pin-wrap .pin-go-btn{background:#1d1712;color:#e8d9b8}
 .pin-wrap .ghost-btn{background:#fff;color:var(--ink)}
-.install-bar .ib-go{color:#241505}
 .pin-wrap input{text-align:center;font-size:28px;letter-spacing:10px;padding:15px;width:100%;
 border:2px solid var(--line);border-radius:16px;background:#fff;font-weight:800}
 h3{letter-spacing:.4px}
@@ -6373,8 +6352,6 @@ function ensureBackToTop(){
     btn._onScroll=onScroll;
   }
   btn.classList.toggle('show',window.scrollY>500);
-  btn.style.bottom=document.querySelector('.install-bar')
-    ? 'calc(96px + env(safe-area-inset-bottom))' : '';
 }
 function drawAdmin(){
   const main = document.getElementById('admin-main');
@@ -7841,10 +7818,12 @@ function adminSettingsHTML(){
     '<p style="color:var(--mut);line-height:1.7;font-size:14px;margin:6px 0">' +
     'Merchant 商家: <b>' + esc(baseUrl + '?app=merchant') + '</b><br>' +
     'Kitchen 后厨: <b>' + esc(baseUrl + '?app=kitchen') + '</b><br>' +
-    'Open the link on your phone and tap Install App to add it to the home screen. ' +
-    '用手机浏览器打开链接，点底部「安装」即可装成独立应用。<br>' +
+    'Customers are never prompted to install. Staff can install from here only. ' +
+    '顾客不会被提示安装；员工需要时只在这里安装。<br>' +
     'Kitchen opens locked; exiting asks for the Admin PIN. ' +
-    '后厨打开就是锁定后厨屏，退出需要管理员密码。</p></div>' +
+    '后厨打开就是锁定后厨屏，退出需要管理员密码。</p>' +
+    '<button class="big-btn" id="s-install-app">Install App 安装应用</button>' +
+    '<p id="s-install-hint" style="color:var(--mut);font-size:13px;line-height:1.6;margin:8px 0 0"></p></div>' +
     '<div class="card"><h3 style="margin-top:0">Shop settings 店铺设置</h3>' +
     '<div class="field"><label>Shop name 店名</label><input id="s-shop" value="'+esc(CFG.shopName)+'"></div>' +
     '<button class="big-btn" id="s-shop-save">Save shop name 保存店名</button>' +
@@ -8867,6 +8846,22 @@ function bindAdminTab(){
         drawAdmin();
       }catch(e){ toast(e.message||'保存失败'); btn.disabled=false; }
     };
+    const installBtn=document.getElementById('s-install-app');
+    if(installBtn) installBtn.onclick=async ()=>{
+      const hint=document.getElementById('s-install-hint');
+      const setHint=t=>{ if(hint) hint.textContent=t; };
+      if(matchMedia('(display-mode: standalone)').matches ||
+         navigator.standalone===true){
+        setHint('Already installed 已安装到主屏幕'); return;
+      }
+      let r='manual';
+      if(window.qrInstallApp) r=await window.qrInstallApp();
+      if(r==='accepted') setHint('Installed 已安装');
+      else if(r==='dismissed') setHint('Install cancelled 已取消安装');
+      else setHint(/iphone|ipad/i.test(navigator.userAgent)
+        ? 'Tap Share, then "Add to Home Screen" 点分享→添加到主屏幕'
+        : 'Browser menu ⋮ → "Add to Home screen" 浏览器菜单→添加到主屏幕');
+    };
     document.getElementById('s-shop-save').onclick=()=>{
       const v=document.getElementById('s-shop').value.trim();
       if(!v){ toast('店名不能为空'); return; }
@@ -9117,65 +9112,30 @@ async function boot(){
 }
 boot();
 
-/* ================= PWA: install banner + service worker ================= */
+/* ================= PWA: no install prompts + service worker =================
+   Customers (and staff) are never shown an install banner. The browser's
+   own install prompt is suppressed; staff can install only from
+   Merchant Settings > Apps via window.qrInstallApp(). */
 (function(){
   const entry = window.QR_APP_ENTRY || 'customer';
-  const names = {customer:'7PM BBQ Order', merchant:'7PM Merchant 商家',
-                 kitchen:'7PM Kitchen 后厨'};
-  const standalone = matchMedia('(display-mode: standalone)').matches ||
-                     navigator.standalone === true;
-  const dismissKey = 'qr_install_dismiss_' + entry;
-  let dismissed = 0;
-  try{ dismissed = +localStorage.getItem(dismissKey) || 0; }catch(e){}
-  const snoozed = Date.now() - dismissed < 30*24*3600*1000;
-  let deferred = null, bar = null;
-  function hide(remember){
-    document.body.classList.remove('install-open');
-    if(bar) bar.classList.remove('show');
-    if(remember){ try{ localStorage.setItem(dismissKey, String(Date.now())); }catch(e){} }
-  }
-  function show(){
-    if(standalone || snoozed || bar) return;
-    bar = document.createElement('div');
-    bar.className = 'install-bar' + (entry==='customer' ? ' ib-customer' : ''); bar.id = 'install-bar';
-    bar.setAttribute('role','dialog');
-    bar.setAttribute('aria-label','Install app 安装应用');
-    bar.innerHTML =
-      '<img src="icons/' + entry + '-192.png" alt="">' +
-      '<div class="ib-text"><b>' + names[entry] + '</b>' +
-      '<span>Add to home screen 添加到主屏幕</span></div>' +
-      '<button type="button" class="ib-go" id="install-go" aria-label="Install App 安装">Install App 安装</button>' +
-      '<button type="button" class="ib-x" id="install-x" aria-label="Dismiss 关闭">×</button>';
-    document.body.appendChild(bar);
-    requestAnimationFrame(()=>requestAnimationFrame(()=>{ bar.classList.add('show'); document.body.classList.add('install-open'); }));
-    bar.querySelector('#install-x').onclick = ()=>hide(true);
-    bar.querySelector('#install-go').onclick = async ()=>{
-      if(deferred){
-        deferred.prompt();
-        try{ const r = await deferred.userChoice;
-             if(r && r.outcome === 'accepted') hide(true); else hide(true);
-        }catch(e){ hide(true); }
-        deferred = null;
-      }else{
-        /* iOS Safari / no prompt event: manual instructions */
-        const t = bar.querySelector('.ib-text span');
-        t.textContent = /iphone|ipad/i.test(navigator.userAgent)
-          ? 'Tap Share, then "Add to Home Screen" 点分享→添加到主屏幕'
-          : 'Browser menu ⋮ → "Add to Home screen" 浏览器菜单→添加到主屏幕';
-      }
-    };
-  }
+  let deferred = null;
+  document.body.classList.remove('install-open');
+  const oldBar=document.getElementById('install-bar');
+  if(oldBar) oldBar.remove();
   window.addEventListener('beforeinstallprompt', e=>{
-    e.preventDefault(); deferred = e;
-    setTimeout(show, entry === 'customer' ? 2500 : 600);
+    e.preventDefault();
+    deferred = entry === 'customer' ? null : e;
   });
-  window.addEventListener('appinstalled', ()=>hide(true));
-  /* Merchant/kitchen devices: show even without the prompt event (manual hint).
-     Customer QR scans stay clean unless the browser offers install / iOS. */
-  if(entry !== 'customer') setTimeout(show, 1500);
-  else if(/iphone|ipad/i.test(navigator.userAgent) && !standalone)
-    setTimeout(show, 4000);
-
+  window.addEventListener('appinstalled', ()=>{ deferred = null; });
+  window.qrInstallApp = async ()=>{
+    if(!deferred) return 'manual';
+    const promptEvent = deferred; deferred = null;
+    promptEvent.prompt();
+    try{
+      const r = await promptEvent.userChoice;
+      return r && r.outcome === 'accepted' ? 'accepted' : 'dismissed';
+    }catch(e){ return 'manual'; }
+  };
   if('serviceWorker' in navigator &&
      (location.protocol === 'https:' || location.hostname === 'localhost' ||
       location.hostname === '127.0.0.1')){
