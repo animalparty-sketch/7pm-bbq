@@ -4987,3 +4987,41 @@ begin
 end $$;
 grant execute on function public.merchant_cancel_order(text,uuid)
   to anon, authenticated;
+
+-- Rescan clears cooldown (2026-12-22): a fresh in-store rescan of
+-- the table QR (scanner button or fresh scan arrival, carrying a
+-- fresh scan timestamp) clears this device's paid/release cooldown
+-- for that table so people still in the shop can keep ordering.
+-- Remote refresh never calls this. Merchant-cancel blocks are NOT
+-- cleared (a rejected malicious order must not rescan back in);
+-- those end by cooldown expiry, merchant release, or whitelist.
+-- Note: the timestamp is client-supplied and the static QR link is
+-- identical to a saved link, so this is a presence signal, not
+-- cryptographic proof -- same limitation as rescan session unlock.
+create or replace function public.clear_device_block_on_scan(
+  p_table_no text, p_device_hash text, p_scan_ts bigint)
+returns boolean language plpgsql security definer
+set search_path = public as $$
+declare v_deleted int;
+begin
+  if p_table_no is null or p_table_no !~ '^[1-9][0-9]*$'
+     or p_table_no::int > least(50,greatest(1,coalesce(
+          (select (value->>'count')::int from public.shop_settings
+           where key = 'table_count'),14)))
+     or p_device_hash is null or length(p_device_hash) < 8
+     or p_scan_ts is null
+     or abs(extract(epoch from now()) * 1000 - p_scan_ts) > 600000 then
+    return false;
+  end if;
+  perform pg_advisory_xact_lock(
+    hashtext('table-session:' || p_table_no));
+  delete from public.blocked_devices
+  where table_no = p_table_no
+    and device_hash = p_device_hash
+    and reason <> 'merchant_cancel';
+  get diagnostics v_deleted = row_count;
+  return v_deleted > 0;
+end $$;
+grant execute on function
+  public.clear_device_block_on_scan(text, text, bigint)
+  to anon, authenticated;

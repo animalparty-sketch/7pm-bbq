@@ -1400,7 +1400,7 @@ function customerErrorText(e){
     const dish=(msg.split('SOLD_OUT:')[1]||'').split('|')[0].trim();
     return 'Sold out 售罄'+(dish?'：'+dish:'');
   }
-  if(msg.includes('DEVICE_BLOCKED')) return 'This device cannot start a new table during cooldown 本机冷却期内不能开新桌，请等下一桌开桌后扫码加入或找店员解除';
+  if(msg.includes('DEVICE_BLOCKED')) return 'This device is in cooldown — rescan the table QR in store to order again, or ask staff 本机冷却中，请在店内重新扫桌上二维码点餐，或找店员解除';
   if(msg.includes('SESSION_ENDED')) return 'Session ended 本桌已结束，请重新扫桌上二维码';
   if(msg.includes('TABLE_IN_USE')) return 'Table in use 本桌使用中，请找店员';
   if(msg.includes('EMPTY_ORDER')) return 'Empty order 空订单';
@@ -2040,7 +2040,8 @@ function freshScanTimestamp(params){
 }
 function unlockRescan(table){
   const map=rescanRequiredMap(), r=map[String(table)];
-  if(r && r.token===deviceToken()) rotateDeviceToken();
+  if(!r) return; /* 普通扫码进入：保留购物车/进行中订单 pill */
+  if(r.token===deviceToken()) rotateDeviceToken();
   clearRescanRequired(table);
   try{ localStorage.removeItem('qr_tracked_orders_'+table);
     localStorage.removeItem('qr_last_order_'+table);
@@ -2062,6 +2063,7 @@ function handleScanArrival(){
     if(!ts && navigationType()==='reload') return false;
     window.__qrScanArrival=String(table);
     window.__qrScanArrivalAt=Date.now();
+    window.__qrScanTs=ts||Date.now();
     window.__qrScanHandled=false;
     unlockRescan(table);
     return true;
@@ -2082,7 +2084,8 @@ function recoverScanArrival(){
       !!document.getElementById('thankyou-card') ||
       /* 扫同链接只唤起标签页：页面曾切到后台（去扫码）再回来，
          且正处于结束/待重扫状态，按扫码到达恢复。真正的防护
-         是服务端令牌撤销+设备冷却，轮换令牌后冷却仍挡下单。 */
+         是服务端令牌撤销+设备冷却；扫码到达会清付款/释放冷却
+         （商家取消封锁不清除，见 clearDeviceBlockOnScan）。 */
       (window.__qrHiddenAt && Date.now()-window.__qrHiddenAt>=2000 &&
        (!!rescanRequired(table) ||
         (typeof tableSessionStatus!=='undefined' && tableSessionStatus &&
@@ -2093,6 +2096,7 @@ function recoverScanArrival(){
     scanRecoveryBusy=true;
     window.__qrScanArrival=String(table);
     window.__qrScanArrivalAt=Date.now();
+    window.__qrScanTs=Date.now();
     window.__qrScanHandled=false;
     unlockRescan(table);
     Promise.resolve(renderCustomer())
@@ -2155,6 +2159,19 @@ function demoUnblockDevice(table,hash){
   const map=demoBlockedDevices();
   if(map[String(table)]){ delete map[String(table)][String(hash)];
     LS.set('qr_blocked_devices',map); }
+}
+/* 店内重新扫桌码 = 人在店里：清本桌付款/释放冷却，可继续点单。
+   商家取消的封锁不清除（防恶意单被拒后扫码立刻重下），
+   只能等冷却结束、商家解除或白名单。刷新不走这里。 */
+function demoClearDeviceBlockOnScan(table,hash){
+  const map=demoBlockedDevices(), key=String(table||'');
+  const row=(map[key]||{})[String(hash||'')];
+  if(!row) return false;
+  const reason=(row&&typeof row==='object')?row.reason:'paid_or_release';
+  if(reason==='merchant_cancel') return false;
+  delete map[key][String(hash)];
+  LS.set('qr_blocked_devices',map);
+  return true;
 }
 function demoBlockedDevices(){
   const v=LS.get('qr_blocked_devices',{});
@@ -2469,6 +2486,16 @@ const DB = {
     if(error) throw error;
     return data || {table_no:String(table||''),active:false,mine:false,
       joined:false,join_open:false,join_window_until:null,can_order:true};
+  },
+  async clearDeviceBlockOnScan(table,scanTs){
+    const hash=stableDeviceHash();
+    if(!LIVE) return demoClearDeviceBlockOnScan(table,hash);
+    const ts=Number(scanTs)||Date.now();
+    const {data,error}=await sb.rpc('clear_device_block_on_scan',
+      {p_table_no:String(table||''),p_device_hash:hash,
+       p_scan_ts:ts<1e12?ts*1000:ts});
+    if(error) throw error;
+    return data===true;
   },
   async reopenTableJoinWindow(table){
     const token=deviceToken();
@@ -3570,8 +3597,8 @@ function deviceBlockedBannerHTML(){
   return '<div class="table-lock-banner" id="table-device-blocked-banner" role="alert">'+
     '<span><b>Device blocked 本机暂时不能开新桌</b><br>'+
     '<span class="lock-note">'+deviceCooldownMinutes()+' min after paid/release 付款/释放后'+deviceCooldownMinutes()+'分钟'+
-    esc(when)+' · Rescan to join the next party, or ask staff '+
-    '下一桌开桌后扫码加入，或找店员解除</span></span></div>';
+    esc(when)+' · Rescan the table QR in store to order again, or ask staff '+
+    '在店内重新扫桌上二维码即可再点，或找店员解除</span></span></div>';
 }
 function sessionEndedBannerHTML(){
   return '<div class="table-lock-banner" id="table-ended-banner" role="alert">'+
@@ -3678,18 +3705,26 @@ async function refreshTableSessionStatus(redraw){
   const before=JSON.stringify(tableSessionStatus);
   try{ tableSessionStatus=await DB.getTableSessionStatus(tableNo); }
   catch(e){ /* UI fail-open; place_order RPC is authoritative */ return tableSessionStatus; }
-  /* 扫码到达只认首查（2 分钟内）：首查 ended 说明付款时没开
-     页面、这次扫码就是重新扫码，轮换解锁（冷却仍挡开新桌）；
-     首查未结束说明扫码已正常进入，清掉标记，之后再结束
-     (如快速付款/商家释放)不能靠旧扫码标记自动解锁。 */
+  /* 扫码到达只认首查（2 分钟内）：人在店里重新扫桌码，清本桌
+     付款/释放冷却直接继续点单（商家取消封锁不清）；首查 ended
+     说明付款时没开页面、这次扫码就是重新扫码，轮换解锁。
+     标记用完即清，之后再结束(如快速付款/商家释放)不能靠旧
+     扫码标记自动解锁；远程刷新不产生扫码标记，不清冷却。 */
   const scanFresh = window.__qrScanArrival===String(tableNo) &&
     !window.__qrScanHandled &&
     Date.now()-(window.__qrScanArrivalAt||0)<2*60*1000;
-  if(tableSessionStatus.ended && scanFresh){
+  if(scanFresh){
     window.__qrScanHandled=true;
     window.__qrScanArrival=null;
-    rotateDeviceToken(); clearRescanRequired(tableNo);
-    return refreshTableSessionStatus(redraw);
+    let cleared=false;
+    try{ cleared=await DB.clearDeviceBlockOnScan(tableNo,
+      window.__qrScanTs); }catch(e){ /* RPC 未部署时保持原冷却 */ }
+    if(tableSessionStatus.ended){
+      rotateDeviceToken(); clearRescanRequired(tableNo);
+      return refreshTableSessionStatus(redraw);
+    }
+    if(cleared && tableSessionStatus.device_blocked)
+      return refreshTableSessionStatus(redraw);
   }
   window.__qrScanArrival=null;
   if(tableSessionStatus.ended)
@@ -4004,6 +4039,15 @@ async function refreshActiveOrderPill(){
       refreshTableSessionStatus(false)]);
     if(seq!==activeOrderRefreshSeq || table!==tableNo ||
        !document.getElementById('active-order-slot')) return;
+    /* 在菜单页时本桌付款结束：和状态页一样强制弹评价，
+       提交/关闭后进感谢页清会话（maybeReviewPrompt 同规则：
+       done+paid、会话已结束/设备冷却、无未结订单、每单一次）。 */
+    const paidDone=fetched
+      .filter(o=>o.status==='done' && isPaid(o) &&
+        String(o.table_no)===String(table))
+      .sort((a,b)=>new Date(b.created_at)-new Date(a.created_at))[0];
+    if(paidDone) maybeReviewPrompt(paidDone,fetched);
+    if(reviewPromptOpen) return;
     const now=Date.now();
     const byId=new Map(fetched.map(o=>[String(o.id),o]));
     const paidSeen=markPaidSeen(table,fetched,now);
@@ -4415,7 +4459,7 @@ async function submitOrderOnce(){
   if(tableOrderingBlocked(table)){
     drawTableLockBanner(); drawMenu(); drawCartBar(); drawDrawer();
     toast(tableDeviceBlocked(table)
-      ? '本机冷却期内不能开新桌，请等下一桌开桌后扫码加入或找店员解除'
+      ? '本机冷却中，请在店内重新扫桌上二维码点餐，或找店员解除'
       : tableSessionEnded(table)
       ? 'Session ended 本桌已结束，请重新扫桌上二维码'
       : 'Table in use 本桌使用中，请找店员'); return;
@@ -4454,7 +4498,7 @@ async function submitOrderOnce(){
     if(msg.includes('DEVICE_BLOCKED')){
       await refreshTableSessionStatus(false);
       drawTableLockBanner(); drawMenu(); drawCartBar(); drawDrawer();
-      toast('本机冷却期内不能开新桌，请等下一桌开桌后扫码加入或找店员解除');
+      toast('本机冷却中，请在店内重新扫桌上二维码点餐，或找店员解除');
     }else if(msg.includes('SESSION_ENDED')){
       markRescanRequired(table,null);
       await refreshTableSessionStatus(false);
@@ -4539,7 +4583,7 @@ function finishPaidSession(table){
   if(scanBtn) scanBtn.onclick=openQrScanner;
 }
 /* 感谢页扫码：相机 BarcodeDetector 扫桌上二维码，解析 table 后带
-   时间戳跳转（触发重扫解锁；设备冷却仍由服务器判定）。
+   时间戳跳转（触发重扫解锁并清付款/释放冷却；商家取消封锁不清）。
    无 BarcodeDetector/相机被拒时给系统相机扫码指引，不开放手填桌号。 */
 let qrScannerStream=null, qrScannerTimer=null, qrScannerBusy=false;
 function parseTableQrUrl(text){
@@ -6309,9 +6353,6 @@ function orderCardHTML(o,opts){
             '">Modify 修改订单</button>' : '')+
         '<button class="btn-cancel" data-status="cancelled" data-id="'+
         o.id+'">Cancel order 取消订单</button>'+
-        (o.device_hash
-          ? '<button type="button" class="btn-whitelist" data-whitelist-device="'+
-            esc(o.device_hash)+'">Whitelist 白名单</button>' : '')+
         '</div>' : '') +
     '</div>';
 }
@@ -7505,11 +7546,11 @@ function adminSettingsHTML(){
       (deviceCooldownMinutes()===n?' selected':'')+'>'+
       (n===0?'Off 关闭（0 分钟）':n+' min '+n+' 分钟')+'</option>').join('') +
     '</select></div>' +
-    '<p style="color:var(--mut);font-size:13px;line-height:1.6">After paid/release, the same phone cannot start a new order at this table during cooldown. It may join if another device opens a new session, or merchant releases it below. 付款/释放后同一台手机冷却期内不能在本桌开新单；下一桌他人开桌后可扫码加入，商家也可在下方解除。</p>' +
+    '<p style="color:var(--mut);font-size:13px;line-height:1.6">After paid/release, the same phone is in cooldown at this table — rescanning the table QR in store clears it so they can order again; remote refresh does not. Merchant-cancelled blocks are not cleared by rescanning. Merchant can also release below. 付款/释放后同一台手机本桌冷却中；在店内重新扫桌上二维码即可清除继续点单，远程刷新不清；商家取消的封锁扫码不清。商家也可在下方解除。</p>' +
     '<button class="big-btn" id="s-device-cooldown-save">Save cooldown 保存冷却时间</button>' +
     '<h3>Blocked devices 被限制设备</h3><div id="blocked-list">Loading…</div>' +
     '<h3>Whitelisted devices 设备白名单</h3>' +
-    '<p style="color:var(--mut);font-size:13px;line-height:1.6">Whitelisted phones skip device cooldown. Add from an order card Whitelist button. 白名单手机免设备冷却；在订单卡点 Whitelist 添加。</p>' +
+    '<p style="color:var(--mut);font-size:13px;line-height:1.6">Whitelisted phones skip device cooldown. Add from the blocked devices list above. 白名单手机免设备冷却；在上方被限制设备列表点 Whitelist 添加。</p>' +
     '<div id="whitelist-list">Loading…</div></div>' +
     '<div class="card"><h3 style="margin-top:0">Receipt printing 小票打印</h3>' +
     '<p style="color:var(--mut);line-height:1.6;font-size:14px">每单打两张：<b>商家联</b>（厨房看菜）+ <b>客户联</b>（给顾客）。' +
@@ -7910,14 +7951,22 @@ function bindAdminTab(){
         '<div class="rank-row"><span><b>Table '+esc(b.table_no)+' · '+esc(b.table_no)+' 号桌</b> · '+
         esc(String(b.device_hash||'').slice(0,8))+'<br><small>'+esc(reasonText(b.reason))+
         ' · Until 至 '+esc(fmtTime(b.blocked_until))+'</small></span>'+
+        '<span><button type="button" class="mini-btn" data-whitelist-device="'+esc(b.device_hash)+
+        '">Whitelist 白名单</button> '+
         '<button type="button" class="mini-btn" data-release-device-block="'+esc(b.table_no)+
-        '" data-device-hash="'+esc(b.device_hash)+'">Release 解除</button></div>').join('')
+        '" data-device-hash="'+esc(b.device_hash)+'">Release 解除</button></span></div>').join('')
         :'<div class="empty">No blocked devices 暂无被限制设备</div>';
       blBox.querySelectorAll('[data-release-device-block]').forEach(b=>b.onclick=async()=>{
         if(!await confirmDialog('Release device? 解除设备限制？','Table '+b.dataset.releaseDeviceBlock+' · This device can order again.\n解除后这台手机可重新下单。','Release 解除',false)) return;
         b.disabled=true;
         try{ await DB.releaseDeviceBlock(b.dataset.releaseDeviceBlock,b.dataset.deviceHash);
           toast('Device released 已解除'); drawAdmin(); }
+        catch(e){ toast(e.message); }});
+      blBox.querySelectorAll('[data-whitelist-device]').forEach(b=>b.onclick=async()=>{
+        if(!await confirmDialog('Whitelist device? 加入白名单？','This phone skips device cooldown.\n这台手机免设备冷却。','Whitelist 加入',false)) return;
+        b.disabled=true;
+        try{ await DB.whitelistDevice(b.dataset.whitelistDevice,'');
+          toast('Whitelisted 已加入白名单'); drawAdmin(); }
         catch(e){ toast(e.message); }});
     }).catch(()=>{ blBox.innerHTML='<div class="empty">Failed to load 加载失败</div>'; });
   }
