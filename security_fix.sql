@@ -3717,3 +3717,203 @@ revoke all on function public.submit_review(uuid,text,text,integer,text)
   from public;
 grant execute on function public.submit_review(uuid,text,text,integer,text)
   to anon, authenticated;
+
+-- Round 9 order cooldown setting (2026-12-22):
+-- Merchant-adjustable per-device minimum interval between new
+-- orders (0/10/30/60s, default 30s), enforced in place_order.
+-- Round 9 test: two orders 24s apart were both accepted under
+-- the old hard-coded 10s limit while the setting said 30s.
+create or replace function public.merchant_save_order_cooldown(
+  p_merchant_token text, p_seconds int)
+returns int language plpgsql security definer set search_path = public as $$
+declare v_n int := case when p_seconds in (0,10,30,60)
+                         then p_seconds else 30 end;
+begin
+  if public.merchant_role(p_merchant_token) is distinct from 'admin' then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  insert into public.shop_settings(key, value)
+  values ('order_cooldown_seconds', jsonb_build_object('seconds', v_n))
+  on conflict (key) do update set value = excluded.value,
+    updated_at = now();
+  perform public.log_operation(p_merchant_token, 'order_cooldown',
+    jsonb_build_object('seconds', v_n));
+  return v_n;
+end $$;
+grant execute on function public.merchant_save_order_cooldown(text,int)
+  to anon, authenticated;
+create or replace function public.public_shop_settings()
+returns jsonb language sql security definer set search_path = public as $$
+  select jsonb_build_object(
+    'remark_presets',
+      (select value from public.shop_settings where key = 'remark_presets'),
+    'table_count',
+      (select value from public.shop_settings where key = 'table_count'),
+    'low_stock_threshold',
+      (select value from public.shop_settings
+       where key = 'low_stock_threshold'),
+    'device_cooldown_minutes',
+      (select value from public.shop_settings
+       where key = 'device_cooldown_minutes'),
+    'device_idle_minutes',
+      (select value from public.shop_settings
+       where key = 'device_idle_minutes'),
+    'order_cooldown_seconds',
+      (select value from public.shop_settings
+       where key = 'order_cooldown_seconds'))
+$$;
+grant execute on function public.public_shop_settings()
+  to anon, authenticated;
+drop function if exists public.place_order(text,numeric,jsonb,text,uuid,text);
+create or replace function public.place_order(
+  p_table_no text, p_total numeric, p_items jsonb, p_session_token text,
+  p_order_id uuid default null, p_device_hash text default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare r record; v_menu public.menu_items; v_order public.orders;
+  s public.table_sessions; v_items jsonb; v_total numeric;
+  v_hash text; v_blocked_until timestamptz; v_joinable boolean;
+  v_pending int; v_cool int;
+begin
+  if p_table_no is null or p_table_no !~ '^[1-9][0-9]*$'
+     or p_table_no::int > least(50,greatest(1,coalesce(
+          (select (value->>'count')::int from public.shop_settings
+           where key = 'table_count'),14)))
+     or p_session_token is null or length(p_session_token) < 16 then
+    raise exception 'TABLE_IN_USE';
+  end if;
+  v_hash := coalesce(nullif(btrim(p_device_hash), ''),
+    left(encode(sha256(convert_to(p_session_token,'UTF8')),'hex'),16));
+  perform pg_advisory_xact_lock(hashtext('table-session:' || p_table_no));
+  -- Serialize same device (any table) and same order id (any
+  -- table/device) so rate checks and idempotent replay cannot race.
+  perform pg_advisory_xact_lock(hashtext('place-order-device:' || v_hash));
+  if p_order_id is not null then
+    perform pg_advisory_xact_lock(
+      hashtext('place-order-id:' || p_order_id::text));
+  end if;
+  if p_order_id is not null then
+    select * into v_order from public.orders where id = p_order_id for update;
+    if found then
+      if v_order.session_token is distinct from p_session_token then
+        raise exception 'TABLE_IN_USE';
+      end if;
+      return to_jsonb(v_order) - 'session_token';
+    end if;
+  end if;
+
+  -- API abuse rate limit (new orders only; idempotent replay above
+  -- already returned, so offline-queue retries are never limited):
+  -- max 3 pending orders per device, 1 new order per
+  -- order_cooldown_seconds (merchant setting, default 30s) per
+  -- device, max 15 pending orders per table. Rotating device_hash
+  -- evades the device rules but not the table cap or merchant
+  -- acceptance; tablemates ordering at once are unaffected.
+  select count(*) into v_pending from public.orders
+  where device_hash = v_hash and status = 'pending';
+  if v_pending >= 3 then
+    raise exception 'RATE_LIMIT_PENDING';
+  end if;
+  v_cool := coalesce((select (value->>'seconds')::int
+                      from public.shop_settings
+                      where key = 'order_cooldown_seconds'), 30);
+  if v_cool not in (0,10,30,60) then v_cool := 30; end if;
+  if v_cool > 0 and exists (select 1 from public.orders
+             where device_hash = v_hash
+               and status <> 'cancelled'
+               and created_at > now() - make_interval(secs => v_cool)) then
+    raise exception 'RATE_LIMIT_TOO_FAST';
+  end if;
+  select count(*) into v_pending from public.orders
+  where table_no = p_table_no and status = 'pending';
+  if v_pending >= 15 then
+    raise exception 'RATE_LIMIT_TABLE';
+  end if;
+  v_blocked_until := public.device_blocked_until(p_table_no, v_hash);
+  if public.table_session_is_active(p_table_no) then
+    select * into s from public.table_sessions
+    where table_no = p_table_no for update;
+    if s.owner_token = p_session_token
+       or coalesce(s.authorized_tokens,'[]'::jsonb)
+          @> jsonb_build_array(p_session_token) then
+      if v_blocked_until is not null then
+        raise exception 'DEVICE_BLOCKED';
+      end if;
+      update public.table_sessions set last_order_at = now(),
+        expires_at = now() + interval '6 hours' where table_no = p_table_no;
+    elsif public.table_token_revoked(p_table_no, p_session_token) then
+      raise exception 'SESSION_ENDED';
+    elsif s.join_window_until is not null and s.join_window_until > now() then
+      v_joinable := s.owner_device_hash is not null
+                    and s.owner_device_hash <> v_hash;
+      if v_blocked_until is not null and not v_joinable then
+        raise exception 'DEVICE_BLOCKED';
+      end if;
+      delete from public.blocked_devices
+      where table_no = p_table_no and device_hash = v_hash;
+      update public.table_sessions
+      set authorized_tokens = coalesce(authorized_tokens,'[]'::jsonb)
+                              || jsonb_build_array(p_session_token),
+          last_order_at = now(), expires_at = now() + interval '6 hours'
+      where table_no = p_table_no;
+    elsif v_blocked_until is not null then
+      raise exception 'DEVICE_BLOCKED';
+    else
+      raise exception 'TABLE_IN_USE';
+    end if;
+  elsif public.table_token_revoked(p_table_no, p_session_token) then
+    raise exception 'SESSION_ENDED';
+  elsif v_blocked_until is not null then
+    raise exception 'DEVICE_BLOCKED';
+  else
+    insert into public.table_sessions
+      (table_no,owner_token,owner_device_hash,authorized_tokens,
+       join_window_until,started_at,last_order_at,expires_at,released_at)
+    values (p_table_no,p_session_token,v_hash,
+            jsonb_build_array(p_session_token),
+            now() + interval '5 minutes',now(),now(),
+            now() + interval '6 hours',null)
+    on conflict (table_no) do update set
+      owner_token = excluded.owner_token,
+      owner_device_hash = excluded.owner_device_hash,
+      authorized_tokens = excluded.authorized_tokens,
+      join_window_until = excluded.join_window_until,
+      started_at = excluded.started_at,
+      last_order_at = excluded.last_order_at,
+      expires_at = excluded.expires_at, released_at = null;
+  end if;
+  v_items := public.priced_order_items(p_items, true);
+  if exists (select 1 from jsonb_array_elements(v_items) e
+             join public.menu_items mi
+               on mi.id = (e->>'menu_item_id')::uuid
+             where not mi.available) then
+    raise exception 'SOLD_OUT:Set|套餐';
+  end if;
+  v_total := public.priced_items_total(v_items);
+  for r in
+    select menu_item_id as mid, qty
+    from public.stock_requirements(v_items) order by 1
+  loop
+    select * into v_menu from public.menu_items where id = r.mid for update;
+    if not v_menu.available or (v_menu.stock is not null and v_menu.stock < r.qty) then
+      raise exception 'SOLD_OUT:%|%', coalesce(nullif(v_menu.name_en,''),v_menu.name), v_menu.name;
+    end if;
+    if v_menu.stock is not null then
+      update public.menu_items set stock = stock - r.qty where id = r.mid;
+    end if;
+  end loop;
+  insert into public.orders(id,table_no,total,status,session_token,device_hash)
+  values (coalesce(p_order_id,gen_random_uuid()),p_table_no,v_total,
+          'pending',p_session_token,v_hash)
+  returning * into v_order;
+  insert into public.order_items
+    (order_id,menu_item_id,name,name_en,price,qty,remark,toppings)
+  select v_order.id,(e->>'menu_item_id')::uuid,e->>'name',
+         coalesce(e->>'name_en',''),(e->>'price')::numeric,
+         (e->>'qty')::int,coalesce(e->>'remark',''),
+         coalesce(e->'toppings','[]'::jsonb)
+  from jsonb_array_elements(v_items) e;
+  return to_jsonb(v_order) - 'session_token';
+end $$;
+grant execute on function
+  public.place_order(text,numeric,jsonb,text,uuid,text)
+  to anon, authenticated;
