@@ -935,6 +935,12 @@ color:#9c2b1e!important;border:1px solid #e3c4bd;letter-spacing:.3px}
 padding:9px 16px;font-weight:800;cursor:pointer;min-height:42px}
 .oc-cancel-row{display:flex;gap:9px;justify-content:flex-end;flex-wrap:wrap}
 
+.review-stars{display:flex;gap:6px;justify-content:center;margin:14px 0}
+.review-star{font-size:34px;line-height:1;background:none;border:none;cursor:pointer;color:#cbbfa8;padding:2px}
+.review-star.on{color:#e8a33d}
+.review-comment{width:100%;box-sizing:border-box;min-height:74px;border:1px solid var(--line,#ddd);border-radius:10px;padding:10px;font:inherit;resize:vertical}
+.thankyou-card{text-align:center;padding:38px 22px}
+.thankyou-card .ty-big{font-size:30px;font-weight:800;margin:10px 0 6px}
 .confirm-mask{position:fixed;inset:0;z-index:120;background:rgba(23,19,16,.55);
 display:flex;align-items:center;justify-content:center;padding:20px}
 .confirm-box{width:min(380px,100%);background:#fffdf9;border:1px solid #e3d9c8;border-radius:18px;
@@ -1386,6 +1392,8 @@ function customerErrorText(e){
     const dish=(msg.split('SOLD_OUT:')[1]||'').split('|')[0].trim();
     return 'Sold out 售罄'+(dish?'：'+dish:'');
   }
+  if(msg.includes('DEVICE_BLOCKED')) return 'This device cannot start a new table during cooldown 本机冷却期内不能开新桌，请等下一桌开桌后扫码加入或找店员解除';
+  if(msg.includes('SESSION_ENDED')) return 'Session ended 本桌已结束，请重新扫桌上二维码';
   if(msg.includes('TABLE_IN_USE')) return 'Table in use 本桌使用中，请找店员';
   if(msg.includes('EMPTY_ORDER')) return 'Empty order 空订单';
   if(/failed to fetch|network|load failed/i.test(msg))
@@ -1582,6 +1590,10 @@ function remarkHTML(r){
   }).join('; ');
 }
 /* ---- low-stock threshold 商家可调低库存提醒线 ---- */
+function deviceCooldownMinutes(){
+  const n=parseInt(LS.get('qr_device_cooldown_minutes',30));
+  return [0,15,30,60].includes(n) ? n : 30;
+}
 function lowStockThreshold(){
   const n=parseInt(LS.get('qr_low_stock_threshold',5));
   return Number.isFinite(n)?Math.min(999,Math.max(0,n)):5;
@@ -1703,7 +1715,7 @@ async function syncOfflineQueue(){
         await DB.setPaid(entry.id,entry.paid); done++;
       }else done++;
     }catch(e){
-      if(/SOLD_OUT|TABLE_IN_USE|Order flow|Complete first/.test(
+      if(/SOLD_OUT|TABLE_IN_USE|SESSION_ENDED|DEVICE_BLOCKED|Order flow|Complete first/.test(
            String(e.message||e))){ done++; /* stale, drop */ }
       else remain.push(entry);
     }
@@ -1951,6 +1963,59 @@ function deviceToken(){
   if(!t || String(t).length<16){ t=uid()+'-'+uid(); LS.set('qr_device_token',t); }
   return String(t);
 }
+function rotateDeviceToken(){
+  const t=uid()+'-'+uid(); LS.set('qr_device_token',t); return t;
+}
+/* 稳定设备 ID：不随扫码轮换，device_hash 用它算，付款/释放后
+   同一台手机 30 分钟内不能在同桌开新单（商家可解除）。 */
+function stableDeviceHash(){
+  let id=LS.get('qr_device_id','');
+  if(!id || String(id).length<16){ id=uid()+'-'+uid(); LS.set('qr_device_id',id); }
+  return deviceHashOf(id);
+}
+/* 付款结清/商家释放后，本桌旧手机掉话：服务端撤销旧令牌，
+   本机记 rescan 锁；重新扫桌上二维码（新导航，非刷新）才轮换
+   令牌解锁，旧页面/刷新都不能再加单。 */
+function rescanRequiredMap(){
+  const v=LS.get('qr_rescan_required',{});
+  return v && typeof v==='object' && !Array.isArray(v) ? v : {};
+}
+function rescanRequired(table){
+  const r=rescanRequiredMap()[String(table||'')];
+  return r && r.token===deviceToken() ? r : null;
+}
+function markRescanRequired(table,releasedAt){
+  const key=String(table||''); if(!key) return;
+  const map=rescanRequiredMap();
+  map[key]={token:deviceToken(),released_at:releasedAt||null,
+    at:new Date().toISOString()};
+  LS.set('qr_rescan_required',map);
+  try{ localStorage.removeItem('qr_cart_'+key); }catch(e){}
+}
+function clearRescanRequired(table){
+  const map=rescanRequiredMap();
+  if(map[String(table||'')]){ delete map[String(table||'')];
+    LS.set('qr_rescan_required',map); }
+}
+/* 扫码到达（新导航打开 ?table=N）才解锁；刷新旧页面不算扫码。 */
+function handleScanArrival(){
+  try{
+    const params=new URLSearchParams(location.search);
+    const table=params.get('table');
+    if(!table || params.get('app')) return;
+    const nav=(performance.getEntriesByType &&
+      performance.getEntriesByType('navigation')[0]) || null;
+    if(nav && nav.type==='reload') return;
+    window.__qrScanArrival=String(table);
+    const map=rescanRequiredMap(), r=map[String(table)];
+    if(!r) return;
+    if(r.token===deviceToken()) rotateDeviceToken();
+    clearRescanRequired(table);
+    try{ localStorage.removeItem('qr_tracked_orders_'+table);
+      localStorage.removeItem('qr_last_order_'+table);
+      localStorage.removeItem('qr_cart_'+table); }catch(e){}
+  }catch(e){}
+}
 function isOpenSessionOrder(o){
   return !!o && (['pending','cooking','served'].includes(o.status) ||
     (o.status==='done' && !isPaid(o)));
@@ -1958,6 +2023,67 @@ function isOpenSessionOrder(o){
 function demoTableSessions(){
   const v=LS.get('qr_table_sessions',{});
   return v && typeof v==='object' && !Array.isArray(v) ? v : {};
+}
+function demoRevokedTokens(table){
+  const v=LS.get('qr_revoked_table_tokens',{});
+  const list=v && typeof v==='object' ? v[String(table||'')] : null;
+  return Array.isArray(list) ? list.map(String) : [];
+}
+function demoRevokeSessionTokens(table,s){
+  if(!s) return;
+  const v=LS.get('qr_revoked_table_tokens',{});
+  const map=v && typeof v==='object' && !Array.isArray(v) ? v : {};
+  const key=String(table||'');
+  map[key]=[...new Set((map[key]||[]).concat(demoSessionTokens(s)))];
+  LS.set('qr_revoked_table_tokens',map);
+}
+function demoWhitelistedDevices(){
+  const v=LS.get('qr_whitelisted_devices',[]);
+  return Array.isArray(v) ? v : [];
+}
+function demoIsWhitelisted(hash){
+  return demoWhitelistedDevices().some(x=>String(x.device_hash)===String(hash));
+}
+function demoBlockDevice(table,hash){
+  if(!hash || demoIsWhitelisted(hash)) return;
+  const mins=deviceCooldownMinutes(); if(!mins) return;
+  const map=demoBlockedDevices(), key=String(table||'');
+  map[key]=map[key]||{};
+  map[key][String(hash)]=new Date(Date.now()+mins*60*1000).toISOString();
+  LS.set('qr_blocked_devices',map);
+}
+function demoUnblockDevice(table,hash){
+  const map=demoBlockedDevices();
+  if(map[String(table)]){ delete map[String(table)][String(hash)];
+    LS.set('qr_blocked_devices',map); }
+}
+function demoBlockedDevices(){
+  const v=LS.get('qr_blocked_devices',{});
+  return v && typeof v==='object' && !Array.isArray(v) ? v : {};
+}
+function demoDeviceBlockedUntil(table,hash){
+  if(demoIsWhitelisted(hash)) return null;
+  const row=(demoBlockedDevices()[String(table||'')]||{})[String(hash||'')];
+  const until=row ? new Date(row).getTime() : NaN;
+  return until>Date.now() ? new Date(until).toISOString() : null;
+}
+function demoBlockSessionDevices(table,s){
+  if(!s) return;
+  const tokens=demoSessionTokens(s);
+  const hashes=[...new Set(LS.get('qr_orders',[])
+    .filter(o=>String(o.table_no)===String(table) &&
+      tokens.includes(o.session_token) && o.device_hash)
+    .map(o=>String(o.device_hash)))];
+  hashes.forEach(h=>demoBlockDevice(table,h));
+}
+function demoSessionOwnerHash(table,s){
+  if(s && s.owner_device_hash) return String(s.owner_device_hash);
+  const tokens=demoSessionTokens(s);
+  const first=LS.get('qr_orders',[])
+    .filter(o=>String(o.table_no)===String(table) &&
+      tokens.includes(o.session_token) && o.device_hash)
+    .sort((a,b)=>new Date(a.created_at)-new Date(b.created_at))[0];
+  return first ? String(first.device_hash) : null;
 }
 function demoSessionTokens(s){
   return [...new Set([s&&s.owner_token].concat((s&&s.authorized_tokens)||[])
@@ -1970,11 +2096,15 @@ function demoSessionRecord(table){
   if(s && !s.released_at && new Date(s.expires_at).getTime()>Date.now()){
     const tokens=demoSessionTokens(s);
     /* 会话只由首单创建；全部完成+付款（或取消）后自动关闭。 */
-    active=LS.get('qr_orders',[]).some(o=>
-      String(o.table_no)===key && tokens.includes(o.session_token) &&
-      isOpenSessionOrder(o));
+    const sessionOrders=LS.get('qr_orders',[]).filter(o=>
+      String(o.table_no)===key && tokens.includes(o.session_token));
+    active=sessionOrders.some(o=>isOpenSessionOrder(o));
     if(!active){ s.released_at=new Date().toISOString(); sessions[key]=s;
-      LS.set('qr_table_sessions',sessions); }
+      LS.set('qr_table_sessions',sessions);
+      /* 付款结清才撤销旧手机；纯取消关桌可直接重下 */
+      if(sessionOrders.some(o=>o.status==='done' && isPaid(o))){
+        demoRevokeSessionTokens(key,s);
+        demoBlockSessionDevices(key,s); } }
   }else if(s && !s.released_at){
     s.released_at=new Date().toISOString(); sessions[key]=s;
     LS.set('qr_table_sessions',sessions);
@@ -1986,10 +2116,19 @@ function demoTableSessionStatus(table,token){
   const mine=!!(r.active && s && demoSessionTokens(s).includes(String(token)));
   const joinOpen=!!(r.active && s &&
     new Date(s.join_window_until||0).getTime()>Date.now());
+  const ended=!mine && demoRevokedTokens(table).includes(String(token));
+  const myHash=stableDeviceHash();
+  const blockedUntil=demoDeviceBlockedUntil(table,myHash);
+  const ownerHash=r.active ? demoSessionOwnerHash(table,s) : null;
+  const joinable=!!(r.active && joinOpen && ownerHash && ownerHash!==myHash);
+  const deviceBlocked=!!blockedUntil && !joinable;
   return {table_no:String(table||''),active:r.active,mine,joined:mine,
+    ended, released_at:ended && s ? (s.released_at||null) : null,
+    device_blocked:deviceBlocked,
+    blocked_until:deviceBlocked ? blockedUntil : null,
     join_open:joinOpen,
     join_window_until:r.active?s.join_window_until:null,
-    can_order:!r.active || mine || joinOpen,
+    can_order:!ended && !deviceBlocked && (!r.active || mine || joinOpen),
     device_count:r.active?demoSessionTokens(s).length:0,
     started_at:r.active?s.started_at:null,
     last_order_at:r.active?s.last_order_at:null,
@@ -1998,8 +2137,20 @@ function demoTableSessionStatus(table,token){
 /* 下单守卫（演示版，与 place_order RPC 同规则）：
    无会话 -> 本单开桌 + 5分钟窗口；窗口内新设备下单即加入；
    窗口外只有已加入设备可加菜。 */
-function authorizeDemoTableOrder(table,token){
+function authorizeDemoTableOrder(table,token,deviceHash){
   const key=String(table||''), r=demoSessionRecord(key), now=new Date();
+  const joinedNow=r.active && r.session &&
+    demoSessionTokens(r.session).includes(String(token));
+  if(!joinedNow && demoRevokedTokens(key).includes(String(token)))
+    throw new Error('SESSION_ENDED');
+  const myHash=String(deviceHash||stableDeviceHash());
+  if(demoDeviceBlockedUntil(key,myHash)){
+    const ownerHash=r.active ? demoSessionOwnerHash(key,r.session) : null;
+    const joinable=!joinedNow && r.active && ownerHash && ownerHash!==myHash &&
+      new Date(r.session.join_window_until||0).getTime()>now.getTime();
+    if(!joinable) throw new Error('DEVICE_BLOCKED');
+    demoUnblockDevice(key,myHash);
+  }
   if(r.active){
     const s=r.session, tokens=demoSessionTokens(s);
     if(!tokens.includes(String(token))){
@@ -2013,6 +2164,7 @@ function authorizeDemoTableOrder(table,token){
     return s;
   }
   const s={table_no:key,owner_token:String(token),
+    owner_device_hash:myHash,
     authorized_tokens:[String(token)],
     started_at:now.toISOString(),last_order_at:now.toISOString(),
     join_window_until:new Date(now.getTime()+TABLE_JOIN_WINDOW_MS).toISOString(),
@@ -2207,8 +2359,14 @@ const DB = {
   async getTableSessionStatus(table){
     const token=deviceToken();
     if(!LIVE) return demoTableSessionStatus(table,token);
-    const {data,error}=await sb.rpc('table_session_status',
-      {p_table_no:String(table||''),p_session_token:token});
+    let {data,error}=await sb.rpc('table_session_status',
+      {p_table_no:String(table||''),p_session_token:token,
+       p_device_hash:stableDeviceHash()});
+    if(error && (error.code==='PGRST202' ||
+       /function|schema cache/i.test(String(error.message||'')))){
+      ({data,error}=await sb.rpc('table_session_status',
+        {p_table_no:String(table||''),p_session_token:token}));
+    }
     if(error) throw error;
     return data || {table_no:String(table||''),active:false,mine:false,
       joined:false,join_open:false,join_window_until:null,can_order:true};
@@ -2255,6 +2413,8 @@ const DB = {
     if(!LIVE){
       const sessions=demoTableSessions(), s=sessions[String(table)];
       if(!s || s.released_at) return false;
+      demoRevokeSessionTokens(table,s);
+      demoBlockSessionDevices(table,s);
       s.released_at=new Date().toISOString();
       sessions[String(table)]=s; LS.set('qr_table_sessions',sessions);
       return true;
@@ -2267,12 +2427,106 @@ const DB = {
     if(error) throw error;
     return data===true;
   },
+  async listWhitelistedDevices(){
+    if(!LIVE) return demoWhitelistedDevices();
+    const rpc=await merchantRpc('merchant_list_whitelisted_devices',{});
+    if(!rpc.missing) return rpc.data||[];
+    return [];
+  },
+  async whitelistDevice(hash,label){
+    if(!hash) return false;
+    if(!LIVE){
+      const list=demoWhitelistedDevices()
+        .filter(x=>String(x.device_hash)!==String(hash));
+      list.push({device_hash:String(hash),label:label||'',
+        created_at:new Date().toISOString()});
+      LS.set('qr_whitelisted_devices',list);
+      const map=demoBlockedDevices();
+      Object.keys(map).forEach(t=>delete map[t][String(hash)]);
+      LS.set('qr_blocked_devices',map);
+      return true;
+    }
+    const rpc=await merchantRpc('merchant_whitelist_device',
+      {p_device_hash:String(hash),p_label:label||''});
+    if(!rpc.missing) return rpc.data===true;
+    throw new Error('Run whitelist SQL first 请先运行白名单 SQL');
+  },
+  async removeWhitelistedDevice(hash){
+    if(!LIVE){
+      LS.set('qr_whitelisted_devices',demoWhitelistedDevices()
+        .filter(x=>String(x.device_hash)!==String(hash)));
+      return true;
+    }
+    const rpc=await merchantRpc('merchant_remove_whitelisted_device',
+      {p_device_hash:String(hash)});
+    if(!rpc.missing) return rpc.data===true;
+    return false;
+  },
+  async submitReview(orderId,rating,comment){
+    const payload={p_order_id:orderId,p_session_token:deviceToken(),
+      p_device_hash:stableDeviceHash(),p_rating:rating,
+      p_comment:String(comment||'').slice(0,500)};
+    if(!LIVE){
+      const orders=LS.get('qr_orders',[]);
+      const o=orders.find(x=>String(x.id)===String(orderId));
+      if(!o || o.status!=='done' || !isPaid(o)) throw new Error('NOT_PAID');
+      if(o.session_token && o.session_token!==deviceToken())
+        throw new Error('NOT_YOURS');
+      const list=LS.get('qr_reviews',[])
+        .filter(r=>!(String(r.order_id)===String(orderId) &&
+          r.device_hash===payload.p_device_hash));
+      list.push({id:uid(),table_no:String(o.table_no),
+        order_id:String(orderId),device_hash:payload.p_device_hash,
+        rating,comment:payload.p_comment,
+        created_at:new Date().toISOString()});
+      LS.set('qr_reviews',list);
+      return {ok:true};
+    }
+    const rpc=await readRpc('submit_review',payload);
+    if(rpc.missing) throw new Error('Run review SQL first 请先运行评价 SQL');
+    return rpc.data;
+  },
+  async merchantListReviews(){
+    if(!LIVE){
+      const list=LS.get('qr_reviews',[]).slice()
+        .sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at)));
+      const avg=list.length?Math.round(list.reduce((a,r)=>a+Number(r.rating||0),0)/list.length*10)/10:0;
+      return {avg,count:list.length,reviews:list.slice(0,20)};
+    }
+    const rpc=await merchantRpc('merchant_list_reviews',{p_limit:20});
+    if(rpc.missing) return {avg:0,count:0,reviews:[]};
+    return rpc.data||{avg:0,count:0,reviews:[]};
+  },
+  async listDeviceBlocks(){
+    if(!LIVE){
+      const map=demoBlockedDevices(), out=[];
+      Object.keys(map).forEach(table=>Object.keys(map[table]||{})
+        .forEach(hash=>{ const until=demoDeviceBlockedUntil(table,hash);
+          if(until) out.push({table_no:table,device_hash:hash,blocked_until:until}); }));
+      return out;
+    }
+    const rpc=await merchantRpc('merchant_list_device_blocks',{});
+    if(!rpc.missing) return rpc.data||[];
+    return [];
+  },
+  async releaseDeviceBlock(table,hash){
+    if(!LIVE){
+      const map=demoBlockedDevices();
+      if(map[String(table)]){ delete map[String(table)][String(hash)];
+        LS.set('qr_blocked_devices',map); }
+      return true;
+    }
+    const rpc=await merchantRpc('merchant_release_device_block',
+      {p_table_no:String(table||''),p_device_hash:hash||null});
+    if(!rpc.missing) return rpc.data===true;
+    return false;
+  },
   async createOrder(order){
     const items = order.items.map(it=>({menu_item_id:it.menu_item_id||null,
       name:it.name,name_en:it.name_en||dishEn(it),price:it.price,
       qty:it.qty,remark:it.remark||'',toppings:normalizeToppings(it.toppings).filter(t=>t.qty>0)}));
     const token=deviceToken();
-    order.session_token=token; order.device_hash=deviceHashOf(token);
+    order.session_token=token; order.device_hash=stableDeviceHash();
     if(!LIVE){
       const existing=LS.get('qr_orders',[]).find(o=>String(o.id)===String(order.id));
       if(existing) return existing; /* idempotent retry 防重复下单 */
@@ -2286,7 +2540,7 @@ const DB = {
         if(!m.available || (st!==null && st<want[id]))
           throw new Error('SOLD_OUT:'+(dishEn(m)||m.name)+'|'+m.name);
       }
-      authorizeDemoTableOrder(order.table_no,token);
+      authorizeDemoTableOrder(order.table_no,token,order.device_hash);
       const priced=pricedOrderItems(items,menu);
       order.items=priced; order.total=pricedTotal(priced);
       Object.keys(want).forEach(id=>{
@@ -2299,9 +2553,16 @@ const DB = {
       return order;
     }
     /* live: single RPC = check stock + decrement + insert order/items atomically */
-    const {data,error} = await sb.rpc('place_order',{
+    let {data,error} = await sb.rpc('place_order',{
       p_table_no:order.table_no,p_total:order.total,p_items:items,
-      p_session_token:token,p_order_id:order.id});
+      p_session_token:token,p_order_id:order.id,
+      p_device_hash:order.device_hash});
+    if(error && (error.code==='PGRST202' ||
+       /function|schema cache/i.test(String(error.message||'')))){
+      ({data,error} = await sb.rpc('place_order',{
+        p_table_no:order.table_no,p_total:order.total,p_items:items,
+        p_session_token:token,p_order_id:order.id}));
+    }
     if(error){
       if(!offlineSyncing && isNetworkError(error)){
         queueOffline({kind:'order',order:Object.assign({},order,{items})});
@@ -2387,6 +2648,7 @@ const DB = {
       o.status=status; o.updated_at=new Date().toISOString();
       if(status==='cooking' && !o.accepted_at) o.accepted_at=o.updated_at;
       LS.set('qr_orders',orders);
+      if(status==='cancelled') demoBlockDevice(o.table_no,o.device_hash);
       return;
     }
     if(status==='cancelled'){
@@ -2433,6 +2695,8 @@ const DB = {
       if(!o) return {ok:false,status:null};
       if(!o.session_token || o.session_token!==deviceToken())
         return {ok:false,status:o.status,reason:'table_in_use'};
+      if(demoRevokedTokens(o.table_no).includes(deviceToken()))
+        return {ok:false,status:o.status,reason:'session_ended'};
       if(o.status!=='pending') return {ok:false,status:o.status};
       const menu=LS.get('qr_menu',[]);
       const priced=pricedOrderItems(clean,menu);
@@ -2694,6 +2958,28 @@ const DB = {
       o.status=action.restoreStatus; o.updated_at=new Date().toISOString();
       if(action.restoreStatus==='pending') o.accepted_at=null;
       LS.set('qr_orders',orders);
+      if(action.expectedStatus==='cancelled'){
+        demoUnblockDevice(o.table_no,o.device_hash);
+        const rev=LS.get('qr_revoked_table_tokens',{});
+        if(rev[String(o.table_no)]){
+          rev[String(o.table_no)]=rev[String(o.table_no)]
+            .filter(t=>t!==o.session_token);
+          LS.set('qr_revoked_table_tokens',rev); }
+        const sessions=demoTableSessions(), sess=sessions[String(o.table_no)];
+        if(sess){
+          sess.released_at=null;
+          sess.expires_at=new Date(Date.now()+TABLE_SESSION_TTL_MS).toISOString();
+          if(o.session_token &&
+             !demoSessionTokens(sess).includes(o.session_token))
+            sess.authorized_tokens=demoSessionTokens(sess).concat(o.session_token);
+          sessions[String(o.table_no)]=sess;
+          LS.set('qr_table_sessions',sessions);
+        }
+        const map=rescanRequiredMap();
+        if(map[String(o.table_no)] &&
+           map[String(o.table_no)].token===o.session_token)
+          clearRescanRequired(o.table_no);
+      }
       return;
     }
     const rpc=await merchantRpc('merchant_undo_order_status',{
@@ -2844,6 +3130,34 @@ const DB = {
     if(!rpc.missing) return n;
     const {error}=await sb.from('shop_settings')
       .upsert({key:'low_stock_threshold',value:{threshold:n}},{onConflict:'key'});
+    if(error) throw new Error('Saved locally, cloud sync failed 已存本机，但云端同步失败：'+error.message);
+    return n;
+  },
+  async getDeviceCooldown(){
+    if(!LIVE) return deviceCooldownMinutes();
+    try{
+      const rpc=await readRpc('public_shop_settings',{});
+      if(!rpc.missing && rpc.data && rpc.data.device_cooldown_minutes!=null){
+        const v=rpc.data.device_cooldown_minutes;
+        const n=parseInt(v&&typeof v==='object'?v.minutes:v);
+        if([0,15,30,60].includes(n)){
+          LS.set('qr_device_cooldown_minutes',n); return n; }
+      }
+    }catch(e){}
+    return deviceCooldownMinutes();
+  },
+  async saveDeviceCooldown(n){
+    n=parseInt(n);
+    if(![0,15,30,60].includes(n)) n=30;
+    LS.set('qr_device_cooldown_minutes',n);
+    logOperation('device_cooldown',{minutes:n});
+    if(!LIVE) return n;
+    const rpc=await merchantRpc('merchant_save_device_cooldown',
+      {p_minutes:n});
+    if(!rpc.missing) return n;
+    const {error}=await sb.from('shop_settings')
+      .upsert({key:'device_cooldown_minutes',value:{minutes:n}},
+        {onConflict:'key'});
     if(error) throw new Error('Saved locally, cloud sync failed 已存本机，但云端同步失败：'+error.message);
     return n;
   },
@@ -3124,11 +3438,42 @@ const ACTIVE_ORDER_LABELS = {
   done:'Done 已完成', paid:'Paid 已付款'
 };
 
+function tableSessionEnded(table){
+  const t=table===undefined?tableNo:table;
+  if(!t) return false;
+  if(rescanRequired(t)) return true;
+  return !!(tableSessionStatus && tableSessionStatus.ended &&
+    String(tableSessionStatus.table_no||t)===String(t));
+}
+function tableDeviceBlocked(table){
+  const t=table===undefined?tableNo:table;
+  return !!(t && tableSessionStatus && tableSessionStatus.device_blocked &&
+    String(tableSessionStatus.table_no||t)===String(t));
+}
 function tableOrderingBlocked(table){
   const t=table===undefined?tableNo:table;
+  if(tableDeviceBlocked(t)) return true;
+  if(tableSessionEnded(t)) return true;
   return !!(t && tableSessionStatus && tableSessionStatus.active &&
     !tableSessionStatus.mine && !tableSessionStatus.join_open &&
     String(tableSessionStatus.table_no||t)===String(t));
+}
+function deviceBlockedBannerHTML(){
+  const until=tableSessionStatus && tableSessionStatus.blocked_until;
+  const when=until ? ' · Until 至 '+new Intl.DateTimeFormat('en-GB',
+    {timeZone:'Asia/Kuala_Lumpur',hour:'2-digit',minute:'2-digit',
+     hourCycle:'h23'}).format(new Date(until)) : '';
+  return '<div class="table-lock-banner" id="table-device-blocked-banner" role="alert">'+
+    '<span><b>Device blocked 本机暂时不能开新桌</b><br>'+
+    '<span class="lock-note">'+deviceCooldownMinutes()+' min after paid/release 付款/释放后'+deviceCooldownMinutes()+'分钟'+
+    esc(when)+' · Rescan to join the next party, or ask staff '+
+    '下一桌开桌后扫码加入，或找店员解除</span></span></div>';
+}
+function sessionEndedBannerHTML(){
+  return '<div class="table-lock-banner" id="table-ended-banner" role="alert">'+
+    '<span><b>Session ended 本桌已结束</b><br>'+
+    '<span class="lock-note">Please rescan the QR code on your table '+
+    '请重新扫桌上二维码</span></span></div>';
 }
 function joinWindowCountdownText(until){
   const ms=new Date(until||0).getTime()-Date.now();
@@ -3193,7 +3538,10 @@ function startJoinCountdownTick(){
 function drawTableLockBanner(){
   const slot=document.getElementById('table-lock-slot');
   if(!slot){ startJoinCountdownTick(); return; }
-  if(!tableNo || !tableSessionStatus.active){ slot.innerHTML=''; return; }
+  if(!tableNo){ slot.innerHTML=''; return; }
+  if(tableDeviceBlocked()){ slot.innerHTML=deviceBlockedBannerHTML(); return; }
+  if(tableSessionEnded()){ slot.innerHTML=sessionEndedBannerHTML(); return; }
+  if(!tableSessionStatus.active){ slot.innerHTML=''; return; }
   if(tableOrderingBlocked()){
     slot.innerHTML='<div class="table-lock-banner" id="table-lock-banner" role="alert">'+
       '<span><b>Table in use 本桌使用中</b><br>'+
@@ -3226,6 +3574,19 @@ async function refreshTableSessionStatus(redraw){
   const before=JSON.stringify(tableSessionStatus);
   try{ tableSessionStatus=await DB.getTableSessionStatus(tableNo); }
   catch(e){ /* UI fail-open; place_order RPC is authoritative */ return tableSessionStatus; }
+  if(tableSessionStatus.ended &&
+     window.__qrScanArrival===String(tableNo) && !window.__qrScanHandled){
+    /* 手机付款时没开页面：这次扫码本身就是重新扫码，轮换令牌解锁
+       （设备冷却仍由 device_blocked 挡开新桌） */
+    window.__qrScanHandled=true;
+    rotateDeviceToken(); clearRescanRequired(tableNo);
+    return refreshTableSessionStatus(redraw);
+  }
+  window.__qrScanArrival=null;
+  if(tableSessionStatus.ended)
+    markRescanRequired(tableNo,tableSessionStatus.released_at);
+  else if(tableSessionStatus.active && tableSessionStatus.mine)
+    clearRescanRequired(tableNo);
   if(redraw && JSON.stringify(tableSessionStatus)!==before &&
      document.getElementById('cust-main')){
     drawTableLockBanner(); drawMenu(); drawCartBar();
@@ -3584,7 +3945,7 @@ async function renderCustomer(){
     window.addEventListener('resize',syncCustomerStickyOffsets);
   }
   syncCustomerStickyOffsets();
-  try{ [menuCache] = await Promise.all([DB.getMenu(),DB.getRemarkSettings(),DB.getTableCount(),refreshTableSessionStatus(false)]); tableInvalid=tableFromQR && !isValidTableNo(tableNo); }
+  try{ [menuCache] = await Promise.all([DB.getMenu(),DB.getRemarkSettings(),DB.getTableCount(),DB.getDeviceCooldown().catch(()=>30),refreshTableSessionStatus(false)]); tableInvalid=tableFromQR && !isValidTableNo(tableNo); }
   catch(e){
     document.getElementById('cust-main').innerHTML =
       '<div class="empty">Load failed 加载失败<br>'+esc(customerErrorText(e))+
@@ -3863,7 +4224,7 @@ function drawCartBar(){
   const locked=tableOrderingBlocked();
   bar.innerHTML = '<div class="total">'+n+' · <b>'+money(cartTotal())+'</b></div>' +
     '<button class="go" id="open-cart"'+(locked?' disabled':'')+'>'+
-    (locked?'Table in use 本桌使用中':'Order 下单')+'</button>';
+    (tableDeviceBlocked()?'Device blocked 本机暂时不能开新桌':tableSessionEnded()?'Session ended 本桌已结束':locked?'Table in use 本桌使用中':'Order 下单')+'</button>';
   document.getElementById('open-cart').onclick = openDrawer;
 }
 function openDrawer(){
@@ -3899,11 +4260,15 @@ function drawDrawer(){
       '<div class="field"><label>Table 桌号</label>' +
       '<input id="f-table" inputmode="numeric" placeholder="5" value="'+esc(tableNo)+'"></div>') +
     '<div class="sum-row grand"><span>Total 合计</span><span>'+money(cartTotal())+'</span></div>' +
-    (tableOrderingBlocked()
+    (tableDeviceBlocked()
+      ? '<div style="margin-top:12px">'+deviceBlockedBannerHTML()+'</div>'
+      : tableSessionEnded()
+      ? '<div style="margin-top:12px">'+sessionEndedBannerHTML()+'</div>'
+      : tableOrderingBlocked()
       ? '<div class="table-lock-banner" style="margin-top:12px"><b>Table in use 本桌使用中</b>'+
         '<span class="lock-note">Ask tablemates or staff 请找同桌或店员</span></div>' : '') +
     '<button class="big-btn" id="submit-order"'+(tableOrderingBlocked()?' disabled':'')+'>'+
-    (tableOrderingBlocked()?'Table in use 本桌使用中':'Order 下单 · '+money(cartTotal()))+'</button>';
+    (tableDeviceBlocked()?'Device blocked 本机暂时不能开新桌':tableSessionEnded()?'Session ended 本桌已结束':tableOrderingBlocked()?'Table in use 本桌使用中':'Order 下单 · '+money(cartTotal()))+'</button>';
   d.innerHTML = html;
   bindSteppers(d);
   d.querySelectorAll('[data-edit-toppings]').forEach(b=>b.onclick=()=>{
@@ -3941,7 +4306,11 @@ async function submitOrderOnce(){
   await refreshTableSessionStatus(false);
   if(tableOrderingBlocked(table)){
     drawTableLockBanner(); drawMenu(); drawCartBar(); drawDrawer();
-    toast('Table in use 本桌使用中，请找店员'); return;
+    toast(tableDeviceBlocked(table)
+      ? '本机冷却期内不能开新桌，请等下一桌开桌后扫码加入或找店员解除'
+      : tableSessionEnded(table)
+      ? 'Session ended 本桌已结束，请重新扫桌上二维码'
+      : 'Table in use 本桌使用中，请找店员'); return;
   }
   LS.set('qr_table',table);
   tableNo = table;
@@ -3970,10 +4339,20 @@ async function submitOrderOnce(){
   }catch(e){
     btn.disabled=false; btn.textContent='Order 下单 · '+money(cartTotal());
     const msg = String(e.message||e);
-    if(msg.includes('TABLE_IN_USE') || msg.includes('SOLD_OUT')){
+    if(msg.includes('TABLE_IN_USE') || msg.includes('SESSION_ENDED') ||
+       msg.includes('DEVICE_BLOCKED') || msg.includes('SOLD_OUT')){
       try{ localStorage.removeItem(pendingKey); }catch(e){}
     }
-    if(msg.includes('TABLE_IN_USE')){
+    if(msg.includes('DEVICE_BLOCKED')){
+      await refreshTableSessionStatus(false);
+      drawTableLockBanner(); drawMenu(); drawCartBar(); drawDrawer();
+      toast('本机冷却期内不能开新桌，请等下一桌开桌后扫码加入或找店员解除');
+    }else if(msg.includes('SESSION_ENDED')){
+      markRescanRequired(table,null);
+      await refreshTableSessionStatus(false);
+      drawTableLockBanner(); drawMenu(); drawCartBar(); drawDrawer();
+      toast('Session ended 本桌已结束，请重新扫桌上二维码');
+    }else if(msg.includes('TABLE_IN_USE')){
       await refreshTableSessionStatus(false);
       drawTableLockBanner(); drawMenu(); drawCartBar(); drawDrawer();
       toast('Table in use 本桌使用中，请找店员');
@@ -3999,6 +4378,94 @@ async function submitOrderOnce(){
       toast('Offline — order queued, will send when back online 离线已排队，恢复网络自动发送');
     }else toast(customerErrorText(e));
   }
+}
+/* 付款结清后评价弹窗：提交/关闭后清本机会话/购物车/历史，
+   去掉 URL 的 table 参数，换成感谢页，必须重新扫码才能再点。 */
+let reviewPromptOpen=false;
+function reviewPromptedIds(){
+  const v=LS.get('qr_review_prompted',[]);
+  return Array.isArray(v)?v.map(String):[];
+}
+function maybeReviewPrompt(order,tracked){
+  if(!order || reviewPromptOpen) return;
+  if(order.status!=='done' || !isPaid(order)) return;
+  if(!tableSessionEnded(order.table_no) && !tableDeviceBlocked(order.table_no))
+    return;
+  const open=(tracked||[]).some(o=>isOpenSessionOrder(o));
+  if(open) return;
+  if(reviewPromptedIds().includes(String(order.id))) return;
+  if(document.querySelector('.confirm-mask')) return;
+  showReviewPrompt(order);
+}
+function finishPaidSession(table){
+  const key=String(table||'');
+  clearInterval(custPoll); custPoll=null;
+  stopActiveOrderTimers(); activeOrderOrders=[];
+  clearInterval(tableLockPoll); tableLockPoll=null;
+  cart={}; cartRemarkChips=[]; cartRemarkText=''; lastOrderId=null;
+  ['qr_cart_','qr_tracked_orders_','qr_last_order_','qr_paid_seen_',
+   'qr_customer_history_'].forEach(prefix=>{
+    try{ localStorage.removeItem(prefix+key); }catch(e){}
+  });
+  try{ localStorage.removeItem('qr_table'); }catch(e){}
+  clearRescanRequired(key);
+  rotateDeviceToken();
+  tableSessionStatus={active:false,mine:false,joined:false,join_open:false,
+    join_window_until:null,can_order:false,ended:true,table_no:key};
+  try{
+    const u=new URL(location.href);
+    u.searchParams.delete('table');
+    history.replaceState(null,'',u.pathname+(u.search||'')+(u.hash||''));
+  }catch(e){}
+  tableNo='';
+  const app=document.getElementById('app');
+  app.className='';
+  app.innerHTML=headerHTML('')+demoBanner()+
+    '<main class="no-cart"><div class="card thankyou-card" id="thankyou-card">'+
+    '<div class="ty-big">Thank you 谢谢惠顾</div>'+
+    '<p>Please rescan the QR code on your table to order again<br>'+
+    '请重新扫桌上二维码点餐</p>'+
+    '<button class="big-btn" id="thankyou-order" disabled>'+
+    'Rescan QR to order 扫码点餐</button></div></main>';
+}
+function showReviewPrompt(order){
+  reviewPromptOpen=true;
+  const ids=reviewPromptedIds(); ids.push(String(order.id));
+  LS.set('qr_review_prompted',ids.slice(-50));
+  let rating=0;
+  const mask=document.createElement('div');
+  mask.className='confirm-mask'; mask.id='review-modal';
+  mask.setAttribute('role','dialog'); mask.setAttribute('aria-modal','true');
+  mask.innerHTML='<div class="confirm-box"><h3>How was it? 评价一下</h3>'+
+    '<div class="review-stars" role="radiogroup" aria-label="Rating 评分">'+
+    [1,2,3,4,5].map(n=>'<button type="button" class="review-star" '+
+      'data-review-star="'+n+'" aria-label="'+n+' stars">'+
+      '\u2605</button>').join('')+'</div>'+
+    '<textarea class="review-comment" id="review-comment" maxlength="500" '+
+    'placeholder="Comment 留言（可选）"></textarea>'+
+    '<div class="confirm-actions">'+
+    '<button type="button" class="confirm-back" id="review-close">Close 关闭</button>'+
+    '<button type="button" class="confirm-go" id="review-submit" disabled>'+
+    'Submit 提交</button></div></div>';
+  document.body.appendChild(mask);
+  const submit=mask.querySelector('#review-submit');
+  const paint=()=>mask.querySelectorAll('[data-review-star]').forEach(b=>
+    b.classList.toggle('on',Number(b.dataset.reviewStar)<=rating));
+  mask.querySelectorAll('[data-review-star]').forEach(b=>b.onclick=()=>{
+    rating=Number(b.dataset.reviewStar); paint(); submit.disabled=false;
+  });
+  const done=()=>{ mask.remove(); reviewPromptOpen=false;
+    finishPaidSession(order.table_no); };
+  mask.querySelector('#review-close').onclick=done;
+  submit.onclick=async()=>{
+    submit.disabled=true; submit.textContent='…';
+    try{
+      await DB.submitReview(order.id,rating,
+        mask.querySelector('#review-comment').value);
+      toast('Thanks for your review 谢谢评价');
+    }catch(e){ toast(customerErrorText(e)); }
+    done();
+  };
 }
 async function renderOrderStatus(orderId){
   clearInterval(custPoll); stopActiveOrderTimers();
@@ -4040,6 +4507,7 @@ async function renderOrderStatus(orderId){
       (o.items||[]).map(i=>[i.name,i.qty,i.price,i.remark,i.toppings]),
       tracked.map(x=>[x.id,x.status,x.total]),
       tableSessionStatus.active,tableSessionStatus.mine,tableSessionStatus.join_open,
+      tableSessionStatus.ended,tableSessionStatus.device_blocked,rescanRequired(o.table_no)?1:0,
       Math.floor(Date.now()/60000)]);
     if(drawSig===lastDrawSig && main.innerHTML) return;
     lastDrawSig=drawSig;
@@ -4079,6 +4547,10 @@ async function renderOrderStatus(orderId){
     if(o.status!=='cancelled' && tableSessionStatus.active && tableSessionStatus.mine)
       html += '<div class="allow-tablemates-card">'+
         allowTablematesHTML('allow-tablemates-status')+'</div>';
+    if(tableDeviceBlocked(o.table_no))
+      html += '<div class="allow-tablemates-card">'+deviceBlockedBannerHTML()+'</div>';
+    else if(tableSessionEnded(o.table_no))
+      html += '<div class="allow-tablemates-card">'+sessionEndedBannerHTML()+'</div>';
     const etaMin=o.status==='pending'?15:(o.status==='cooking'||o.status==='served')?10:0;
     const etaBase=o.accepted_at||o.created_at;
     const etaAt=etaMin?new Date(new Date(etaBase).getTime()+etaMin*60000):null;
@@ -4093,7 +4565,14 @@ async function renderOrderStatus(orderId){
         (it.remark?' <span class="r">（'+esc(it.remark)+'）</span>':'')+
         '</span><span>'+money(it.price*it.qty)+'</span></div>'+toppingsHTML(it,o.items)).join('') +
       '<div class="sum-row grand"><span>Total 合计</span><span>'+money(o.total)+'</span></div></div>';
-    if(o.status==='cancelled'){
+    if(tableDeviceBlocked(o.table_no) || tableSessionEnded(o.table_no)){
+      html += '<button class="big-btn" id="add-more" disabled>'+
+        (tableDeviceBlocked(o.table_no)
+          ? 'Device blocked — next party / ask staff 本机暂时不能开新桌'
+          : 'Session ended — rescan QR 本桌已结束，请重新扫码')+'</button>';
+      if(o.status==='pending')
+        html += '<button class="cancel-order-btn" id="cancel-order">Cancel 取消</button>';
+    }else if(o.status==='cancelled'){
       html += '<button class="big-btn" id="new-order">Order again 重新点餐</button>';
     }else{
       html += '<button class="big-btn" id="add-more">+ Add 加菜</button>';
@@ -4107,6 +4586,7 @@ async function renderOrderStatus(orderId){
     html += '<button class="ghost-btn" id="back-menu">Menu 菜单</button>';
     main.innerHTML = html;
     bindAllowTablemates(main);
+    maybeReviewPrompt(o,tracked);
     main.querySelectorAll('[data-switch-order]').forEach(b=>
       b.onclick=()=>renderOrderStatus(b.dataset.switchOrder));
     const goMenu=()=>{
@@ -4141,7 +4621,8 @@ async function renderOrderStatus(orderId){
       }
     };
     document.getElementById('back-menu').onclick = goMenu;
-    if(o.status==='cancelled' || (o.status==='done' && isPaid(o))) clearInterval(custPoll);
+    /* 付款后继续轮询到会话结束，旧手机及时掉话提示重新扫码 */
+    if(tableDeviceBlocked(o.table_no) || tableSessionEnded(o.table_no)) clearInterval(custPoll);
   };
   await draw();
   /* 实时 + 5 秒轮询兜底 */
@@ -4976,7 +5457,7 @@ function promptClosingPinForBackup(actionEn,actionZh){
     if(!input.disabled) input.focus();
   });
 }
-let adminTab = 'orders', adminOrders = [], adminMenu = [], adminTableSessions = [];
+let adminTab = 'orders', adminOrders = [], adminMenu = [], adminTableSessions = [], adminDeviceBlocks = [];
 let adminOrderFilter = 'all';
 let adminFinishedQuery='', adminFinishedFilter='all';
 const expandedFinished=new Set();
@@ -5314,9 +5795,12 @@ function renderAdmin(){
 }
 async function refreshAdmin(first,force){
   try{
-    const [orders,menu,sessions] = await Promise.all([
+    const [orders,menu,sessions,blocks] = await Promise.all([
       DB.listOrders(), DB.getMenu(),
-      DB.listTableSessions().catch(()=>[]), DB.getRemarkSettings(), DB.getTableCount()]);
+      DB.listTableSessions().catch(()=>[]),
+      DB.listDeviceBlocks().catch(()=>[]),
+      DB.getDeviceCooldown().catch(()=>30),
+      DB.getRemarkSettings(), DB.getTableCount()]);
     annotateTableSessions(orders);
     const ids = new Set(orders.map(o=>o.id));
     if(knownOrderIds && !first){
@@ -5336,6 +5820,7 @@ async function refreshAdmin(first,force){
     }
     knownOrderIds = ids;
     adminOrders = orders; adminMenu = menu; adminTableSessions = sessions || [];
+    adminDeviceBlocks = blocks || [];
     /* don't wipe a half-typed stock/menu form on the 5s poll */
     const ae = document.activeElement;
     const typing = ae && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName) &&
@@ -5601,7 +6086,11 @@ function orderCardHTML(o,opts){
           ? '<button type="button" class="btn-modify" data-merchant-modify="'+o.id+
             '">Modify 修改订单</button>' : '')+
         '<button class="btn-cancel" data-status="cancelled" data-id="'+
-        o.id+'">Cancel order 取消订单</button></div>' : '') +
+        o.id+'">Cancel order 取消订单</button>'+
+        (o.device_hash
+          ? '<button type="button" class="btn-whitelist" data-whitelist-device="'+
+            esc(o.device_hash)+'">Whitelist 白名单</button>' : '')+
+        '</div>' : '') +
     '</div>';
 }
 function tableCardHTML(rounds){
@@ -5956,6 +6445,21 @@ function drawMerchantModify(){
   };
 }
 
+function adminDeviceBlocksHTML(){
+  const blocks=(adminDeviceBlocks||[]).filter(b=>
+    new Date(b.blocked_until).getTime()>Date.now());
+  if(!blocks.length) return '';
+  return '<div class="board" style="margin-bottom:14px">'+blocks.map(b=>
+    '<section class="table-card" data-device-block="'+esc(b.table_no)+'">'+
+    '<div class="table-card-head"><div class="table-card-title">Table '+
+    esc(b.table_no)+' · '+esc(b.table_no)+' 号桌'+
+    '<small>Device blocked 设备限制 · Until 至 '+esc(fmtTime(b.blocked_until))+
+    ' · '+esc(String(b.device_hash||'').slice(0,8))+'</small></div></div>'+
+    '<div class="table-card-actions no-print">'+
+    '<button type="button" class="table-release-btn" data-release-device-block="'+
+    esc(b.table_no)+'" data-device-hash="'+esc(b.device_hash)+'">'+
+    'Release device 解除设备限制</button></div></section>').join('')+'</div>';
+}
 function adminOrdersHTML(){
   annotateTableSessions(adminOrders);
   const open = adminOrders.filter(isOpenTableOrder)
@@ -5986,6 +6490,7 @@ function adminOrdersHTML(){
     ' · Oldest first 先到先做</h3>';
   html += adminTableOverviewHTML(open);
   html += adminIdleTableSessionsHTML(open);
+  html += adminDeviceBlocksHTML();
   const shownUnits=units.filter(unitMatchesFilter);
   html += shownUnits.length ? '<div class="board">'+shownUnits.map(unit=>
       unit.rounds.length>1 ? tableCardHTML(unit.rounds) : orderCardHTML(unit.rounds[0])
@@ -6179,13 +6684,15 @@ const DASH_WIDGETS=[
   ['peakHour','Peak hours','高峰时段'],['devices','Devices per table','同桌设备'],
   ['best','Best sellers','畅销'],['worst','Slow sellers','滞销'],
   ['byTable','By table','各桌营业额'],['payment','Payment','付款'],
-  ['monthly','Monthly summary','月度汇总']];
+  ['monthly','Monthly summary','月度汇总'],
+  ['reviews','Reviews','顾客评价']];
 let dashRange=LS.get('qr_closing_range','today');
 if(!['today','week','month'].includes(dashRange)) dashRange='today';
 let dashWidgets=null, dashWidgetsLoaded=false, dashCustomizeOpen=false;
 let dashOrders=null, dashOrdersKey='', dashLoading=false, dashLoadedAt=0,
     dashClosingRef=null;
 let dashMonthly=null, dashMonthlyKey='';
+let dashReviews=null;
 function dashWidgetOn(id){
   if(!dashWidgets) dashWidgets=LS.get('qr_dashboard_widgets',{})||{};
   return dashWidgets[id]!==false;
@@ -6232,6 +6739,10 @@ async function loadDashboard(force){
     }
     dashOrdersKey=key; dashLoadedAt=Date.now();
     dashClosingRef=closingOrders;
+    if(dashWidgetOn('reviews')){
+      try{ dashReviews=await DB.merchantListReviews(); }
+      catch(e){ if(!dashReviews) dashReviews={avg:0,count:0,reviews:[]}; }
+    }
     if(dashWidgetOn('monthly')){
       const end=closingDate||mytDateStr();
       const mk=end.slice(0,7);
@@ -6379,6 +6890,20 @@ function dashboardHTML(){
         st.unpaidOrders+' 单</span></span><b>'+money(st.unpaidAmount)+'</b></div>' +
       '<div class="dash-note" style="margin-top:9px">'+
       'Counter payment is marked manually on each order card. 柜台付款在订单卡上手动标记。</div></div>',
+    reviews:(()=>{ const rv=dashReviews||{avg:0,count:0,reviews:[]};
+      const stars=n=>'\u2605'.repeat(Math.max(0,Math.min(5,Math.round(n))))+
+        '\u2606'.repeat(Math.max(0,5-Math.round(n)));
+      return '<div class="card" id="dash-reviews"><h3>Reviews 顾客评价</h3>'+
+      '<p class="dash-note"><b>'+Number(rv.avg||0).toFixed(1)+'</b> '+
+      stars(Number(rv.avg||0))+' · '+Number(rv.count||0)+
+      ' reviews 条评价</p>'+
+      ((rv.reviews||[]).length ? rv.reviews.slice(0,5).map(r=>
+        '<div class="rank-row"><span>'+stars(Number(r.rating||0))+
+        ' Table '+esc(r.table_no)+
+        (r.comment?' · '+esc(r.comment):'')+
+        '</span><span style="color:var(--mut)">'+
+        esc(fmtDateTime(r.created_at))+'</span></div>').join('')
+        : '<div class="dash-empty">No reviews yet 暂无评价</div>')+'</div>'; })(),
     monthly:'<div class="card"><h3>Monthly summary 月度汇总</h3>'+
       '<p class="dash-note">Last 6 months, completed 近六个月已完成</p>' +
       (st.monthly.length ? dashBarRows(st.monthly.map(m=>({
@@ -6750,7 +7275,18 @@ function adminSettingsHTML(){
     '<div class="field"><label>Low stock alert at 库存低于多少提醒</label>' +
     '<input id="s-low-stock" type="number" min="0" max="999" step="1" value="'+lowStockThreshold()+'"></div>' +
     '<p style="color:var(--mut);font-size:13px;line-height:1.6">Dishes at or below this show Low stock / Only X left. 库存≤此数显示库存低/只剩X份；0 份自动售罄。</p>' +
-    '<button class="big-btn" id="s-low-stock-save">Save low-stock alert 保存低库存提醒</button></div>' +
+    '<button class="big-btn" id="s-low-stock-save">Save low-stock alert 保存低库存提醒</button>' +
+    '<div class="field"><label>Device cooldown 设备冷却（付款/释放后同机不能开新桌）</label>' +
+    '<select id="s-device-cooldown">' +
+    [0,15,30,60].map(n=>'<option value="'+n+'"'+
+      (deviceCooldownMinutes()===n?' selected':'')+'>'+
+      (n===0?'Off 关闭（0 分钟）':n+' min '+n+' 分钟')+'</option>').join('') +
+    '</select></div>' +
+    '<p style="color:var(--mut);font-size:13px;line-height:1.6">After paid/release, the same phone cannot start a new order at this table during cooldown. It may join if another device opens a new session, or merchant releases it in Orders. 付款/释放后同一台手机冷却期内不能在本桌开新单；下一桌他人开桌后可扫码加入，商家也可在订单页解除。</p>' +
+    '<button class="big-btn" id="s-device-cooldown-save">Save cooldown 保存冷却时间</button></div>' +
+    '<div class="card"><h3 style="margin-top:0">Whitelisted devices 设备白名单</h3>' +
+    '<p style="color:var(--mut);font-size:13px;line-height:1.6">Whitelisted phones skip device cooldown. Add from an order card Whitelist button. 白名单手机免设备冷却；在订单卡点 Whitelist 添加。</p>' +
+    '<div id="whitelist-list">Loading…</div></div>' +
     '<div class="card"><h3 style="margin-top:0">Receipt printing 小票打印</h3>' +
     '<p style="color:var(--mut);line-height:1.6;font-size:14px">每单打两张：<b>商家联</b>（厨房看菜）+ <b>客户联</b>（给顾客）。' +
     '热敏打印机需先装成系统打印机，打印时在弹窗里选它。</p>' +
@@ -7096,6 +7632,50 @@ function bindAdminTab(){
     }catch(e){ toast('Release failed 释放失败：'+e.message); }
     finally{ orderActionBusy.delete(key); if(document.body.contains(b)) b.disabled=false; }
   });
+  main.querySelectorAll('[data-release-device-block]').forEach(b=>b.onclick=async()=>{
+    const table=b.dataset.releaseDeviceBlock, hash=b.dataset.deviceHash;
+    if(!await confirmDialog('Release device? 解除设备限制？',
+      'Table '+table+' · This device can order again.\n解除后这台手机可重新下单。',
+      'Release 解除',false)) return;
+    b.disabled=true;
+    try{
+      await DB.releaseDeviceBlock(table,hash);
+      adminDeviceBlocks=adminDeviceBlocks.filter(x=>
+        !(String(x.table_no)===String(table) &&
+          String(x.device_hash)===String(hash)));
+      toast('Device released 已解除 · Table '+table+' 号桌');
+      drawAdmin(); refreshAdmin(false);
+    }catch(e){ toast('Release failed 解除失败：'+e.message); }
+    finally{ if(document.body.contains(b)) b.disabled=false; }
+  });
+  main.querySelectorAll('[data-whitelist-device]').forEach(b=>b.onclick=async()=>{
+    const hash=b.dataset.whitelistDevice;
+    if(!await confirmDialog('Whitelist device? 加入白名单？',
+      'This phone skips device cooldown.\n这台手机免设备冷却。',
+      'Whitelist 加入',false)) return;
+    b.disabled=true;
+    try{ await DB.whitelistDevice(hash,'');
+      toast('Whitelisted 已加入白名单'); refreshAdmin(false); }
+    catch(e){ toast(e.message); }
+    finally{ if(document.body.contains(b)) b.disabled=false; }
+  });
+  const wlBox=document.getElementById('whitelist-list');
+  if(wlBox){
+    DB.listWhitelistedDevices().then(list=>{
+      if(!document.body.contains(wlBox)) return;
+      wlBox.innerHTML=list.length?list.map(x=>
+        '<div class="rank-row"><span><b>'+esc(String(x.device_hash).slice(0,8))+
+        '</b>'+(x.label?' · '+esc(x.label):'')+'</span>'+
+        '<button type="button" class="mini-btn" data-remove-whitelist="'+
+        esc(x.device_hash)+'">Remove 移除</button></div>').join('')
+        :'<div class="empty">No whitelisted devices 暂无白名单设备</div>';
+      wlBox.querySelectorAll('[data-remove-whitelist]').forEach(b=>
+        b.onclick=async()=>{ b.disabled=true;
+          try{ await DB.removeWhitelistedDevice(b.dataset.removeWhitelist);
+            toast('Removed 已移除'); drawAdmin(); }
+          catch(e){ toast(e.message); } });
+    }).catch(()=>{ wlBox.innerHTML=''; });
+  }
   main.querySelectorAll('[data-table-bill]').forEach(b=>b.onclick=()=>{
     annotateTableSessions(adminOrders);
     const rounds=tableSessionOrders(b.dataset.tableBill);
@@ -7687,6 +8267,13 @@ function bindAdminTab(){
         toast('Low-stock alert saved 低库存提醒已保存：≤'+n); drawAdmin(); }
       catch(e){ toast(e.message); }
     };
+    const cooldownSave=document.getElementById('s-device-cooldown-save');
+    if(cooldownSave) cooldownSave.onclick=async()=>{
+      try{ const n=await DB.saveDeviceCooldown(
+          document.getElementById('s-device-cooldown').value);
+        toast('Cooldown saved 冷却时间已保存：'+n+' min 分钟'); drawAdmin(); }
+      catch(e){ toast(e.message); }
+    };
     const staffPinBind=(btnId,inputId,role,label)=>{
       const btn=document.getElementById(btnId); if(!btn) return;
       btn.onclick=async()=>{
@@ -7849,6 +8436,7 @@ function bindAdminTab(){
 
 /* ================= 路由 ================= */
 async function boot(){
+  handleScanArrival();
   try{ await initBackend(); }
   catch(e){ toast(e.message); }
   const route = ()=>{

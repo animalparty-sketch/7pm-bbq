@@ -3567,3 +3567,1277 @@ begin
 end $$;;
 grant execute on function public.place_order(text,numeric,jsonb,text,uuid)
   to anon, authenticated;
+
+-- Session ended rescan (2026-12-22): after paid/release, joined phones
+-- are disconnected. Their device tokens are revoked (hash only) for
+-- that table; place_order/modify_order reject them with SESSION_ENDED
+-- and table_session_status reports ended=true so the customer page
+-- shows "rescan table QR". A fresh scan rotates the device token in
+-- the frontend, so the new token can open/join the next session.
+-- Pure-cancel close (no paid round) does NOT revoke: the customer can
+-- reorder immediately. Deploy order: frontend first, then this segment.
+create table if not exists public.table_session_revocations (
+  table_no text not null,
+  token_hash text not null,
+  session_started_at timestamptz,
+  released_at timestamptz not null default now(),
+  primary key (table_no, token_hash)
+);
+alter table public.table_session_revocations enable row level security;
+revoke all on public.table_session_revocations
+  from public, anon, authenticated;
+
+create or replace function public.revoke_table_session_tokens(p_table_no text)
+returns void language plpgsql security definer set search_path = public as $$
+declare s public.table_sessions;
+begin
+  select * into s from public.table_sessions where table_no = p_table_no;
+  if not found then return; end if;
+  insert into public.table_session_revocations
+    (table_no, token_hash, session_started_at, released_at)
+  select p_table_no,
+         encode(sha256(convert_to(t, 'UTF8')), 'hex'),
+         s.started_at, now()
+  from jsonb_array_elements_text(
+    jsonb_build_array(s.owner_token)
+    || coalesce(s.authorized_tokens, '[]'::jsonb)) t
+  where t is not null and length(t) >= 16
+  on conflict (table_no, token_hash) do update set
+    session_started_at = excluded.session_started_at,
+    released_at = excluded.released_at;
+end $$;
+revoke all on function public.revoke_table_session_tokens(text)
+  from public, anon, authenticated;
+
+create or replace function public.table_token_revoked(
+  p_table_no text, p_session_token text)
+returns boolean language sql security definer set search_path = public as $$
+  select p_session_token is not null and exists (
+    select 1 from public.table_session_revocations
+    where table_no = p_table_no
+      and token_hash = encode(sha256(convert_to(p_session_token, 'UTF8')), 'hex'));
+$$;
+revoke all on function public.table_token_revoked(text, text)
+  from public, anon, authenticated;
+
+-- Close + revoke when no open round remains. p_require_paid=true is
+-- for cancel paths: only revoke if a paid round settled the table.
+create or replace function public.close_table_session_if_settled(
+  p_table_no text, p_require_paid boolean default false)
+returns boolean language plpgsql security definer set search_path = public as $$
+declare s public.table_sessions; v_open boolean; v_paid boolean;
+begin
+  perform pg_advisory_xact_lock(hashtext('table-session:' || coalesce(p_table_no, '')));
+  select * into s from public.table_sessions
+  where table_no = p_table_no for update;
+  if not found or s.released_at is not null then return false; end if;
+  select bool_or(status in ('pending','cooking','served')
+                 or (status = 'done' and coalesce(paid,false) = false)),
+         bool_or(status = 'done' and coalesce(paid,false))
+    into v_open, v_paid
+  from public.orders
+  where table_no = p_table_no
+    and session_token in (
+      select jsonb_array_elements_text(
+        jsonb_build_array(s.owner_token)
+        || coalesce(s.authorized_tokens, '[]'::jsonb)));
+  if coalesce(v_open, false) then return false; end if;
+  if p_require_paid and not coalesce(v_paid, false) then return false; end if;
+  perform public.revoke_table_session_tokens(p_table_no);
+  update public.table_sessions set released_at = now()
+  where table_no = p_table_no;
+  return true;
+end $$;
+revoke all on function public.close_table_session_if_settled(text, boolean)
+  from public, anon, authenticated;
+
+-- Backfill: tables already released with a paid round revoke old phones.
+do $$
+declare r record;
+begin
+  for r in
+    select ts.table_no from public.table_sessions ts
+    where ts.released_at is not null
+      and exists (
+        select 1 from public.orders o
+        where o.table_no = ts.table_no
+          and o.status = 'done' and coalesce(o.paid,false)
+          and o.session_token in (
+            select jsonb_array_elements_text(
+              jsonb_build_array(ts.owner_token)
+              || coalesce(ts.authorized_tokens, '[]'::jsonb))))
+  loop
+    perform public.revoke_table_session_tokens(r.table_no);
+  end loop;
+end $$;
+
+create or replace function public.table_session_status(
+  p_table_no text, p_session_token text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  s public.table_sessions;
+  v_active boolean;
+  v_mine boolean;
+  v_join_open boolean;
+  v_ended boolean;
+begin
+  perform pg_advisory_xact_lock(hashtext('table-session:' || coalesce(p_table_no,'')));
+  v_active := public.table_session_is_active(p_table_no);
+  select * into s from public.table_sessions where table_no = p_table_no;
+  v_mine := v_active and s.table_no is not null and (
+    s.owner_token = p_session_token
+    or coalesce(s.authorized_tokens,'[]'::jsonb) @> jsonb_build_array(p_session_token));
+  v_join_open := v_active and s.join_window_until is not null
+                 and s.join_window_until > now();
+  v_ended := not coalesce(v_mine,false)
+             and public.table_token_revoked(p_table_no, p_session_token);
+  return jsonb_build_object(
+    'table_no', p_table_no,
+    'active', v_active,
+    'mine', coalesce(v_mine,false),
+    'joined', coalesce(v_mine,false),
+    'ended', coalesce(v_ended,false),
+    'released_at', case when v_ended then s.released_at else null end,
+    'join_open', coalesce(v_join_open,false),
+    'join_window_until', case when v_active then s.join_window_until else null end,
+    'can_order', not coalesce(v_ended,false)
+                 and ((not v_active) or coalesce(v_mine,false)
+                      or coalesce(v_join_open,false)),
+    'device_count', case when v_active then
+      (select count(distinct t) from jsonb_array_elements_text(
+        jsonb_build_array(s.owner_token) || coalesce(s.authorized_tokens,'[]'::jsonb)) t)
+      else 0 end,
+    'started_at', case when v_active then s.started_at else null end,
+    'last_order_at', case when v_active then s.last_order_at else null end,
+    'expires_at', case when v_active then s.expires_at else null end);
+end $$;
+grant execute on function public.table_session_status(text,text)
+  to anon, authenticated;
+
+create or replace function public.merchant_release_table_session(
+  p_merchant_token text, p_table_no text)
+returns boolean language plpgsql security definer set search_path = public as $$
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  if public.merchant_role(p_merchant_token) not in ('admin','cashier') then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  perform public.log_operation(p_merchant_token,'merchant_release_table_session','{}'::jsonb);
+  perform pg_advisory_xact_lock(hashtext('table-session:'||coalesce(p_table_no,'')));
+  perform public.revoke_table_session_tokens(p_table_no);
+  update public.table_sessions set released_at=now()
+  where table_no=p_table_no and released_at is null;
+  return found;
+end $$;
+grant execute on function public.merchant_release_table_session(text,text)
+  to anon, authenticated;
+
+-- Legacy anon release stays revoked; redefined only to revoke tokens.
+create or replace function public.release_table_session(p_table_no text)
+returns boolean language plpgsql security definer set search_path = public as $$
+begin
+  perform pg_advisory_xact_lock(hashtext('table-session:' || coalesce(p_table_no,'')));
+  perform public.revoke_table_session_tokens(p_table_no);
+  update public.table_sessions set released_at = now()
+  where table_no = p_table_no and released_at is null;
+  return found;
+end $$;
+revoke all on function public.release_table_session(text)
+  from public, anon, authenticated;
+
+create or replace function public.merchant_set_paid(
+  p_merchant_token text, p_order_id uuid, p_paid boolean,
+  p_expected_paid boolean default null)
+returns boolean language plpgsql security definer set search_path = public as $$
+declare v_id uuid; v_table text;
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  if public.merchant_role(p_merchant_token) not in ('admin','cashier') then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  perform public.log_operation(p_merchant_token,'merchant_set_paid',jsonb_build_object('order_id',p_order_id));
+  select table_no into v_table from public.orders where id=p_order_id;
+  if v_table is not null then
+    perform pg_advisory_xact_lock(hashtext('table-session:'||v_table));
+  end if;
+  update public.orders
+  set paid=p_paid, paid_method=case when p_paid then 'cash' else '' end,
+      updated_at=now()
+  where id=p_order_id and status='done'
+    and (p_expected_paid is null
+         or coalesce(paid,false)=p_expected_paid)
+  returning id into v_id;
+  if v_id is not null and p_paid and v_table is not null then
+    perform public.close_table_session_if_settled(v_table, false);
+  end if;
+  return v_id is not null;
+end $$;
+grant execute on function public.merchant_set_paid(text,uuid,boolean,boolean)
+  to anon, authenticated;
+
+create or replace function public.merchant_cancel_order(
+  p_merchant_token text, p_order_id uuid)
+returns boolean language plpgsql security definer set search_path = public as $$
+declare v_id uuid; v_table text;
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  if public.merchant_role(p_merchant_token) not in ('admin','cashier') then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  perform public.log_operation(p_merchant_token,'merchant_cancel_order',jsonb_build_object('order_id',p_order_id));
+  select table_no into v_table from public.orders where id=p_order_id;
+  if v_table is not null then
+    perform pg_advisory_xact_lock(hashtext('table-session:'||v_table));
+  end if;
+  update public.orders set status='cancelled', updated_at=now()
+  where id=p_order_id and status in ('pending','cooking','served')
+  returning id into v_id;
+  if v_id is null then return false; end if;
+  update public.menu_items mi set stock = mi.stock + agg.qty
+  from public.order_stock_requirements(p_order_id) agg
+  where mi.id=agg.menu_item_id and mi.stock is not null;
+  if v_table is not null then
+    perform public.close_table_session_if_settled(v_table, true);
+  end if;
+  return true;
+end $$;
+grant execute on function public.merchant_cancel_order(text,uuid)
+  to anon, authenticated;
+
+create or replace function public.cancel_order(
+  p_order_id uuid, p_from_customer boolean default false,
+  p_session_token text default null)
+returns boolean language plpgsql security definer set search_path = public as $$
+declare v_id uuid; v_table text;
+begin
+  if not coalesce(p_from_customer,false) then return false; end if;
+  select table_no into v_table from public.orders where id = p_order_id;
+  if v_table is not null then
+    perform pg_advisory_xact_lock(hashtext('table-session:'||v_table));
+  end if;
+  update public.orders set status = 'cancelled', updated_at = now()
+  where id = p_order_id and status = 'pending'
+    and session_token is not null and session_token = p_session_token
+  returning id into v_id;
+  if v_id is null then return false; end if;
+  update public.menu_items mi set stock = mi.stock + agg.qty
+  from public.order_stock_requirements(p_order_id) agg
+  where mi.id = agg.menu_item_id and mi.stock is not null;
+  if v_table is not null then
+    perform public.close_table_session_if_settled(v_table, true);
+  end if;
+  return true;
+end $$;
+grant execute on function public.cancel_order(uuid,boolean,text)
+  to anon, authenticated;
+
+create or replace function public.modify_order(
+  p_order_id uuid, p_items jsonb, p_total numeric,
+  p_session_token text default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_order public.orders; s public.table_sessions; v_mine boolean;
+begin
+  select * into v_order from public.orders where id = p_order_id for update;
+  if not found or v_order.status <> 'pending' then return null; end if;
+  if v_order.session_token is null
+     or v_order.session_token is distinct from p_session_token then
+    return null;
+  end if;
+  select * into s from public.table_sessions
+  where table_no = v_order.table_no;
+  v_mine := found and s.released_at is null and s.expires_at > now() and (
+    s.owner_token = p_session_token
+    or coalesce(s.authorized_tokens,'[]'::jsonb)
+       @> jsonb_build_array(p_session_token));
+  if not coalesce(v_mine,false)
+     and public.table_token_revoked(v_order.table_no, p_session_token) then
+    raise exception 'SESSION_ENDED';
+  end if;
+  return public.apply_order_modify(p_order_id, p_items);
+end $$;
+grant execute on function public.modify_order(uuid,jsonb,numeric,text)
+  to anon, authenticated;
+
+create or replace function public.place_order(
+  p_table_no text, p_total numeric, p_items jsonb, p_session_token text,
+  p_order_id uuid default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare r record; v_menu public.menu_items; v_order public.orders;
+  s public.table_sessions; v_items jsonb; v_total numeric;
+begin
+  if p_table_no is null or p_table_no !~ '^[1-9][0-9]*$'
+     or p_table_no::int > least(50,greatest(1,coalesce(
+          (select (value->>'count')::int from public.shop_settings
+           where key = 'table_count'),14)))
+     or p_session_token is null or length(p_session_token) < 16 then
+    raise exception 'TABLE_IN_USE';
+  end if;
+  perform pg_advisory_xact_lock(hashtext('table-session:' || p_table_no));
+  if p_order_id is not null then
+    select * into v_order from public.orders where id = p_order_id for update;
+    if found then
+      if v_order.session_token is distinct from p_session_token then
+        raise exception 'TABLE_IN_USE';
+      end if;
+      return to_jsonb(v_order) - 'session_token';
+    end if;
+  end if;
+  if public.table_session_is_active(p_table_no) then
+    select * into s from public.table_sessions
+    where table_no = p_table_no for update;
+    if s.owner_token = p_session_token
+       or coalesce(s.authorized_tokens,'[]'::jsonb)
+          @> jsonb_build_array(p_session_token) then
+      update public.table_sessions set last_order_at = now(),
+        expires_at = now() + interval '6 hours' where table_no = p_table_no;
+    elsif public.table_token_revoked(p_table_no, p_session_token) then
+      raise exception 'SESSION_ENDED';
+    elsif s.join_window_until is not null and s.join_window_until > now() then
+      update public.table_sessions
+      set authorized_tokens = coalesce(authorized_tokens,'[]'::jsonb)
+                              || jsonb_build_array(p_session_token),
+          last_order_at = now(), expires_at = now() + interval '6 hours'
+      where table_no = p_table_no;
+    else
+      raise exception 'TABLE_IN_USE';
+    end if;
+  elsif public.table_token_revoked(p_table_no, p_session_token) then
+    raise exception 'SESSION_ENDED';
+  else
+    insert into public.table_sessions
+      (table_no,owner_token,authorized_tokens,join_window_until,
+       started_at,last_order_at,expires_at,released_at)
+    values (p_table_no,p_session_token,jsonb_build_array(p_session_token),
+            now() + interval '5 minutes',now(),now(),
+            now() + interval '6 hours',null)
+    on conflict (table_no) do update set
+      owner_token = excluded.owner_token,
+      authorized_tokens = excluded.authorized_tokens,
+      join_window_until = excluded.join_window_until,
+      started_at = excluded.started_at,
+      last_order_at = excluded.last_order_at,
+      expires_at = excluded.expires_at, released_at = null;
+  end if;
+  v_items := public.priced_order_items(p_items, true);
+  if exists (select 1 from jsonb_array_elements(v_items) e
+             join public.menu_items mi
+               on mi.id = (e->>'menu_item_id')::uuid
+             where not mi.available) then
+    raise exception 'SOLD_OUT:Set|套餐';
+  end if;
+  v_total := public.priced_items_total(v_items);
+  for r in
+    select menu_item_id as mid, qty
+    from public.stock_requirements(v_items) order by 1
+  loop
+    select * into v_menu from public.menu_items where id = r.mid for update;
+    if not v_menu.available or (v_menu.stock is not null and v_menu.stock < r.qty) then
+      raise exception 'SOLD_OUT:%|%', coalesce(nullif(v_menu.name_en,''),v_menu.name), v_menu.name;
+    end if;
+    if v_menu.stock is not null then
+      update public.menu_items set stock = stock - r.qty where id = r.mid;
+    end if;
+  end loop;
+  insert into public.orders(id,table_no,total,status,session_token,device_hash)
+  values (coalesce(p_order_id,gen_random_uuid()),p_table_no,v_total,
+          'pending',p_session_token,
+          left(encode(sha256(convert_to(p_session_token,'UTF8')),'hex'),16))
+  returning * into v_order;
+  insert into public.order_items
+    (order_id,menu_item_id,name,name_en,price,qty,remark,toppings)
+  select v_order.id,(e->>'menu_item_id')::uuid,e->>'name',
+         coalesce(e->>'name_en',''),(e->>'price')::numeric,
+         (e->>'qty')::int,coalesce(e->>'remark',''),
+         coalesce(e->'toppings','[]'::jsonb)
+  from jsonb_array_elements(v_items) e;
+  return to_jsonb(v_order) - 'session_token';
+end $$;
+grant execute on function public.place_order(text,numeric,jsonb,text,uuid)
+  to anon, authenticated;
+
+-- Device hash block 30min (2026-12-22): after paid/release, the same
+-- device_hash cannot start a new order at the same table for 30 min.
+-- Exceptions: merchant releases the block, or a different device opens
+-- a new session and this device joins inside the join window (after
+-- rescanning, which rotates its session token). device_hash is the
+-- stable per-device hash sent by the frontend (p_device_hash), stored
+-- on orders.device_hash; clearing browser storage mints a new device.
+create table if not exists public.blocked_devices (
+  table_no text not null,
+  device_hash text not null,
+  blocked_until timestamptz not null,
+  reason text not null default 'paid_or_release',
+  created_at timestamptz not null default now(),
+  primary key (table_no, device_hash)
+);
+alter table public.blocked_devices enable row level security;
+revoke all on public.blocked_devices from public, anon, authenticated;
+
+alter table public.table_sessions
+  add column if not exists owner_device_hash text;
+update public.table_sessions ts
+set owner_device_hash = (
+  select o.device_hash from public.orders o
+  where o.table_no = ts.table_no
+    and o.session_token = ts.owner_token
+    and o.device_hash is not null
+  order by o.created_at limit 1)
+where ts.owner_device_hash is null;
+
+create or replace function public.block_table_session_devices(p_table_no text)
+returns void language plpgsql security definer set search_path = public as $$
+declare s public.table_sessions;
+begin
+  select * into s from public.table_sessions where table_no = p_table_no;
+  if not found then return; end if;
+  insert into public.blocked_devices
+    (table_no, device_hash, blocked_until, reason)
+  select distinct p_table_no, o.device_hash,
+         now() + interval '30 minutes', 'paid_or_release'
+  from public.orders o
+  where o.table_no = p_table_no
+    and o.device_hash is not null and length(o.device_hash) >= 8
+    and o.session_token in (
+      select jsonb_array_elements_text(
+        jsonb_build_array(s.owner_token)
+        || coalesce(s.authorized_tokens, '[]'::jsonb)))
+  on conflict (table_no, device_hash) do update set
+    blocked_until = excluded.blocked_until,
+    reason = excluded.reason, created_at = now();
+end $$;
+revoke all on function public.block_table_session_devices(text)
+  from public, anon, authenticated;
+
+create or replace function public.device_blocked_until(
+  p_table_no text, p_device_hash text)
+returns timestamptz language sql security definer set search_path = public as $$
+  select blocked_until from public.blocked_devices
+  where table_no = p_table_no and device_hash = p_device_hash
+    and blocked_until > now();
+$$;
+revoke all on function public.device_blocked_until(text, text)
+  from public, anon, authenticated;
+
+-- Settled close now also blocks the sitting's devices for 30 min.
+create or replace function public.close_table_session_if_settled(
+  p_table_no text, p_require_paid boolean default false)
+returns boolean language plpgsql security definer set search_path = public as $$
+declare s public.table_sessions; v_open boolean; v_paid boolean;
+begin
+  perform pg_advisory_xact_lock(hashtext('table-session:' || coalesce(p_table_no, '')));
+  select * into s from public.table_sessions
+  where table_no = p_table_no for update;
+  if not found or s.released_at is not null then return false; end if;
+  select bool_or(status in ('pending','cooking','served')
+                 or (status = 'done' and coalesce(paid,false) = false)),
+         bool_or(status = 'done' and coalesce(paid,false))
+    into v_open, v_paid
+  from public.orders
+  where table_no = p_table_no
+    and session_token in (
+      select jsonb_array_elements_text(
+        jsonb_build_array(s.owner_token)
+        || coalesce(s.authorized_tokens, '[]'::jsonb)));
+  if coalesce(v_open, false) then return false; end if;
+  if p_require_paid and not coalesce(v_paid, false) then return false; end if;
+  perform public.revoke_table_session_tokens(p_table_no);
+  perform public.block_table_session_devices(p_table_no);
+  update public.table_sessions set released_at = now()
+  where table_no = p_table_no;
+  return true;
+end $$;
+revoke all on function public.close_table_session_if_settled(text, boolean)
+  from public, anon, authenticated;
+
+create or replace function public.merchant_release_table_session(
+  p_merchant_token text, p_table_no text)
+returns boolean language plpgsql security definer set search_path = public as $$
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  if public.merchant_role(p_merchant_token) not in ('admin','cashier') then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  perform public.log_operation(p_merchant_token,'merchant_release_table_session','{}'::jsonb);
+  perform pg_advisory_xact_lock(hashtext('table-session:'||coalesce(p_table_no,'')));
+  perform public.revoke_table_session_tokens(p_table_no);
+  perform public.block_table_session_devices(p_table_no);
+  update public.table_sessions set released_at=now()
+  where table_no=p_table_no and released_at is null;
+  return found;
+end $$;
+grant execute on function public.merchant_release_table_session(text,text)
+  to anon, authenticated;
+
+create or replace function public.release_table_session(p_table_no text)
+returns boolean language plpgsql security definer set search_path = public as $$
+begin
+  perform pg_advisory_xact_lock(hashtext('table-session:' || coalesce(p_table_no,'')));
+  perform public.revoke_table_session_tokens(p_table_no);
+  perform public.block_table_session_devices(p_table_no);
+  update public.table_sessions set released_at = now()
+  where table_no = p_table_no and released_at is null;
+  return found;
+end $$;
+revoke all on function public.release_table_session(text)
+  from public, anon, authenticated;
+
+create or replace function public.merchant_list_device_blocks(
+  p_merchant_token text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_out jsonb;
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'table_no', table_no, 'device_hash', device_hash,
+           'blocked_until', blocked_until) order by blocked_until), '[]'::jsonb)
+    into v_out
+  from public.blocked_devices where blocked_until > now();
+  return v_out;
+end $$;
+grant execute on function public.merchant_list_device_blocks(text)
+  to anon, authenticated;
+
+create or replace function public.merchant_release_device_block(
+  p_merchant_token text, p_table_no text, p_device_hash text default null)
+returns boolean language plpgsql security definer set search_path = public as $$
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  if public.merchant_role(p_merchant_token) not in ('admin','cashier') then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  perform public.log_operation(p_merchant_token,'merchant_release_device_block',
+    jsonb_build_object('table_no',p_table_no));
+  delete from public.blocked_devices
+  where table_no = p_table_no
+    and (p_device_hash is null or device_hash = p_device_hash);
+  return found;
+end $$;
+grant execute on function public.merchant_release_device_block(text,text,text)
+  to anon, authenticated;
+
+drop function if exists public.table_session_status(text, text);
+create or replace function public.table_session_status(
+  p_table_no text, p_session_token text, p_device_hash text default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  s public.table_sessions;
+  v_active boolean;
+  v_mine boolean;
+  v_join_open boolean;
+  v_ended boolean;
+  v_blocked_until timestamptz;
+  v_joinable boolean;
+  v_device_blocked boolean;
+begin
+  perform pg_advisory_xact_lock(hashtext('table-session:' || coalesce(p_table_no,'')));
+  v_active := public.table_session_is_active(p_table_no);
+  select * into s from public.table_sessions where table_no = p_table_no;
+  v_mine := v_active and s.table_no is not null and (
+    s.owner_token = p_session_token
+    or coalesce(s.authorized_tokens,'[]'::jsonb) @> jsonb_build_array(p_session_token));
+  v_join_open := v_active and s.join_window_until is not null
+                 and s.join_window_until > now();
+  v_ended := not coalesce(v_mine,false)
+             and public.table_token_revoked(p_table_no, p_session_token);
+  v_blocked_until := public.device_blocked_until(p_table_no, p_device_hash);
+  v_joinable := v_active and coalesce(v_join_open,false)
+                and s.owner_device_hash is not null
+                and p_device_hash is not null
+                and s.owner_device_hash <> p_device_hash;
+  v_device_blocked := v_blocked_until is not null
+                      and not coalesce(v_mine,false)
+                      and not coalesce(v_joinable,false);
+  return jsonb_build_object(
+    'table_no', p_table_no,
+    'active', v_active,
+    'mine', coalesce(v_mine,false),
+    'joined', coalesce(v_mine,false),
+    'ended', coalesce(v_ended,false),
+    'released_at', case when v_ended then s.released_at else null end,
+    'device_blocked', coalesce(v_device_blocked,false),
+    'blocked_until', case when v_device_blocked then v_blocked_until else null end,
+    'join_open', coalesce(v_join_open,false),
+    'join_window_until', case when v_active then s.join_window_until else null end,
+    'can_order', not coalesce(v_ended,false)
+                 and not coalesce(v_device_blocked,false)
+                 and ((not v_active) or coalesce(v_mine,false)
+                      or coalesce(v_join_open,false)),
+    'device_count', case when v_active then
+      (select count(distinct t) from jsonb_array_elements_text(
+        jsonb_build_array(s.owner_token) || coalesce(s.authorized_tokens,'[]'::jsonb)) t)
+      else 0 end,
+    'started_at', case when v_active then s.started_at else null end,
+    'last_order_at', case when v_active then s.last_order_at else null end,
+    'expires_at', case when v_active then s.expires_at else null end);
+end $$;
+grant execute on function public.table_session_status(text,text,text)
+  to anon, authenticated;
+
+drop function if exists public.place_order(text,numeric,jsonb,text,uuid);
+create or replace function public.place_order(
+  p_table_no text, p_total numeric, p_items jsonb, p_session_token text,
+  p_order_id uuid default null, p_device_hash text default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare r record; v_menu public.menu_items; v_order public.orders;
+  s public.table_sessions; v_items jsonb; v_total numeric;
+  v_hash text; v_blocked_until timestamptz; v_joinable boolean;
+begin
+  if p_table_no is null or p_table_no !~ '^[1-9][0-9]*$'
+     or p_table_no::int > least(50,greatest(1,coalesce(
+          (select (value->>'count')::int from public.shop_settings
+           where key = 'table_count'),14)))
+     or p_session_token is null or length(p_session_token) < 16 then
+    raise exception 'TABLE_IN_USE';
+  end if;
+  v_hash := coalesce(nullif(btrim(p_device_hash), ''),
+    left(encode(sha256(convert_to(p_session_token,'UTF8')),'hex'),16));
+  perform pg_advisory_xact_lock(hashtext('table-session:' || p_table_no));
+  if p_order_id is not null then
+    select * into v_order from public.orders where id = p_order_id for update;
+    if found then
+      if v_order.session_token is distinct from p_session_token then
+        raise exception 'TABLE_IN_USE';
+      end if;
+      return to_jsonb(v_order) - 'session_token';
+    end if;
+  end if;
+  v_blocked_until := public.device_blocked_until(p_table_no, v_hash);
+  if public.table_session_is_active(p_table_no) then
+    select * into s from public.table_sessions
+    where table_no = p_table_no for update;
+    if s.owner_token = p_session_token
+       or coalesce(s.authorized_tokens,'[]'::jsonb)
+          @> jsonb_build_array(p_session_token) then
+      delete from public.blocked_devices
+      where table_no = p_table_no and device_hash = v_hash;
+      update public.table_sessions set last_order_at = now(),
+        expires_at = now() + interval '6 hours' where table_no = p_table_no;
+    elsif public.table_token_revoked(p_table_no, p_session_token) then
+      raise exception 'SESSION_ENDED';
+    elsif s.join_window_until is not null and s.join_window_until > now() then
+      v_joinable := s.owner_device_hash is not null
+                    and s.owner_device_hash <> v_hash;
+      if v_blocked_until is not null and not v_joinable then
+        raise exception 'DEVICE_BLOCKED';
+      end if;
+      delete from public.blocked_devices
+      where table_no = p_table_no and device_hash = v_hash;
+      update public.table_sessions
+      set authorized_tokens = coalesce(authorized_tokens,'[]'::jsonb)
+                              || jsonb_build_array(p_session_token),
+          last_order_at = now(), expires_at = now() + interval '6 hours'
+      where table_no = p_table_no;
+    elsif v_blocked_until is not null then
+      raise exception 'DEVICE_BLOCKED';
+    else
+      raise exception 'TABLE_IN_USE';
+    end if;
+  elsif public.table_token_revoked(p_table_no, p_session_token) then
+    raise exception 'SESSION_ENDED';
+  elsif v_blocked_until is not null then
+    raise exception 'DEVICE_BLOCKED';
+  else
+    insert into public.table_sessions
+      (table_no,owner_token,owner_device_hash,authorized_tokens,
+       join_window_until,started_at,last_order_at,expires_at,released_at)
+    values (p_table_no,p_session_token,v_hash,
+            jsonb_build_array(p_session_token),
+            now() + interval '5 minutes',now(),now(),
+            now() + interval '6 hours',null)
+    on conflict (table_no) do update set
+      owner_token = excluded.owner_token,
+      owner_device_hash = excluded.owner_device_hash,
+      authorized_tokens = excluded.authorized_tokens,
+      join_window_until = excluded.join_window_until,
+      started_at = excluded.started_at,
+      last_order_at = excluded.last_order_at,
+      expires_at = excluded.expires_at, released_at = null;
+  end if;
+  v_items := public.priced_order_items(p_items, true);
+  if exists (select 1 from jsonb_array_elements(v_items) e
+             join public.menu_items mi
+               on mi.id = (e->>'menu_item_id')::uuid
+             where not mi.available) then
+    raise exception 'SOLD_OUT:Set|套餐';
+  end if;
+  v_total := public.priced_items_total(v_items);
+  for r in
+    select menu_item_id as mid, qty
+    from public.stock_requirements(v_items) order by 1
+  loop
+    select * into v_menu from public.menu_items where id = r.mid for update;
+    if not v_menu.available or (v_menu.stock is not null and v_menu.stock < r.qty) then
+      raise exception 'SOLD_OUT:%|%', coalesce(nullif(v_menu.name_en,''),v_menu.name), v_menu.name;
+    end if;
+    if v_menu.stock is not null then
+      update public.menu_items set stock = stock - r.qty where id = r.mid;
+    end if;
+  end loop;
+  insert into public.orders(id,table_no,total,status,session_token,device_hash)
+  values (coalesce(p_order_id,gen_random_uuid()),p_table_no,v_total,
+          'pending',p_session_token,v_hash)
+  returning * into v_order;
+  insert into public.order_items
+    (order_id,menu_item_id,name,name_en,price,qty,remark,toppings)
+  select v_order.id,(e->>'menu_item_id')::uuid,e->>'name',
+         coalesce(e->>'name_en',''),(e->>'price')::numeric,
+         (e->>'qty')::int,coalesce(e->>'remark',''),
+         coalesce(e->'toppings','[]'::jsonb)
+  from jsonb_array_elements(v_items) e;
+  return to_jsonb(v_order) - 'session_token';
+end $$;
+grant execute on function
+  public.place_order(text,numeric,jsonb,text,uuid,text)
+  to anon, authenticated;
+
+-- Device cooldown adjustable (2026-12-22): merchant Settings
+-- 0/15/30/60 minutes, default 30, stored in shop_settings
+-- key device_cooldown_minutes = {"minutes": n}. 0 disables blocking
+-- (token revocation/rescan still applies).
+create or replace function public.device_cooldown_minutes()
+returns int language sql security definer set search_path = public as $$
+  select case when v in (0,15,30,60) then v else 30 end
+  from (select coalesce(
+    (select (value->>'minutes')::int from public.shop_settings
+     where key = 'device_cooldown_minutes'), 30) as v) t;
+$$;
+revoke all on function public.device_cooldown_minutes()
+  from public, anon, authenticated;
+
+create or replace function public.merchant_save_device_cooldown(
+  p_merchant_token text, p_minutes int)
+returns int language plpgsql security definer set search_path = public as $$
+declare v_n int := case when p_minutes in (0,15,30,60)
+                         then p_minutes else 30 end;
+begin
+  if public.merchant_role(p_merchant_token) is distinct from 'admin' then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  insert into public.shop_settings(key, value)
+  values ('device_cooldown_minutes', jsonb_build_object('minutes', v_n))
+  on conflict (key) do update set value = excluded.value,
+    updated_at = now();
+  perform public.log_operation(p_merchant_token, 'device_cooldown',
+    jsonb_build_object('minutes', v_n));
+  return v_n;
+end $$;
+grant execute on function public.merchant_save_device_cooldown(text,int)
+  to anon, authenticated;
+
+create or replace function public.public_shop_settings()
+returns jsonb language sql security definer set search_path = public as $$
+  select jsonb_build_object(
+    'remark_presets',
+      (select value from public.shop_settings where key = 'remark_presets'),
+    'table_count',
+      (select value from public.shop_settings where key = 'table_count'),
+    'low_stock_threshold',
+      (select value from public.shop_settings
+       where key = 'low_stock_threshold'),
+    'device_cooldown_minutes',
+      (select value from public.shop_settings
+       where key = 'device_cooldown_minutes'))
+$$;
+grant execute on function public.public_shop_settings()
+  to anon, authenticated;
+
+create or replace function public.block_table_session_devices(p_table_no text)
+returns void language plpgsql security definer set search_path = public as $$
+declare s public.table_sessions; v_minutes int;
+begin
+  v_minutes := public.device_cooldown_minutes();
+  if v_minutes = 0 then return; end if;
+  select * into s from public.table_sessions where table_no = p_table_no;
+  if not found then return; end if;
+  insert into public.blocked_devices
+    (table_no, device_hash, blocked_until, reason)
+  select distinct p_table_no, o.device_hash,
+         now() + make_interval(mins => v_minutes), 'paid_or_release'
+  from public.orders o
+  where o.table_no = p_table_no
+    and o.device_hash is not null and length(o.device_hash) >= 8
+    and o.session_token in (
+      select jsonb_array_elements_text(
+        jsonb_build_array(s.owner_token)
+        || coalesce(s.authorized_tokens, '[]'::jsonb)))
+  on conflict (table_no, device_hash) do update set
+    blocked_until = excluded.blocked_until,
+    reason = excluded.reason, created_at = now();
+end $$;
+revoke all on function public.block_table_session_devices(text)
+  from public, anon, authenticated;
+
+-- Merchant cancel blocks + whitelist (2026-12-22): merchant
+-- cancel/reject blocks that order's device_hash at the same table for
+-- the cooldown minutes. Whitelisted devices skip cooldown entirely
+-- (order-card Whitelist button; Settings list/remove). Undo cancel
+-- restores the order, unblocks the device, un-revokes its token and
+-- reopens the table session.
+create table if not exists public.whitelisted_devices (
+  device_hash text primary key,
+  label text not null default '',
+  created_at timestamptz not null default now()
+);
+alter table public.whitelisted_devices enable row level security;
+revoke all on public.whitelisted_devices from public, anon, authenticated;
+
+create or replace function public.device_whitelisted(p_device_hash text)
+returns boolean language sql security definer set search_path = public as $$
+  select p_device_hash is not null and exists (
+    select 1 from public.whitelisted_devices
+    where device_hash = p_device_hash);
+$$;
+revoke all on function public.device_whitelisted(text)
+  from public, anon, authenticated;
+
+create or replace function public.device_blocked_until(
+  p_table_no text, p_device_hash text)
+returns timestamptz language sql security definer set search_path = public as $$
+  select blocked_until from public.blocked_devices
+  where table_no = p_table_no and device_hash = p_device_hash
+    and blocked_until > now()
+    and not public.device_whitelisted(p_device_hash);
+$$;
+revoke all on function public.device_blocked_until(text, text)
+  from public, anon, authenticated;
+
+create or replace function public.block_one_device(
+  p_table_no text, p_device_hash text)
+returns void language plpgsql security definer set search_path = public as $$
+declare v_minutes int;
+begin
+  v_minutes := public.device_cooldown_minutes();
+  if v_minutes = 0 or p_device_hash is null
+     or length(p_device_hash) < 8
+     or public.device_whitelisted(p_device_hash) then
+    return;
+  end if;
+  insert into public.blocked_devices
+    (table_no, device_hash, blocked_until, reason)
+  values (p_table_no, p_device_hash,
+          now() + make_interval(mins => v_minutes), 'paid_or_release')
+  on conflict (table_no, device_hash) do update set
+    blocked_until = excluded.blocked_until,
+    reason = excluded.reason, created_at = now();
+end $$;
+revoke all on function public.block_one_device(text, text)
+  from public, anon, authenticated;
+
+create or replace function public.merchant_whitelist_device(
+  p_merchant_token text, p_device_hash text, p_label text default '')
+returns boolean language plpgsql security definer set search_path = public as $$
+begin
+  if public.merchant_role(p_merchant_token) not in ('admin','cashier') then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  if p_device_hash is null or length(p_device_hash) < 8 then
+    return false;
+  end if;
+  insert into public.whitelisted_devices(device_hash, label)
+  values (p_device_hash, coalesce(p_label,''))
+  on conflict (device_hash) do update set label = excluded.label;
+  delete from public.blocked_devices where device_hash = p_device_hash;
+  perform public.log_operation(p_merchant_token,'merchant_whitelist_device',
+    jsonb_build_object('device_hash', left(p_device_hash,8)));
+  return true;
+end $$;
+grant execute on function public.merchant_whitelist_device(text,text,text)
+  to anon, authenticated;
+
+create or replace function public.merchant_list_whitelisted_devices(
+  p_merchant_token text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_out jsonb;
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'device_hash', device_hash, 'label', label,
+           'created_at', created_at) order by created_at), '[]'::jsonb)
+    into v_out
+  from public.whitelisted_devices;
+  return v_out;
+end $$;
+grant execute on function public.merchant_list_whitelisted_devices(text)
+  to anon, authenticated;
+
+create or replace function public.merchant_remove_whitelisted_device(
+  p_merchant_token text, p_device_hash text)
+returns boolean language plpgsql security definer set search_path = public as $$
+begin
+  if public.merchant_role(p_merchant_token) is distinct from 'admin' then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  delete from public.whitelisted_devices where device_hash = p_device_hash;
+  perform public.log_operation(p_merchant_token,
+    'merchant_remove_whitelisted_device',
+    jsonb_build_object('device_hash', left(coalesce(p_device_hash,''),8)));
+  return found;
+end $$;
+grant execute on function public.merchant_remove_whitelisted_device(text,text)
+  to anon, authenticated;
+
+-- Merchant cancel/reject: block that device at this table.
+create or replace function public.merchant_cancel_order(
+  p_merchant_token text, p_order_id uuid)
+returns boolean language plpgsql security definer set search_path = public as $$
+declare v_id uuid; v_table text; v_hash text;
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  if public.merchant_role(p_merchant_token) not in ('admin','cashier') then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  perform public.log_operation(p_merchant_token,'merchant_cancel_order',jsonb_build_object('order_id',p_order_id));
+  select table_no, device_hash into v_table, v_hash
+  from public.orders where id=p_order_id;
+  if v_table is not null then
+    perform pg_advisory_xact_lock(hashtext('table-session:'||v_table));
+  end if;
+  update public.orders set status='cancelled', updated_at=now()
+  where id=p_order_id and status in ('pending','cooking','served')
+  returning id into v_id;
+  if v_id is null then return false; end if;
+  update public.menu_items mi set stock = mi.stock + agg.qty
+  from public.order_stock_requirements(p_order_id) agg
+  where mi.id=agg.menu_item_id and mi.stock is not null;
+  perform public.block_one_device(v_table, v_hash);
+  if v_table is not null then
+    perform public.close_table_session_if_settled(v_table, true);
+  end if;
+  return true;
+end $$;
+grant execute on function public.merchant_cancel_order(text,uuid)
+  to anon, authenticated;
+
+-- Undo cancel: restore order + unblock + un-revoke + reopen session.
+create or replace function public.merchant_undo_order_status(
+  p_merchant_token text, p_order_id uuid,
+  p_expected_status text, p_restore_status text)
+returns boolean language plpgsql security definer set search_path = public as $$
+declare v_cur text; r record; m public.menu_items; v_order public.orders;
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  if public.merchant_role(p_merchant_token) not in ('admin','cashier') then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  perform public.log_operation(p_merchant_token,'merchant_undo_order_status',jsonb_build_object('order_id',p_order_id));
+  if not ((p_expected_status='cooking' and p_restore_status='pending')
+       or (p_expected_status='done' and p_restore_status in ('cooking','served'))
+       or (p_expected_status='cancelled'
+           and p_restore_status in ('pending','cooking','served'))) then
+    return false;
+  end if;
+  select * into v_order from public.orders where id=p_order_id for update;
+  if not found or v_order.status is distinct from p_expected_status then
+    return false;
+  end if;
+  v_cur := v_order.status;
+  if p_expected_status='cancelled' then
+    for r in select menu_item_id,qty
+             from public.order_stock_requirements(p_order_id) loop
+      select * into m from public.menu_items where id=r.menu_item_id for update;
+      if m.stock is not null and m.stock < r.qty then return false; end if;
+    end loop;
+    update public.menu_items mi set stock=mi.stock-agg.qty
+    from public.order_stock_requirements(p_order_id) agg
+    where mi.id=agg.menu_item_id and mi.stock is not null;
+  end if;
+  update public.orders set status=p_restore_status, updated_at=now(),
+    accepted_at=case when p_restore_status='pending' then null
+                     else accepted_at end
+  where id=p_order_id;
+  if p_expected_status='cancelled' then
+    delete from public.blocked_devices
+    where table_no = v_order.table_no
+      and device_hash = v_order.device_hash;
+    if v_order.session_token is not null then
+      delete from public.table_session_revocations
+      where table_no = v_order.table_no
+        and token_hash = encode(
+          sha256(convert_to(v_order.session_token,'UTF8')),'hex');
+      update public.table_sessions set
+        released_at = null,
+        expires_at = now() + interval '6 hours',
+        authorized_tokens =
+          case when coalesce(authorized_tokens,'[]'::jsonb)
+                    @> jsonb_build_array(v_order.session_token)
+               then authorized_tokens
+               else coalesce(authorized_tokens,'[]'::jsonb)
+                    || jsonb_build_array(v_order.session_token) end
+      where table_no = v_order.table_no;
+    end if;
+  end if;
+  return true;
+end $$;
+grant execute on function
+  public.merchant_undo_order_status(text,uuid,text,text)
+  to anon, authenticated;
+
+-- Blocked joined device cannot add more (merchant-cancel case):
+-- place_order mine branch no longer clears the block.
+drop function if exists public.place_order(text,numeric,jsonb,text,uuid,text);
+create or replace function public.place_order(
+  p_table_no text, p_total numeric, p_items jsonb, p_session_token text,
+  p_order_id uuid default null, p_device_hash text default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare r record; v_menu public.menu_items; v_order public.orders;
+  s public.table_sessions; v_items jsonb; v_total numeric;
+  v_hash text; v_blocked_until timestamptz; v_joinable boolean;
+begin
+  if p_table_no is null or p_table_no !~ '^[1-9][0-9]*$'
+     or p_table_no::int > least(50,greatest(1,coalesce(
+          (select (value->>'count')::int from public.shop_settings
+           where key = 'table_count'),14)))
+     or p_session_token is null or length(p_session_token) < 16 then
+    raise exception 'TABLE_IN_USE';
+  end if;
+  v_hash := coalesce(nullif(btrim(p_device_hash), ''),
+    left(encode(sha256(convert_to(p_session_token,'UTF8')),'hex'),16));
+  perform pg_advisory_xact_lock(hashtext('table-session:' || p_table_no));
+  if p_order_id is not null then
+    select * into v_order from public.orders where id = p_order_id for update;
+    if found then
+      if v_order.session_token is distinct from p_session_token then
+        raise exception 'TABLE_IN_USE';
+      end if;
+      return to_jsonb(v_order) - 'session_token';
+    end if;
+  end if;
+  v_blocked_until := public.device_blocked_until(p_table_no, v_hash);
+  if public.table_session_is_active(p_table_no) then
+    select * into s from public.table_sessions
+    where table_no = p_table_no for update;
+    if s.owner_token = p_session_token
+       or coalesce(s.authorized_tokens,'[]'::jsonb)
+          @> jsonb_build_array(p_session_token) then
+      if v_blocked_until is not null then
+        raise exception 'DEVICE_BLOCKED';
+      end if;
+      update public.table_sessions set last_order_at = now(),
+        expires_at = now() + interval '6 hours' where table_no = p_table_no;
+    elsif public.table_token_revoked(p_table_no, p_session_token) then
+      raise exception 'SESSION_ENDED';
+    elsif s.join_window_until is not null and s.join_window_until > now() then
+      v_joinable := s.owner_device_hash is not null
+                    and s.owner_device_hash <> v_hash;
+      if v_blocked_until is not null and not v_joinable then
+        raise exception 'DEVICE_BLOCKED';
+      end if;
+      delete from public.blocked_devices
+      where table_no = p_table_no and device_hash = v_hash;
+      update public.table_sessions
+      set authorized_tokens = coalesce(authorized_tokens,'[]'::jsonb)
+                              || jsonb_build_array(p_session_token),
+          last_order_at = now(), expires_at = now() + interval '6 hours'
+      where table_no = p_table_no;
+    elsif v_blocked_until is not null then
+      raise exception 'DEVICE_BLOCKED';
+    else
+      raise exception 'TABLE_IN_USE';
+    end if;
+  elsif public.table_token_revoked(p_table_no, p_session_token) then
+    raise exception 'SESSION_ENDED';
+  elsif v_blocked_until is not null then
+    raise exception 'DEVICE_BLOCKED';
+  else
+    insert into public.table_sessions
+      (table_no,owner_token,owner_device_hash,authorized_tokens,
+       join_window_until,started_at,last_order_at,expires_at,released_at)
+    values (p_table_no,p_session_token,v_hash,
+            jsonb_build_array(p_session_token),
+            now() + interval '5 minutes',now(),now(),
+            now() + interval '6 hours',null)
+    on conflict (table_no) do update set
+      owner_token = excluded.owner_token,
+      owner_device_hash = excluded.owner_device_hash,
+      authorized_tokens = excluded.authorized_tokens,
+      join_window_until = excluded.join_window_until,
+      started_at = excluded.started_at,
+      last_order_at = excluded.last_order_at,
+      expires_at = excluded.expires_at, released_at = null;
+  end if;
+  v_items := public.priced_order_items(p_items, true);
+  if exists (select 1 from jsonb_array_elements(v_items) e
+             join public.menu_items mi
+               on mi.id = (e->>'menu_item_id')::uuid
+             where not mi.available) then
+    raise exception 'SOLD_OUT:Set|套餐';
+  end if;
+  v_total := public.priced_items_total(v_items);
+  for r in
+    select menu_item_id as mid, qty
+    from public.stock_requirements(v_items) order by 1
+  loop
+    select * into v_menu from public.menu_items where id = r.mid for update;
+    if not v_menu.available or (v_menu.stock is not null and v_menu.stock < r.qty) then
+      raise exception 'SOLD_OUT:%|%', coalesce(nullif(v_menu.name_en,''),v_menu.name), v_menu.name;
+    end if;
+    if v_menu.stock is not null then
+      update public.menu_items set stock = stock - r.qty where id = r.mid;
+    end if;
+  end loop;
+  insert into public.orders(id,table_no,total,status,session_token,device_hash)
+  values (coalesce(p_order_id,gen_random_uuid()),p_table_no,v_total,
+          'pending',p_session_token,v_hash)
+  returning * into v_order;
+  insert into public.order_items
+    (order_id,menu_item_id,name,name_en,price,qty,remark,toppings)
+  select v_order.id,(e->>'menu_item_id')::uuid,e->>'name',
+         coalesce(e->>'name_en',''),(e->>'price')::numeric,
+         (e->>'qty')::int,coalesce(e->>'remark',''),
+         coalesce(e->'toppings','[]'::jsonb)
+  from jsonb_array_elements(v_items) e;
+  return to_jsonb(v_order) - 'session_token';
+end $$;
+grant execute on function
+  public.place_order(text,numeric,jsonb,text,uuid,text)
+  to anon, authenticated;
+
+-- Status: blocked joined device reports device_blocked too.
+drop function if exists public.table_session_status(text,text,text);
+create or replace function public.table_session_status(
+  p_table_no text, p_session_token text, p_device_hash text default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  s public.table_sessions;
+  v_active boolean;
+  v_mine boolean;
+  v_join_open boolean;
+  v_ended boolean;
+  v_blocked_until timestamptz;
+  v_joinable boolean;
+  v_device_blocked boolean;
+begin
+  perform pg_advisory_xact_lock(hashtext('table-session:' || coalesce(p_table_no,'')));
+  v_active := public.table_session_is_active(p_table_no);
+  select * into s from public.table_sessions where table_no = p_table_no;
+  v_mine := v_active and s.table_no is not null and (
+    s.owner_token = p_session_token
+    or coalesce(s.authorized_tokens,'[]'::jsonb) @> jsonb_build_array(p_session_token));
+  v_join_open := v_active and s.join_window_until is not null
+                 and s.join_window_until > now();
+  v_ended := not coalesce(v_mine,false)
+             and public.table_token_revoked(p_table_no, p_session_token);
+  v_blocked_until := public.device_blocked_until(p_table_no, p_device_hash);
+  v_joinable := not coalesce(v_mine,false) and v_active
+                and coalesce(v_join_open,false)
+                and s.owner_device_hash is not null
+                and p_device_hash is not null
+                and s.owner_device_hash <> p_device_hash;
+  v_device_blocked := v_blocked_until is not null
+                      and not coalesce(v_joinable,false);
+  return jsonb_build_object(
+    'table_no', p_table_no,
+    'active', v_active,
+    'mine', coalesce(v_mine,false),
+    'joined', coalesce(v_mine,false),
+    'ended', coalesce(v_ended,false),
+    'released_at', case when v_ended then s.released_at else null end,
+    'device_blocked', coalesce(v_device_blocked,false),
+    'blocked_until', case when v_device_blocked then v_blocked_until else null end,
+    'join_open', coalesce(v_join_open,false),
+    'join_window_until', case when v_active then s.join_window_until else null end,
+    'can_order', not coalesce(v_ended,false)
+                 and not coalesce(v_device_blocked,false)
+                 and ((not v_active) or coalesce(v_mine,false)
+                      or coalesce(v_join_open,false)),
+    'device_count', case when v_active then
+      (select count(distinct t) from jsonb_array_elements_text(
+        jsonb_build_array(s.owner_token) || coalesce(s.authorized_tokens,'[]'::jsonb)) t)
+      else 0 end,
+    'started_at', case when v_active then s.started_at else null end,
+    'last_order_at', case when v_active then s.last_order_at else null end,
+    'expires_at', case when v_active then s.expires_at else null end);
+end $$;
+grant execute on function public.table_session_status(text,text,text)
+  to anon, authenticated;
+
+-- Reviews after paid (2026-12-22)
+create table if not exists public.reviews (
+  id uuid primary key default gen_random_uuid(),
+  table_no text not null,
+  order_id uuid not null references public.orders(id) on delete cascade,
+  device_hash text not null default '',
+  rating integer not null check (rating between 1 and 5),
+  comment text not null default '' check (char_length(comment) <= 500),
+  created_at timestamptz not null default now(),
+  unique (order_id, device_hash)
+);
+create index if not exists reviews_created_idx
+  on public.reviews (created_at desc);
+alter table public.reviews enable row level security;
+revoke all on public.reviews from anon, authenticated;
+
+create or replace function public.submit_review(
+  p_order_id uuid, p_session_token text, p_device_hash text,
+  p_rating integer, p_comment text)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare v_o public.orders%rowtype; v_id uuid;
+begin
+  if p_rating is null or p_rating < 1 or p_rating > 5 then
+    raise exception 'BAD_RATING';
+  end if;
+  select * into v_o from public.orders where id = p_order_id for update;
+  if not found then raise exception 'NOT_FOUND'; end if;
+  if v_o.status <> 'done' or not coalesce(v_o.paid,false) then
+    raise exception 'NOT_PAID';
+  end if;
+  if coalesce(v_o.session_token,'') = ''
+     or coalesce(p_session_token,'') <> v_o.session_token then
+    raise exception 'NOT_YOURS';
+  end if;
+  insert into public.reviews(table_no,order_id,device_hash,rating,comment)
+  values (v_o.table_no, v_o.id, coalesce(p_device_hash,''),
+          p_rating, left(coalesce(p_comment,''),500))
+  on conflict (order_id, device_hash) do update
+    set rating=excluded.rating, comment=excluded.comment,
+        created_at=now()
+  returning id into v_id;
+  return jsonb_build_object('ok',true,'id',v_id);
+end $$;
+revoke all on function public.submit_review(uuid,text,text,integer,text)
+  from public;
+grant execute on function public.submit_review(uuid,text,text,integer,text)
+  to anon, authenticated;
+
+create or replace function public.merchant_list_reviews(
+  p_merchant_token text, p_limit integer default 20)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare v_avg numeric; v_count integer; v_rows jsonb;
+begin
+  if public.merchant_role(p_merchant_token) not in ('admin','cashier') then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  select coalesce(round(avg(rating)::numeric,1),0), count(*)
+    into v_avg, v_count from public.reviews;
+  select coalesce(jsonb_agg(x order by x.created_at desc),'[]'::jsonb)
+    into v_rows
+  from (select id, table_no, order_id, rating, comment, created_at
+        from public.reviews
+        order by created_at desc
+        limit greatest(1, least(coalesce(p_limit,20),100))) x;
+  return jsonb_build_object('avg',v_avg,'count',v_count,'reviews',v_rows);
+end $$;
+revoke all on function public.merchant_list_reviews(text,integer)
+  from public;
+grant execute on function public.merchant_list_reviews(text,integer)
+  to anon, authenticated;
