@@ -5223,3 +5223,69 @@ returns jsonb language sql security definer set search_path = public as $$
 $$;
 grant execute on function public.public_shop_settings()
   to anon, authenticated;
+
+-- Round 8 review/history sync (2026-12-22):
+-- After paid/rescan the session token rotates, so summaries keyed only
+-- by session_token returned [] and history stayed Pending / review
+-- candidates vanished. Accept the stable device_hash as ownership too.
+create or replace function public.customer_get_order_summaries_v2(
+  p_order_ids uuid[], p_session_token text, p_device_hash text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_out jsonb;
+begin
+  if p_order_ids is null or cardinality(p_order_ids) = 0
+     or cardinality(p_order_ids) > 50 then
+    return '[]'::jsonb;
+  end if;
+  if coalesce(length(p_session_token),0) < 16
+     and coalesce(length(p_device_hash),0) < 16 then
+    return '[]'::jsonb;
+  end if;
+  select coalesce(jsonb_agg(public.order_json(o.id)
+                            order by o.created_at desc), '[]'::jsonb)
+    into v_out
+  from public.orders o
+  where o.id = any(p_order_ids)
+    and ((coalesce(length(p_session_token),0) >= 16
+          and o.session_token = p_session_token)
+      or (coalesce(length(p_device_hash),0) >= 16
+          and o.device_hash = p_device_hash));
+  return v_out;
+end $$;
+grant execute on function
+  public.customer_get_order_summaries_v2(uuid[],text,text)
+  to anon, authenticated;
+create or replace function public.submit_review(
+  p_order_id uuid, p_session_token text, p_device_hash text,
+  p_rating integer, p_comment text)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare v_o public.orders%rowtype; v_id uuid;
+begin
+  if p_rating is null or p_rating < 1 or p_rating > 5 then
+    raise exception 'BAD_RATING';
+  end if;
+  select * into v_o from public.orders where id = p_order_id for update;
+  if not found then raise exception 'NOT_FOUND'; end if;
+  if v_o.status <> 'done' or not coalesce(v_o.paid,false) then
+    raise exception 'NOT_PAID';
+  end if;
+  if not ((coalesce(v_o.session_token,'') <> ''
+           and coalesce(p_session_token,'') = v_o.session_token)
+       or (coalesce(v_o.device_hash,'') <> ''
+           and coalesce(p_device_hash,'') = v_o.device_hash)) then
+    raise exception 'NOT_YOURS';
+  end if;
+  insert into public.reviews(table_no,order_id,device_hash,rating,comment)
+  values (v_o.table_no, v_o.id, coalesce(p_device_hash,''),
+          p_rating, left(coalesce(p_comment,''),500))
+  on conflict (order_id, device_hash) do update
+    set rating=excluded.rating, comment=excluded.comment,
+        created_at=now()
+  returning id into v_id;
+  return jsonb_build_object('ok',true,'id',v_id);
+end $$;
+revoke all on function public.submit_review(uuid,text,text,integer,text)
+  from public;
+grant execute on function public.submit_review(uuid,text,text,integer,text)
+  to anon, authenticated;

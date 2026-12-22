@@ -275,11 +275,14 @@ box-shadow:var(--shadow);padding:19px;margin-bottom:14px}
 .order-line{display:flex;justify-content:space-between;gap:12px;padding:7px 0;font-size:15.5px;
 font-variant-numeric:tabular-nums}
 .order-line .r{color:var(--warn);font-size:13.5px;font-weight:700}
-.toast{pointer-events:none;position:fixed;left:50%;top:18px;transform:translate(-50%,-90px);z-index:90;
-background:#2b2118;color:#fff8ec;padding:13px 22px;border-radius:999px;font-weight:800;font-size:15px;
-transition:transform .32s cubic-bezier(.3,1.2,.4,1);box-shadow:0 14px 32px rgba(0,0,0,.32);
-max-width:92vw;text-align:center;white-space:nowrap}
-.toast.show{transform:translate(-50%,0)}
+.toast{pointer-events:none;position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom));transform:translate(-50%,24px);opacity:0;z-index:90;
+background:#2b2118;color:#fff8ec;padding:13px 22px;border-radius:18px;font-weight:800;font-size:15px;line-height:1.45;
+transition:transform .32s cubic-bezier(.3,1.2,.4,1),opacity .25s;box-shadow:0 14px 32px rgba(0,0,0,.32);
+width:max-content;max-width:min(92vw,520px);text-align:center;white-space:normal;overflow-wrap:anywhere}
+.toast.show{transform:translate(-50%,0);opacity:1}
+.offline-indicator{position:fixed;left:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:95;display:none;align-items:center;gap:7px;background:#7b1d12;color:#fff8ec;border:1px solid #e8b4a8;border-radius:999px;padding:9px 13px;font-size:13px;font-weight:800;box-shadow:0 10px 26px rgba(0,0,0,.28)}
+.offline-indicator.show{display:flex}.offline-indicator .dot{width:9px;height:9px;border-radius:50%;background:#ffb3a3}
+@media print{.offline-indicator{display:none!important}}
 .dish .pic{position:relative;border:0;padding:0;cursor:default}
 .dish .pic.has-photo{cursor:zoom-in}
 .order-meta-line{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:10px;color:var(--mut);font-size:13.5px;font-weight:650}
@@ -1272,6 +1275,7 @@ button:disabled{cursor:not-allowed!important}
 <div id="app"></div>
 <div id="print-area"></div>
 <div class="toast" id="toast"></div>
+<div class="offline-indicator" id="offline-indicator" role="status" aria-live="polite"></div>
 <div class="undo-toast" id="undo-toast" role="status" aria-live="polite"></div>
 <script>
 'use strict';
@@ -1680,11 +1684,24 @@ function deviceIdleMinutes(){
   const n=parseInt(LS.get('qr_device_idle_minutes',15));
   return [0,5,10,15,30].includes(n) ? n : 15;
 }
-let lastCustomerActivity=Date.now();
-function markCustomerActivity(){ if(!idleExpired()) lastCustomerActivity=Date.now(); }
+let lastCustomerActivity=(()=>{try{return Number(JSON.parse(localStorage.getItem('qr_last_customer_activity')||'0'))||Date.now();}catch(e){return Date.now();}})();
+let lastActivityPersist=0;
+function idleLockActive(){ return !!LS.get('qr_idle_locked',false); }
+function markCustomerActivity(){
+  if(idleLockActive() || idleExpired()){ LS.set('qr_idle_locked',true); return; }
+  lastCustomerActivity=Date.now();
+  if(Date.now()-lastActivityPersist>5000){ lastActivityPersist=Date.now();
+    LS.set('qr_last_customer_activity',lastCustomerActivity); }
+}
 function idleExpired(){
   const m=deviceIdleMinutes();
-  return m>0 && Date.now()-lastCustomerActivity>m*60000;
+  const expired=m>0 && Date.now()-lastCustomerActivity>m*60000;
+  if(expired) LS.set('qr_idle_locked',true);
+  return idleLockActive() || expired;
+}
+function clearIdleLockByScanner(){
+  LS.set('qr_idle_locked',false); lastCustomerActivity=Date.now();
+  LS.set('qr_last_customer_activity',lastCustomerActivity);
 }
 ['pointerdown','keydown','touchstart','scroll'].forEach(ev=>
   document.addEventListener(ev,markCustomerActivity,{passive:true}));
@@ -1783,8 +1800,14 @@ function queueOffline(entry){
      q.some(x=>x.kind==='order'&&x.order&&x.order.id===entry.order.id))
     return q.length;
   q.push(Object.assign({queued_at:new Date().toISOString()},entry));
-  LS.set('qr_offline_queue',q);
+  LS.set('qr_offline_queue',q); updateOfflineIndicator();
   return q.length;
+}
+function updateOfflineIndicator(){
+  const el=document.getElementById('offline-indicator'); if(!el) return;
+  const q=offlineQueue().length, off=!navigator.onLine;
+  el.classList.toggle('show',off||q>0);
+  el.innerHTML='<span class="dot"></span>'+(off?'Offline 离线':'Online 已联网')+(q?' · Queue 队列 '+q+' 条':'');
 }
 function isNetworkError(e){
   const m=String((e&&e.message)||e||'');
@@ -1814,12 +1837,14 @@ async function syncOfflineQueue(){
       else remain.push(entry);
     }
   }
-  LS.set('qr_offline_queue',remain);
+  LS.set('qr_offline_queue',remain); updateOfflineIndicator();
   offlineSyncing=false;
   if(done) toast('Offline queue synced 离线队列已同步 '+done+' 条');
   return done;
 }
-window.addEventListener('online',()=>{ syncOfflineQueue(); });
+window.addEventListener('online',()=>{ updateOfflineIndicator(); syncOfflineQueue(); });
+window.addEventListener('offline',updateOfflineIndicator);
+document.addEventListener('DOMContentLoaded',updateOfflineIndicator);
 setInterval(()=>{ if(navigator.onLine) syncOfflineQueue(); },30000);
 
 /* ---- toppings 加料 ---- */
@@ -2151,6 +2176,7 @@ function handleScanArrival(){
     if(!table || params.get('app')) return false;
     const ts=freshScanTimestamp(params);
     if(ts){
+      clearIdleLockByScanner();
       LS.set('qr_last_scan_ts',ts);
       try{ const u=new URL(location.href);
         ['t','scan','ts'].forEach(k=>u.searchParams.delete(k));
@@ -2842,7 +2868,9 @@ const DB = {
       const byId=new Map(LS.get('qr_orders',[]).map(o=>[String(o.id),o]));
       return wanted.map(id=>byId.get(id)).filter(Boolean);
     }
-    const rpc=await readRpc('customer_get_order_summaries',
+    let rpc=await readRpc('customer_get_order_summaries_v2',
+      {p_order_ids:wanted,p_session_token:deviceToken(),p_device_hash:stableDeviceHash()});
+    if(rpc.missing) rpc=await readRpc('customer_get_order_summaries',
       {p_order_ids:wanted,p_session_token:deviceToken()});
     if(!rpc.missing){
       const byId=new Map((rpc.data||[]).map(o=>[String(o.id),o]));
@@ -4008,7 +4036,8 @@ async function refillCartFromOrder(order){
 }
 function syncCustomerHistoryStatus(orders){
   const byTable={};
-  (orders||[]).forEach(o=>{ if(o&&o.id&&o.table_no)
+  (orders||[]).forEach(o=>{ if(o&&o.id) o.table_no=o.table_no||tableNo;
+    if(o&&o.id&&o.table_no)
     (byTable[String(o.table_no)]=byTable[String(o.table_no)]||[]).push(o); });
   Object.entries(byTable).forEach(([table,list])=>{
     const hist=customerHistory(table); if(!hist.length) return;
@@ -4045,11 +4074,11 @@ function openCustomerHistory(){
     const o=list[Number(b.dataset.historyReorder)];
     if(o) refillCartFromOrder(o);
   });
-  if(list.length && !openCustomerHistory._refreshing){
+  if(list.length && !openCustomerHistory._refreshing && Date.now()-(openCustomerHistory._refreshedAt||0)>10000){
     openCustomerHistory._refreshing=true;
     DB.getOrderSummaries(list.map(o=>o.id)).then(fresh=>{
       syncCustomerHistoryStatus(fresh);
-      openCustomerHistory._refreshing=false;
+      openCustomerHistory._refreshing=false; openCustomerHistory._refreshedAt=Date.now();
       if(d.classList.contains('open')) openCustomerHistory();
     }).catch(()=>{ openCustomerHistory._refreshing=false; });
   }
@@ -4213,7 +4242,6 @@ async function refreshActiveOrderPill(){
         String(o.table_no)===String(table))
       .sort((a,b)=>new Date(b.created_at)-new Date(a.created_at))[0];
     if(paidDone) maybeReviewPrompt(paidDone,fetched);
-    if(reviewPromptOpen) return;
     const now=Date.now();
     const byId=new Map(fetched.map(o=>[String(o.id),o]));
     const paidSeen=markPaidSeen(table,fetched,now);
@@ -4714,13 +4742,13 @@ function reviewPromptedIds(){
 function maybeReviewPrompt(order,tracked){
   if(!order || reviewPromptOpen) return;
   if(order.status!=='done' || !isPaid(order)) return;
-  if(!tableSessionEnded(order.table_no) && !tableDeviceBlocked(order.table_no) &&
-     !reviewCandidateIds(order.table_no).includes(String(order.id)))
-    return;
-  const open=(tracked||[]).some(o=>isOpenSessionOrder(o));
+  const paidAt=new Date(order.updated_at||order.created_at).getTime();
+  if(!isNaN(paidAt) && Date.now()-paidAt>15*60000 &&
+     !reviewCandidateIds(order.table_no).includes(String(order.id))) return;
+  const open=(tracked||[]).some(o=>String(o.id)!==String(order.id)&&isOpenSessionOrder(o));
   if(open) return;
   if(reviewPromptedIds().includes(String(order.id))) return;
-  if(document.querySelector('.confirm-mask')) return;
+  if(document.querySelector('.confirm-mask')){ setTimeout(()=>maybeReviewPrompt(order,tracked),1200); return; }
   showReviewPrompt(order);
 }
 function finishPaidSession(table){
@@ -4950,7 +4978,7 @@ async function renderOrderStatus(orderId){
       tableSessionStatus.active,tableSessionStatus.mine,tableSessionStatus.join_open,
       tableSessionStatus.ended,tableSessionStatus.device_blocked,rescanRequired(o.table_no)?1:0,
       Math.floor(Date.now()/60000)]);
-    if(drawSig===lastDrawSig && main.innerHTML) return;
+    if(drawSig===lastDrawSig && main.innerHTML){ maybeReviewPrompt(o,tracked); return; }
     lastDrawSig=drawSig;
     rememberCustomerHistory(o);
     if(o.status==='cancelled') forgetCustomerOrder(o.table_no,o.id);
@@ -5611,11 +5639,11 @@ function backupButtonsHTML(){
     '<input type="file" accept=".json,application/json" '+
     'data-restore-file style="display:none">';
 }
-function printClosingReceipt(st){
+function printReceiptHTML(html){
   const stg=receiptSettings();
   const area=document.getElementById('print-area');
   area.style.width=stg.width+'mm';
-  area.innerHTML=closingReceiptHTML(st);
+  area.innerHTML=html;
   let pageStyle=document.getElementById('receipt-page-style');
   if(!pageStyle){ pageStyle=document.createElement('style'); pageStyle.id='receipt-page-style';
     document.head.appendChild(pageStyle); }
@@ -5627,6 +5655,7 @@ function printClosingReceipt(st){
   setTimeout(cleanup,1500);
   return true;
 }
+function printClosingReceipt(st){ return printReceiptHTML(closingReceiptHTML(st)); }
 
 /* ================= 商家后台 ================= */
 const DEFAULT_PIN = '1234';
@@ -5792,10 +5821,10 @@ function closingPinGateHTML(){
     '结账页尚未加密，请现在设置专用 PIN，不能和后台 PIN 相同。</div>' +
     '<div class="field"><label>New Closing PIN 新结账 PIN（4-8 位数字）</label>' +
     '<input id="closing-pin-new" type="password" inputmode="numeric" maxlength="8" ' +
-    'placeholder="••••" autocomplete="new-password"></div>' +
+    'placeholder="PIN" autocomplete="new-password"></div>' +
     '<div class="field"><label>Confirm PIN 再次输入</label>' +
     '<input id="closing-pin-confirm" type="password" inputmode="numeric" maxlength="8" ' +
-    'placeholder="••••" autocomplete="new-password"></div>' +
+    'placeholder="PIN" autocomplete="new-password"></div>' +
     '<div class="closing-pin-error" id="closing-pin-error" role="alert"></div>' +
     '<button type="button" class="big-btn" id="closing-pin-set">Set PIN &amp; Enter 设置并进入</button>' +
     '<p class="closing-pin-note">Stored hashed on this device only 只以哈希存在本机 · Auto-lock 自动锁定: ' +
@@ -5807,7 +5836,7 @@ function closingPinGateHTML(){
     '请输入结账专用 PIN，才能查看营业额和结账记录。</p>' +
     '<div class="field"><label>Closing PIN 结账 PIN</label>' +
     '<input id="closing-pin-input" type="password" inputmode="numeric" maxlength="8" ' +
-    'placeholder="••••" autocomplete="off"'+disabled+'></div>' +
+    'placeholder="PIN" autocomplete="off"'+disabled+'></div>' +
     '<div class="closing-pin-error" id="closing-pin-error" role="alert">' +
       (lockSec>0?'Too many wrong PINs. Try again in <span id="closing-pin-countdown">'+
         lockSec+'</span>s. 输错太多次，请 <span id="closing-pin-countdown-zh">'+lockSec+
@@ -5836,7 +5865,7 @@ function promptClosingPinForBackup(actionEn,actionZh){
           '请先设置结账 PIN，不能和后台 PIN 相同。')+'</div>'+
       (isSet
         ? '<input class="pin-modal-input" id="backup-closing-pin" type="password" '+
-          'inputmode="numeric" maxlength="8" placeholder="••••" autocomplete="off">'
+          'inputmode="numeric" maxlength="8" placeholder="PIN" autocomplete="off">'
         : '<input class="pin-modal-input" id="backup-closing-pin-new" type="password" '+
           'inputmode="numeric" maxlength="8" placeholder="New PIN 新 PIN" '+
           'autocomplete="new-password">'+
@@ -5944,7 +5973,7 @@ function promptAdminPin(title){
     mask.innerHTML='<div class="confirm-box"><h3>Admin PIN 管理员密码</h3>'+
       '<div class="confirm-meta">'+esc(title||'Exit kitchen mode 退出后厨模式')+'</div>'+
       '<input class="pin-modal-input" id="kitchen-exit-pin" type="password" '+
-      'inputmode="numeric" maxlength="8" placeholder="••••" autocomplete="off">'+
+      'inputmode="numeric" maxlength="8" placeholder="PIN" autocomplete="off">'+
       '<div class="confirm-actions">'+
       '<button type="button" class="confirm-back" id="kitchen-pin-back">Back 返回</button>'+
       '<button type="button" class="confirm-go" id="kitchen-pin-go">'+
@@ -6328,14 +6357,17 @@ function suspiciousAlerts(){
     const sess=adminTableSession(table);
     const devices=sess?Number(sess.device_count||0):0;
     const reasons=[];
-    if(devices>=4) reasons.push(devices+' devices joined 已加入'+devices+'台设备');
-    if(recent.length>=5) reasons.push(recent.length+' orders in 10 min 10分钟内'+recent.length+'单');
-    if(pending.length>=4) reasons.push(pending.length+' pending 待接单'+pending.length+'单');
+    if(devices>=3) reasons.push(devices+' devices joined 已加入'+devices+'台设备');
+    if(recent.length>=3) reasons.push(recent.length+' orders in 10 min 10分钟内'+recent.length+'单');
+    if(pending.length>=3) reasons.push(pending.length+' pending 待接单'+pending.length+'单');
+    const times=recent.map(o=>new Date(o.created_at).getTime()).sort((a,b)=>a-b);
+    let rapid=0; for(let i=1;i<times.length;i++) if(times[i]-times[i-1]<60000) rapid++;
+    if(rapid) reasons.push('rapid orders 快速连单 ×'+(rapid+1));
     const byDev={};
     recent.forEach(o=>{ if(o.device_hash)
       byDev[o.device_hash]=(byDev[o.device_hash]||0)+1; });
     const maxDev=Math.max(0,...Object.values(byDev));
-    if(maxDev>=4) reasons.push('same device '+maxDev+' orders 同一设备'+maxDev+'单');
+    if(maxDev>=3) reasons.push('same device '+maxDev+' orders in 10 min 同一设备10分钟'+maxDev+'单');
     if(reasons.length) out.push({table,reasons,
       sig:table+':'+reasons.join('|')});
   });
@@ -6414,12 +6446,12 @@ function drawAdmin(){
     '<button class="cat'+(adminTab===t[0]?' on':'')+'" data-tab="'+t[0]+'">'+t[1]+'</button>').join('') +
     '<button class="cat" id="admin-refresh">刷新</button>' +
     '<button class="cat" id="admin-lock">锁定</button></div>';
-  if(offlineQueue().length)
+  if(offlineQueue().length || !navigator.onLine)
     html += '<div class="table-lock-banner" style="margin-bottom:12px" role="alert">'+
-      '<span><b>Offline queue 离线队列 '+offlineQueue().length+' 条</b><br>'+
+      '<span><b>'+(!navigator.onLine?'Offline 离线 · ':'')+'Offline queue 离线队列 '+offlineQueue().length+' 条</b><br>'+
       '<span class="lock-note">Will sync when back online 恢复网络自动同步</span></span>'+
       '<button class="mini-btn" id="offline-sync-now">Sync now 立即同步</button></div>';
-  if(!kitchenMode && storedPinHash()===pinHash(DEFAULT_PIN))
+  if(!kitchenMode && adminTab==='settings' && storedPinHash()===pinHash(DEFAULT_PIN))
     html += '<div class="table-lock-banner" style="margin-bottom:12px" role="alert">'+
       '<span><b>Default PIN still in use 仍在使用默认 PIN</b><br>'+
       '<span class="lock-note">Change it in Settings 请在设置里修改，后厨锁也靠它</span></span></div>';
@@ -6751,7 +6783,7 @@ function adminTableOverviewHTML(open){
     '<div class="order-filters" role="group" aria-label="Filter 筛选">'+
     filters.map(([k,label])=>'<button type="button" data-order-filter="'+k+'"'+
       (adminOrderFilter===k&&!adminTableFilter?' class="on" aria-pressed="true"':' aria-pressed="false"')+
-      '>'+label+' '+cnt[k]+'</button>').join('')+
+      '>'+label+' · '+cnt[k]+' orders 单</button>').join('')+
     (adminTableFilter?'<button type="button" class="on" data-clear-table-filter '+
       'aria-pressed="true">T'+esc(adminTableFilter)+' ✕</button>':'')+
     '<span class="dock-hint">Tap a table to filter 点桌号只看该桌</span>'+
@@ -7490,7 +7522,47 @@ function reconPanelHTML(st,orders){
     '<div class="recon-breakdown" id="recon-breakdown">'+
     esc(reconBreakdownText(st,d))+'</div>'+
     '<div class="recon-diff '+(Math.abs(diff)<0.005?'ok':'bad')+'" id="recon-diff">'+
-    reconDiffText(diff)+'</div></div>';
+    reconDiffText(diff)+'</div>'+'<button type="button" class="big-btn no-print" id="recon-print" style="margin-top:12px">Print recon result 打印对账结果</button></div>';
+}
+function reconReceiptHTML(st,orders){
+  const d=reconData(), diff=reconDiff(st,d), list=orders||[];
+  const unpaid=list.filter(o=>o.status==='done'&&!isPaid(o));
+  const active=list.filter(o=>['pending','cooking','served'].includes(o.status));
+  const cancelled=list.filter(o=>o.status==='cancelled');
+  const sumAmt=arr=>r2(arr.reduce((n,o)=>n+Number(o.total||0),0));
+  const row=(en,zh,val)=>'<div class="rc-row"><span>'+en+
+    ' <span class="rc-zh">'+zh+'</span></span><span>'+val+'</span></div>';
+  const r=dashRangeDates();
+  return '<div class="receipt"><div class="rc-center"><div class="rc-shop">'+
+    esc(CFG.shopName)+'</div><span class="rc-copy">RECONCILIATION '+
+    '<span class="rc-zh">· 对账结果</span></span><div class="rc-meta">'+
+    esc(r.label)+' (MYT)</div></div><div class="rc-hr"></div>'+
+    row('Expected paid','应收已付',money(st.paidAmount)+' ('+st.paidOrders+')')+
+    row('Cash counted','现金实点',money(reconNum(d.cash)))+
+    row('Float','备用金','-'+money(reconNum(d.float)))+
+    row('Cash expense','现金支出','+'+money(reconNum(d.expense)))+
+    row('Transfer net','转账净到账',money(reconNum(d.transfer)))+
+    row('Refund','退款',money(reconNum(d.refund)))+
+    '<div class="rc-hr"></div>'+
+    row('Difference','差额',money(diff))+
+    row('Result','结果',Math.abs(diff)<0.005?'Balanced 对平':
+      (diff<0?'Short 少收':'Over 多收'))+
+    (d.note?row('Note','差额原因',esc(d.note)):'')+
+    '<div class="rc-hr"></div>'+
+    row('Done unpaid','完成未付',money(sumAmt(unpaid))+' ('+unpaid.length+')')+
+    row('Open','进行中',money(sumAmt(active))+' ('+active.length+')')+
+    row('Cancelled (check only)','已取消（只核对）',
+      money(sumAmt(cancelled))+' ('+cancelled.length+')')+
+    '<div class="rc-meta" style="margin-top:10px">Printed at '+
+    '<span class="rc-zh">打印时间</span> '+
+    esc(fmtMYT(new Date().toISOString()))+'</div>'+
+    '<div class="rc-meta" style="margin-top:22px">Signature '+
+    '<span class="rc-zh">签名</span> ____________</div></div>';
+}
+function printReconReceipt(){
+  const orders=dashOrders||closingOrders||[];
+  return printReceiptHTML(reconReceiptHTML(
+    dashboardStats(orders,adminMenu),orders));
 }
 function dashboardHTML(){
   const _r=dashRangeDates();
@@ -7568,8 +7640,9 @@ function dashboardHTML(){
     payment:'<div class="card"><h3>Payment 付款</h3>' +
       '<div class="rank-row"><span>Paid 已付款 <span style="color:var(--mut)">'+
         st.paidOrders+' 单</span></span><b>'+money(st.paidAmount)+'</b></div>' +
-      '<div class="rank-row"><span>Unpaid 未付款 <span style="color:var(--mut)">'+
+      '<div class="rank-row"><span>Done unpaid 完成未付 <span style="color:var(--mut)">'+
         st.unpaidOrders+' 单</span></span><b>'+money(st.unpaidAmount)+'</b></div>' +
+      '<div class="rank-row"><span>Open unpaid 进行中未付 <span style="color:var(--mut)">'+st.active+' 单</span></span><b>'+money((orders||[]).filter(o=>['pending','cooking','served'].includes(o.status)&&!isPaid(o)).reduce((n,o)=>n+Number(o.total||0),0))+'</b></div>' +
       '<div class="dash-note" style="margin-top:9px">'+
       'Counter payment is marked manually on each order card. 柜台付款在订单卡上手动标记。</div></div>',
     reviews:(()=>{ const rv=dashReviews||{avg:0,count:0,reviews:[]};
@@ -7617,7 +7690,7 @@ function dashboardHTML(){
   if(reconOn()) html+=reconPanelHTML(st,orders);
   if(st.unpaidOrders)
     html+='<div class="table-lock-banner" role="alert" style="margin:12px 0"><b>'+
-      'Unpaid orders remain 还有未付款订单：'+st.unpaidOrders+' · '+
+      'Done unpaid orders remain 完成未付订单：'+st.unpaidOrders+' · '+
       money(st.unpaidAmount)+'</b><span class="lock-note">'+
       'Collect payment before closing 结账前先收款</span></div>';
   const kpiIds=dashWidgetOrder().filter(id=>kpis[id]&&dashWidgetOn(id));
@@ -8075,10 +8148,10 @@ function adminSettingsHTML(){
     '<div class="card"><h3 style="margin-top:0">Staff roles 员工角色</h3>' +
     '<p style="color:var(--mut);line-height:1.6;font-size:14px">Admin 管理员：全部。Cashier 收银：订单/后厨/结账/收款，不能改菜单库存设置。Kitchen 后厨：只能看后厨屏接单完成。留空保存 = 删除该角色 PIN。</p>' +
     '<div class="field"><label>Cashier PIN 收银密码（4–8 位数字）</label>' +
-    '<input id="s-cashier-pin" type="password" inputmode="numeric" maxlength="8" placeholder="••••"></div>' +
+    '<input id="s-cashier-pin" type="password" inputmode="numeric" maxlength="8" placeholder="PIN"></div>' +
     '<button class="big-btn" id="s-cashier-pin-save">Save cashier PIN 保存收银密码</button>' +
     '<div class="field"><label>Kitchen PIN 后厨密码（4–8 位数字）</label>' +
-    '<input id="s-kitchen-pin" type="password" inputmode="numeric" maxlength="8" placeholder="••••"></div>' +
+    '<input id="s-kitchen-pin" type="password" inputmode="numeric" maxlength="8" placeholder="PIN"></div>' +
     '<button class="big-btn" id="s-kitchen-pin-save">Save kitchen PIN 保存后厨密码</button></div>' +
     '<div class="card"><h3 style="margin-top:0">Operation log 操作日志</h3>' +
     '<p style="color:var(--mut);line-height:1.6;font-size:14px">Recent merchant actions with role. 最近商家操作及角色。</p>' +
@@ -8103,7 +8176,7 @@ function adminSettingsHTML(){
     (closingPinIsSet()
       ? '<div class="field"><label>Current Closing PIN 当前结账 PIN</label>' +
         '<input id="s-closing-pin-current" type="password" inputmode="numeric" maxlength="8" ' +
-        'placeholder="••••" autocomplete="off"></div>' : '') +
+        'placeholder="PIN" autocomplete="off"></div>' : '') +
     '<div class="field"><label>Auto-lock 自动锁定时间</label>' +
     '<select id="s-closing-timeout">' +
     [1,3,5,10,30].map(m=>'<option value="'+m+'"'+
@@ -8122,10 +8195,10 @@ function adminSettingsHTML(){
       : 'Default is 5 minutes. 默认 5 分钟。')+'</p>' +
     '<div class="field"><label>New Closing PIN 新结账 PIN（4-8 位数字）</label>' +
     '<input id="s-closing-pin-new" type="password" inputmode="numeric" maxlength="8" ' +
-    'placeholder="••••" autocomplete="new-password"></div>' +
+    'placeholder="PIN" autocomplete="new-password"></div>' +
     '<div class="field"><label>Confirm PIN 再次输入</label>' +
     '<input id="s-closing-pin-confirm" type="password" inputmode="numeric" maxlength="8" ' +
-    'placeholder="••••" autocomplete="new-password"></div>' +
+    'placeholder="PIN" autocomplete="new-password"></div>' +
     '<div class="closing-pin-error" id="s-closing-pin-error" role="alert"></div>' +
     '<button class="big-btn" id="s-closing-pin-save">' +
     (closingPinIsSet()?'Change Closing PIN 修改结账 PIN':'Set Closing PIN 设置结账 PIN') +
@@ -8135,7 +8208,7 @@ function adminSettingsHTML(){
     '忘了：清除浏览器网站数据后可重设（后台 PIN 也会重置）。</p></div>' +
     '<div class="card"><h3 style="margin-top:0">Change Admin PIN 修改后台 PIN</h3>' +
     '<div class="field"><label>New PIN 新 PIN（4-8 位数字）</label>' +
-    '<input id="s-pin" type="password" inputmode="numeric" maxlength="8" placeholder="••••"></div>' +
+    '<input id="s-pin" type="password" inputmode="numeric" maxlength="8" placeholder="PIN"></div>' +
     '<button class="big-btn" id="s-pin-save">Save PIN 保存 PIN</button>' +
     '<p style="color:var(--mut);font-size:13px;line-height:1.6">PIN 只存在这台设备的浏览器里，换设备要重新设。' +
     '忘了 PIN：请联系管理员重置。</p></div>' +
@@ -8666,6 +8739,10 @@ function bindAdminTab(){
           dashboardStats(orders,adminMenu),d);
       };
     });
+    const reconPrintBtn=document.getElementById('recon-print');
+    if(reconPrintBtn) reconPrintBtn.onclick=()=>{
+      if(!printReconReceipt()) toast('打印被浏览器拦截，请再点一次');
+    };
     document.querySelectorAll('[data-dash-move]').forEach(b=>b.onclick=async e=>{
       e.preventDefault();
       if(!dashWidgets) dashWidgets=LS.get('qr_dashboard_widgets',{})||{};
