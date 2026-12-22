@@ -693,6 +693,15 @@ letter-spacing:9px;padding:14px;border:1.5px solid #d8c9ab;border-radius:13px;ba
 .bar-track{height:12px;background:#efe6d4;border-radius:999px;overflow:hidden}
 .bar-fill{height:100%;background:linear-gradient(90deg,#9a7a3f,var(--gold));border-radius:999px;min-width:2px}
 .dash-empty{color:var(--mut);font-size:14px;padding:8px 0}
+.recon-panel{border:2px solid #9a7a3f;background:linear-gradient(180deg,#fffaf0,var(--card))}
+.recon-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:10px 0}
+.recon-cell{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.recon-cell .rl{font-size:12px;color:var(--mut);font-weight:700;letter-spacing:.6px}
+.recon-cell .rv{font-family:Georgia,serif;font-size:22px;font-weight:650;margin-top:2px}
+.recon-cell input{width:100%;box-sizing:border-box;font-size:19px;font-weight:700;padding:7px 9px;border:1px solid #d8c9ab;border-radius:9px;margin-top:4px}
+.recon-diff{font-size:17px;font-weight:800;padding:11px 14px;border-radius:12px;margin-top:8px}
+.recon-diff.ok{background:#e7f4e4;color:#256b1e}.recon-diff.bad{background:#fdecea;color:#a12618}
+.recon-unpaid{font-size:13.5px;line-height:1.7}
 .combo-note{color:var(--mut);font-size:12.5px;margin-top:2px}
 .dash-note{color:var(--mut);font-size:12.5px;margin:4px 0 8px}
 @media(max-width:640px){.dash-grid{grid-template-columns:1fr}.dash-custom{margin-left:0}}
@@ -7353,6 +7362,51 @@ function dashBarRows(rows){
     Math.max(2,Math.round(r.value/max*100))+'%"></span></span>'+
     '<span class="bv">'+r.text+'</span></div>').join('');
 }
+/* Reconciliation template 对账模板: one tap = only recon cards + panel. */
+const RECON_WIDGETS=['payment','orders','cancelModify','byTable'];
+function reconOn(){ if(!dashWidgets) dashWidgets=LS.get('qr_dashboard_widgets',{})||{};
+  return dashWidgets._template==='recon'; }
+function reconKey(){ const r=dashRangeDates(); return 'qr_recon_'+r.from+'_'+r.to; }
+function reconData(){ return LS.get(reconKey(),{cash:'',transfer:'',refund:'',note:''}); }
+function reconDiff(st,d){ return r2((Number(d.cash)||0)+(Number(d.transfer)||0)
+  -(Number(d.refund)||0)-st.paidAmount); }
+function reconPanelHTML(st,orders){
+  const d=reconData(), diff=reconDiff(st,d);
+  const unpaid=(orders||[]).filter(o=>o.status==='done'&&!isPaid(o));
+  const printToday=printQueue().filter(j=>mytDateStr(j.at)===mytDateStr())
+    .reduce((n,j)=>n+(Number(j.tickets)||0),0);
+  const cell=(l,v,sub)=>'<div class="recon-cell"><div class="rl">'+l+'</div>'+
+    '<div class="rv">'+v+'</div>'+(sub?'<div style="color:var(--mut);font-size:12px">'+sub+'</div>':'')+'</div>';
+  const inp=(id,l,v)=>'<div class="recon-cell"><div class="rl">'+l+'</div>'+
+    '<input type="number" inputmode="decimal" min="0" step="0.01" id="recon-'+id+
+    '" value="'+esc(v)+'" placeholder="0.00"></div>';
+  return '<div class="dash-panel recon-panel" id="recon-panel">'+
+    '<h4>Reconciliation 快速对账</h4>'+
+    '<p class="hint">Expected 应收 = paid total 已付总额 · fill actual cash / transfer '+
+    '填现金和转账实收，差额自动算 · saved on this device 本机保存</p>'+
+    '<div class="recon-grid">'+
+    cell('EXPECTED PAID 应收已付',money(st.paidAmount),st.paidOrders+' orders 单')+
+    cell('UNPAID 未付',money(st.unpaidAmount),st.unpaidOrders+' orders 单')+
+    cell('CANCELLED 已取消',money(st.cancelledAmount),st.cancelled+' orders 单')+
+    cell('ORDERS / TABLES 单/桌',st.totalOrders+' / '+st.tablesUsed,
+      'done '+st.completed+' · open '+st.active)+
+    cell('PRINTED 本机打印',printToday+' 张','today 今日 tickets')+
+    '</div>'+
+    (unpaid.length?'<div class="recon-unpaid"><b>Unpaid list 未付清单：</b>'+
+      unpaid.map(o=>'Table '+esc(o.table_no)+' · '+money(o.total)+' · '+
+        esc(fmtDateTime(o.created_at))).join('；')+'</div>'
+      :'<div class="recon-unpaid">No unpaid done orders 无完成未付单 ✓</div>')+
+    '<div class="recon-grid">'+
+    inp('cash','CASH ACTUAL 现金实收 RM',d.cash)+
+    inp('transfer','TRANSFER ACTUAL 转账实收 RM',d.transfer)+
+    inp('refund','REFUNDS 退款 RM',d.refund)+
+    '<div class="recon-cell"><div class="rl">NOTE 差额原因</div>'+
+    '<input type="text" id="recon-note" value="'+esc(d.note||'')+
+    '" placeholder="short / over 少收/多收原因"></div></div>'+
+    '<div class="recon-diff '+(Math.abs(diff)<0.005?'ok':'bad')+'" id="recon-diff">'+
+    (Math.abs(diff)<0.005?'✓ Balanced 对平':'Difference 差额 '+money(diff)+
+      (diff<0?'（少收 short）':'（多收 over）'))+'</div></div>';
+}
 function dashboardHTML(){
   const _r=dashRangeDates();
   const _key=dashRange+':'+_r.from+':'+_r.to;
@@ -7459,6 +7513,8 @@ function dashboardHTML(){
       .map(x=>'<button type="button" data-dash-range="'+x[0]+'"'+
         (dashRange===x[0]?' class="on"':'')+'>'+x[1]+'</button>').join('')+
     '</span><span class="dash-range-label">'+esc(r.label)+'</span>'+
+    '<button type="button" class="mini-btn" id="dash-recon">'+
+    (reconOn()?'Exit recon 退出对账模板':'⚖ Recon template 对账模板')+'</button>'+
     '<button type="button" class="mini-btn dash-custom" id="dash-customize">'+
     'Customize 显示设置</button></div>';
   if(dashCustomizeOpen){
@@ -7473,6 +7529,7 @@ function dashboardHTML(){
         '<button type="button" data-dash-move="1" data-dash-id="'+w[0]+'"'+(wi===arr.length-1?' disabled':'')+' aria-label="Move down 下移">▼</button></span></label>').join('')+
       '</div></div>';
   }
+  if(reconOn()) html+=reconPanelHTML(st,orders);
   if(st.unpaidOrders)
     html+='<div class="table-lock-banner" role="alert" style="margin:12px 0"><b>'+
       'Unpaid orders remain 还有未付款订单：'+st.unpaidOrders+' · '+
@@ -8494,6 +8551,29 @@ function bindAdminTab(){
     if(dashCustomBtn) dashCustomBtn.onclick=()=>{
       dashCustomizeOpen=!dashCustomizeOpen; drawAdmin();
     };
+    const reconBtn=document.getElementById('dash-recon');
+    if(reconBtn) reconBtn.onclick=async()=>{
+      if(!dashWidgets) dashWidgets=LS.get('qr_dashboard_widgets',{})||{};
+      if(reconOn()){ dashWidgets._template='';
+        DASH_WIDGETS.forEach(w=>dashWidgets[w[0]]=true); }
+      else{ dashWidgets._template='recon';
+        DASH_WIDGETS.forEach(w=>dashWidgets[w[0]]=RECON_WIDGETS.includes(w[0]));
+        dashWidgets._order=RECON_WIDGETS.concat(
+          DASH_WIDGETS.map(w=>w[0]).filter(id=>!RECON_WIDGETS.includes(id))); }
+      drawAdmin(); await saveDashWidgets();
+    };
+    ['cash','transfer','refund','note'].forEach(k=>{
+      const el=document.getElementById('recon-'+k);
+      if(el) el.oninput=()=>{
+        const d=reconData(); d[k]=el.value; LS.set(reconKey(),d);
+        const orders=dashOrders||closingOrders||[];
+        const diff=reconDiff(dashboardStats(orders,adminMenu),d);
+        const box=document.getElementById('recon-diff');
+        if(box){ box.className='recon-diff '+(Math.abs(diff)<0.005?'ok':'bad');
+          box.textContent=Math.abs(diff)<0.005?'✓ Balanced 对平':
+            'Difference 差额 '+money(diff)+(diff<0?'（少收 short）':'（多收 over）'); }
+      };
+    });
     document.querySelectorAll('[data-dash-move]').forEach(b=>b.onclick=async e=>{
       e.preventDefault();
       if(!dashWidgets) dashWidgets=LS.get('qr_dashboard_widgets',{})||{};
