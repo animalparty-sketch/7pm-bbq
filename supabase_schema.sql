@@ -4892,3 +4892,98 @@ begin
 end $$;
 grant execute on function public.merchant_list_blocked_devices(text)
   to anon, authenticated;
+
+-- Fix blocked device reason merchant_cancel (2026-12-22): merchant
+-- cancel/reject must label the block 'merchant_cancel', not the
+-- default 'paid_or_release' that block_one_device hardcoded.
+drop function if exists public.block_one_device(text, text);
+create or replace function public.block_one_device(
+  p_table_no text, p_device_hash text,
+  p_reason text default 'paid_or_release')
+returns void language plpgsql security definer set search_path = public as $$
+declare v_minutes int;
+begin
+  v_minutes := public.device_cooldown_minutes();
+  if v_minutes = 0 or p_device_hash is null
+     or length(p_device_hash) < 8
+     or public.device_whitelisted(p_device_hash) then
+    return;
+  end if;
+  insert into public.blocked_devices
+    (table_no, device_hash, blocked_until, reason)
+  values (p_table_no, p_device_hash,
+          now() + make_interval(mins => v_minutes),
+          case when p_reason = 'merchant_cancel'
+               then 'merchant_cancel' else 'paid_or_release' end)
+  on conflict (table_no, device_hash) do update set
+    blocked_until = excluded.blocked_until,
+    reason = excluded.reason, created_at = now();
+end $$;
+revoke all on function public.block_one_device(text, text, text)
+  from public, anon, authenticated;
+
+-- Paid/release session block must not overwrite a still-active
+-- merchant_cancel label for the same device.
+create or replace function public.block_table_session_devices(p_table_no text)
+returns void language plpgsql security definer set search_path = public as $$
+declare s public.table_sessions; v_minutes int;
+begin
+  v_minutes := public.device_cooldown_minutes();
+  if v_minutes = 0 then return; end if;
+  select * into s from public.table_sessions where table_no = p_table_no;
+  if not found then return; end if;
+  insert into public.blocked_devices
+    (table_no, device_hash, blocked_until, reason)
+  select distinct p_table_no, o.device_hash,
+         now() + make_interval(mins => v_minutes), 'paid_or_release'
+  from public.orders o
+  where o.table_no = p_table_no
+    and o.device_hash is not null and length(o.device_hash) >= 8
+    and not public.device_whitelisted(o.device_hash)
+    and o.session_token in (
+      select jsonb_array_elements_text(
+        jsonb_build_array(s.owner_token)
+        || coalesce(s.authorized_tokens, '[]'::jsonb)))
+  on conflict (table_no, device_hash) do update set
+    blocked_until = excluded.blocked_until,
+    reason = case
+      when public.blocked_devices.reason = 'merchant_cancel'
+       and public.blocked_devices.blocked_until > now()
+      then 'merchant_cancel' else excluded.reason end,
+    created_at = now();
+end $$;
+revoke all on function public.block_table_session_devices(text)
+  from public, anon, authenticated;
+
+create or replace function public.merchant_cancel_order(
+  p_merchant_token text, p_order_id uuid)
+returns boolean language plpgsql security definer set search_path = public as $$
+declare v_id uuid; v_table text; v_hash text;
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  if public.merchant_role(p_merchant_token) not in ('admin','cashier') then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  perform public.log_operation(p_merchant_token,'merchant_cancel_order',jsonb_build_object('order_id',p_order_id));
+  select table_no, device_hash into v_table, v_hash
+  from public.orders where id=p_order_id;
+  if v_table is not null then
+    perform pg_advisory_xact_lock(hashtext('table-session:'||v_table));
+  end if;
+  update public.orders set status='cancelled', updated_at=now()
+  where id=p_order_id and status in ('pending','cooking','served')
+  returning id into v_id;
+  if v_id is null then return false; end if;
+  update public.menu_items mi set stock = mi.stock + agg.qty
+  from public.order_stock_requirements(p_order_id) agg
+  where mi.id=agg.menu_item_id and mi.stock is not null;
+  perform public.block_one_device(v_table, v_hash, 'merchant_cancel');
+  if v_table is not null then
+    perform public.close_table_session_if_settled(v_table, true);
+  end if;
+  return true;
+end $$;
+grant execute on function public.merchant_cancel_order(text,uuid)
+  to anon, authenticated;

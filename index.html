@@ -2044,12 +2044,18 @@ function demoWhitelistedDevices(){
 function demoIsWhitelisted(hash){
   return demoWhitelistedDevices().some(x=>String(x.device_hash)===String(hash));
 }
-function demoBlockDevice(table,hash){
+function demoBlockDevice(table,hash,reason){
   if(!hash || demoIsWhitelisted(hash)) return;
   const mins=deviceCooldownMinutes(); if(!mins) return;
   const map=demoBlockedDevices(), key=String(table||'');
   map[key]=map[key]||{};
-  map[key][String(hash)]=new Date(Date.now()+mins*60*1000).toISOString();
+  const prev=map[key][String(hash)];
+  const prevReason=prev&&typeof prev==='object'?prev.reason:null;
+  const prevUntil=prev&&typeof prev==='object'?prev.until:prev;
+  const keepCancel=prevReason==='merchant_cancel' &&
+    new Date(prevUntil).getTime()>Date.now() && reason!=='merchant_cancel';
+  map[key][String(hash)]={until:new Date(Date.now()+mins*60*1000).toISOString(),
+    reason:keepCancel?'merchant_cancel':(reason||'paid_or_release')};
   LS.set('qr_blocked_devices',map);
 }
 function demoUnblockDevice(table,hash){
@@ -2064,7 +2070,7 @@ function demoBlockedDevices(){
 function demoDeviceBlockedUntil(table,hash){
   if(demoIsWhitelisted(hash)) return null;
   const row=(demoBlockedDevices()[String(table||'')]||{})[String(hash||'')];
-  const until=row ? new Date(row).getTime() : NaN;
+  const until=row ? new Date(row.until||row).getTime() : NaN;
   return until>Date.now() ? new Date(until).toISOString() : null;
 }
 function demoBlockSessionDevices(table,s){
@@ -2502,7 +2508,9 @@ const DB = {
       const map=demoBlockedDevices(), out=[];
       Object.keys(map).forEach(table=>Object.keys(map[table]||{})
         .forEach(hash=>{ const until=demoDeviceBlockedUntil(table,hash);
-          if(until) out.push({table_no:table,device_hash:hash,blocked_until:until,reason:'paid_or_release'}); }));
+          const row=(map[table]||{})[hash];
+          if(until) out.push({table_no:table,device_hash:hash,blocked_until:until,
+            reason:(row&&typeof row==='object'&&row.reason)||'paid_or_release'}); }));
       return out;
     }
     let rpc=await merchantRpc('merchant_list_blocked_devices',{});
@@ -2649,7 +2657,7 @@ const DB = {
       o.status=status; o.updated_at=new Date().toISOString();
       if(status==='cooking' && !o.accepted_at) o.accepted_at=o.updated_at;
       LS.set('qr_orders',orders);
-      if(status==='cancelled') demoBlockDevice(o.table_no,o.device_hash);
+      if(status==='cancelled') demoBlockDevice(o.table_no,o.device_hash,'merchant_cancel');
       return;
     }
     if(status==='cancelled'){
