@@ -275,16 +275,18 @@ box-shadow:var(--shadow);padding:19px;margin-bottom:14px}
 .order-line{display:flex;justify-content:space-between;gap:12px;padding:7px 0;font-size:15.5px;
 font-variant-numeric:tabular-nums}
 .order-line .r{color:var(--warn);font-size:13.5px;font-weight:700}
-.toast{pointer-events:none;position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom));transform:translate(-50%,24px);opacity:0;z-index:90;
+.toast{pointer-events:none;position:fixed;left:50%;top:calc(14px + env(safe-area-inset-top));transform:translate(-50%,-24px);opacity:0;z-index:90;
 background:#2b2118;color:#fff8ec;padding:13px 22px;border-radius:18px;font-weight:800;font-size:15px;line-height:1.45;
 transition:transform .32s cubic-bezier(.3,1.2,.4,1),opacity .25s;box-shadow:0 14px 32px rgba(0,0,0,.32);
 width:max-content;max-width:min(92vw,520px);text-align:center;white-space:normal;overflow-wrap:anywhere}
 .toast.show{transform:translate(-50%,0);opacity:1}
-.offline-indicator{position:fixed;left:12px;bottom:calc(86px + env(safe-area-inset-bottom));z-index:95;display:none;align-items:center;gap:7px;background:#7b1d12;color:#fff8ec;border:1px solid #e8b4a8;border-radius:999px;padding:9px 13px;font-size:13px;font-weight:800;box-shadow:0 10px 26px rgba(0,0,0,.28)}
+.offline-indicator{pointer-events:none;position:fixed;left:10px;bottom:calc(10px + env(safe-area-inset-bottom));z-index:95;opacity:.92;display:none;align-items:center;gap:7px;background:#7b1d12;color:#fff8ec;border:1px solid #e8b4a8;border-radius:999px;padding:9px 13px;font-size:13px;font-weight:800;box-shadow:0 10px 26px rgba(0,0,0,.28)}
 .offline-indicator.show{display:flex}.offline-indicator .dot{width:9px;height:9px;border-radius:50%;background:#ffb3a3}
 .offline-indicator.online{background:rgba(29,23,18,.88);border-color:#c9b896;color:#f3e5c3;padding:6px 10px;font-size:11.5px}
 .offline-indicator.online .dot{background:#7bc47f}
 @media print{.offline-indicator{display:none!important}}
+body{padding-bottom:54px}
+@media print{body{padding-bottom:0}}
 .dish .pic{position:relative;border:0;padding:0;cursor:default}
 .dish .pic.has-photo{cursor:zoom-in}
 .order-meta-line{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:10px;color:var(--mut);font-size:13.5px;font-weight:650}
@@ -318,9 +320,9 @@ width:max-content;max-width:min(92vw,520px);text-align:center;white-space:normal
  table.menu-tbl.inv-tbl td:nth-child(3),table.menu-tbl.inv-tbl td:nth-child(5){white-space:normal}
  table.menu-tbl .stock-set{flex-wrap:wrap}
  table.menu-tbl .stock-set input{width:52px;padding:7px 6px}
- table.menu-tbl .stock-adj{gap:3px}
- table.menu-tbl .stock-adj button{width:26px;height:26px;font-size:16px}
- table.menu-tbl .stock-adj .n{min-width:22px;font-size:14px}
+ table.menu-tbl .stock-adj{gap:2px;max-width:100%}
+ table.menu-tbl .stock-adj button{width:23px;height:23px;font-size:15px;flex:0 0 23px}
+ table.menu-tbl .stock-adj .n{min-width:18px;font-size:13px}
  table.menu-tbl .mini-btn{display:block;width:100%;padding:7px 4px;margin:0 0 6px;font-size:12.5px}
  table.menu-tbl .switch{width:36px;height:22px}
  table.menu-tbl .switch i:before{width:16px;height:16px}
@@ -1192,6 +1194,18 @@ table.menu-tbl td:nth-child(3){white-space:nowrap}
 @media(max-width:720px){table.menu-tbl th:nth-child(5),table.menu-tbl td:nth-child(5){width:16%}
  table.menu-tbl th:nth-child(6),table.menu-tbl td:nth-child(6){width:17%}
  table.menu-tbl th:nth-child(4),table.menu-tbl td:nth-child(4){width:23%}}
+/* receipt preview on screen: same row layout as print, else spans glue */
+.receipt{font-family:"Courier New",ui-monospace,monospace;font-size:13px;line-height:1.5;text-align:left}
+.receipt .rc-center{text-align:center}.receipt .rc-shop{font-size:18px;font-weight:900}
+.receipt .rc-copy{display:inline-block;border:2px solid #333;border-radius:4px;padding:1px 10px;font-weight:900;margin:4px 0}
+.receipt .rc-table{font-size:30px;font-weight:900;text-align:center;line-height:1.15}
+.receipt .rc-meta{font-size:12px}.receipt .rc-hr{border-top:1.5px dashed #999;margin:6px 0}
+.receipt .rc-row{display:flex;justify-content:space-between;gap:10px}
+.receipt .rc-row>span:first-child{min-width:0;overflow-wrap:anywhere}
+.receipt .rc-row>span:last-child{flex:0 0 auto;text-align:right}
+.receipt .rc-item{font-size:15px;font-weight:700}.receipt .rc-remark{font-weight:900;padding-left:14px}
+.receipt .rc-total{font-size:17px;font-weight:900}.receipt .rc-zh{font-size:.78em;font-weight:600}
+.receipt .rc-thanks{text-align:center;font-weight:700;margin-top:4px}
 /* ---------- receipt printing (58/80mm thermal) ---------- */
 #print-area{display:none}
 .btn-print{background:#fff;color:var(--teal-d)!important;border:2px solid var(--teal);
@@ -1226,7 +1240,7 @@ flex:0 0 auto!important;padding-left:18px!important;padding-right:18px!important
 }
 
 @media(max-width:560px){
- table.menu-tbl:not(.inv-tbl) th{font-size:11px;padding:10px 3px;white-space:nowrap;overflow-wrap:normal;word-break:normal}
+ table.menu-tbl:not(.inv-tbl) th{font-size:11px;padding:10px 3px;white-space:normal;overflow-wrap:break-word;word-break:normal;line-height:1.25}
  table.menu-tbl:not(.inv-tbl) td{padding:10px 4px}
  table.menu-tbl:not(.inv-tbl) td:nth-child(3){white-space:nowrap;font-size:13px}
  table.menu-tbl .stock-badge{font-size:11px;padding:3px 6px}
@@ -1365,12 +1379,14 @@ function langTransformText(orig){
      "Add / Edit dish 新增 / 编辑菜品" -> "Add / Edit dish /",
      "菜单/桌数/冷却" -> " / / ", "库存（空=不限量）" -> "(=)" */
   t=t.replace(/\(\s*[=/:：·\-–—]*\s*\)/g,' ')
-     .replace(/(\s*\/\s*){2,}/g,' / ')
+     .replace(/(\s*\/\s*){2,}/g,' ')
+     .replace(/\s+\/\s+(?=(?:PIN|RM|\d)\b)/g,' ')
+     .replace(/\b(PINs?)\s+PIN\b/g,'$1')
      .replace(/^\s*\/\s*/,'').replace(/\s*\/\s*$/,'')
      .replace(/\s+\/\s+(?=[,.!?%:)\]])/g,' ')
      .replace(/([?!])\s*\d+\s*\1/g,'$1')
      .replace(/([?!])\s*\d+\s*$/,'$1')
-     .replace(/\s*[=:]\s*$/,'');
+     .replace(/\s*=\s*$/,'');
   t=t.replace(/(?<!\d)(\d+)\s*·\s*\1(?!\d)/g,'$1')
      .replace(/\b(Table|Portion|Round|Order)\s+(\d+)(?!\d)\s*·?\s*\2(?!\d)/gi,'$1 $2')
      .replace(/(?<!\d)(\d+)(?!\d)\s+(minutes?|min)\s+\1(?!\d)/gi,'$1 $2')
@@ -1387,10 +1403,19 @@ function langTransformText(orig){
   if(!t.trim() && /[\u3400-\u9fffA-Za-z]/.test(orig)) return ' ';
   t=t.replace(/\b(Install App|App|PIN)(\s+\1)+\b/g,'$1')
      .replace(/\bInstall App\s+App\b/g,'Install App');
-  if(!/^\s/.test(orig)) t=t.replace(/^\s+/,'');
-  if(!/\s$/.test(orig)) t=t.replace(/\s+$/,'');
-  if(/^\s/.test(orig) && t && !/^\s/.test(t)) t=' '+t;
-  if(/\s$/.test(orig) && t && !/\s$/.test(t)) t=t+' ';
+  /* Stripped other-language text at an edge acted as the separator
+     between inline fragments: "Role 角色：" + <b>admin</b> must not
+     glue into "Roleadmin", "Paid 已付款 " + "28 单" not "Paid28". */
+  const stripLead=uiLang==='en'
+    ? /^\s*[\u3400-\u9fff，。；：、！？（）【】]/.test(orig)
+    : /^\s*[A-Za-z]/.test(orig) && /[\u3400-\u9fff]/.test(orig);
+  const stripTail=uiLang==='en'
+    ? /[\u3400-\u9fff，。；：、！？（）【】]\s*$/.test(orig)
+    : /[A-Za-z]\s*$/.test(orig) && /[\u3400-\u9fff]/.test(orig);
+  if(!/^\s/.test(orig) && !stripLead) t=t.replace(/^\s+/,'');
+  if(!/\s$/.test(orig) && !stripTail) t=t.replace(/\s+$/,'');
+  if((/^\s/.test(orig)||stripLead) && t.trim() && !/^\s/.test(t)) t=' '+t;
+  if((/\s$/.test(orig)||stripTail) && t.trim() && !/\s$/.test(t)) t=t+' ';
   return t.replace(/\u0002(\d+)\u0003/g,(m,i)=>urls[Number(i)]||m);
 }
 function langApplyNode(root){
@@ -7271,6 +7296,7 @@ function adminKitchenHTML(){
           '<button class="kds-tool" id="kds-lock">Kitchen mode 后厨模式</button>') +
       '<button class="kds-tool" id="kds-fullscreen">Fullscreen 全屏</button>' +
     '</div></div>' +
+    (kitchenMode?'<p class="kds-note" style="color:var(--mut);font-size:12.5px;margin:0 0 10px">Kitchen mode stays on this tab until Exit with Admin PIN or the tab is closed — the Merchant link in this tab will still show this screen. 后厨模式留在本标签页，管理员密码退出或关标签页才解除；同标签打开商家链接仍是后厨屏。</p>':'') +
     (active.length
       ? '<div class="kds-grid">'+kdsUnitsHTML+'</div>'
       : '<div class="kds-empty"><b>All clear 全部出餐</b>暂无待制作订单<br>新订单到会响铃并闪烁</div>') +
@@ -7726,11 +7752,11 @@ function dashboardHTML(){
         text:money(t.revenue)+' · '+t.orders+'单'})))
         : '<div class="dash-empty">No completed orders 暂无已完成订单</div>')+'</div>',
     payment:'<div class="card"><h3>Payment 付款</h3>' +
-      '<div class="rank-row"><span>Paid 已付款 <span style="color:var(--mut)">'+
+      '<div class="rank-row"><span>Paid 已付款: <span style="color:var(--mut)">'+
         st.paidOrders+' 单</span></span><b>'+money(st.paidAmount)+'</b></div>' +
-      '<div class="rank-row"><span>Done unpaid 完成未付 <span style="color:var(--mut)">'+
+      '<div class="rank-row"><span>Done unpaid 完成未付: <span style="color:var(--mut)">'+
         st.unpaidOrders+' 单</span></span><b>'+money(st.unpaidAmount)+'</b></div>' +
-      '<div class="rank-row"><span>Open unpaid 进行中未付 <span style="color:var(--mut)">'+st.active+' 单</span></span><b>'+money((orders||[]).filter(o=>['pending','cooking','served'].includes(o.status)&&!isPaid(o)).reduce((n,o)=>n+Number(o.total||0),0))+'</b></div>' +
+      '<div class="rank-row"><span>Open unpaid 进行中未付: <span style="color:var(--mut)">'+st.active+' 单</span></span><b>'+money((orders||[]).filter(o=>['pending','cooking','served'].includes(o.status)&&!isPaid(o)).reduce((n,o)=>n+Number(o.total||0),0))+'</b></div>' +
       '<div class="dash-note" style="margin-top:9px">'+
       'Counter payment is marked manually on each order card. 柜台付款在订单卡上手动标记。</div></div>',
     reviews:(()=>{ const rv=dashReviews||{avg:0,count:0,reviews:[]};
@@ -7988,7 +8014,7 @@ function adminMenuHTML(){
     '<div style="color:var(--mut);font-size:12.5px;margin-top:7px">Bundle price = dish price above; stock deducts components. 套餐价=上方价格；下单扣组成菜库存，任一组成售罄套餐自动售罄。</div></div>' +
     '</div><button class="big-btn" id="m-save">Save dish 保存菜品</button>' +
     '<button class="ghost-btn" id="m-clear">Clear form 清空表单（新增）</button></div>' +
-    '<div style="overflow-x:auto"><table class="menu-tbl"><tr><th></th><th>Dish 菜品</th><th>Price 价格</th><th>Stock 库存</th><th>Available 在售</th><th>Actions 操作</th></tr>'+
+    '<div style="overflow-x:auto"><table class="menu-tbl"><tr><th></th><th>Dish 菜品</th><th>Price 价格</th><th>Stock 库存</th><th>On sale 在售</th><th>Actions 操作</th></tr>'+
     rows+'</table></div>';
 }
 function stockAdjHTML(m){
@@ -8108,14 +8134,14 @@ function adminSettingsHTML(){
   const tokExp=merchantTokenExpiresAt();
   const sessionCard='<div class="card"><h3 style="margin-top:0">Session 登录状态</h3>'+
     '<p style="color:var(--mut);line-height:1.7;font-size:14px;margin:6px 0">'+
-    'Role 角色：<b>'+esc(staffRole())+'</b><br>'+
+    'Role: 角色：<b>'+esc(staffRole())+'</b><br>'+
     (LIVE&&tokExp?'Merchant token expires 商家令牌到期：<b>'+
       esc(fmtDateTime(new Date(tokExp).toISOString()))+'</b> '+
       '(auto-renews before expiry, 7-day sessions 到期前自动续期，每次7天)<br>'
       :LIVE?'Merchant token: sign in again if actions ask for PIN 商家令牌：操作时提示 PIN 就重新登录<br>'
       :'Demo mode 演示模式<br>')+
-    'Cloud-synced 云端同步：menu, tables, cooldown/idle, remarks, dashboard, staff PINs 菜单/桌数/冷却/备注/仪表盘/员工PIN。<br>'+
-    'This device only 只存本机：print settings, ringtone, Closing PIN, print queue 打印设置/铃声/结账PIN/打印队列。</p></div>';
+    'Cloud-synced 云端同步：menu, tables, cooldown/idle, remarks, dashboard, staff PINs 菜单、桌数、冷却、备注、仪表盘、员工密码。<br>'+
+    'This device only 只存本机：print settings, ringtone, Closing PIN, print queue 打印设置、铃声、结账密码、打印队列。</p></div>';
   return sessionCard +
     '<div class="card"><h3 style="margin-top:0">Apps 安装到主屏幕</h3>' +
     '<p style="color:var(--mut);line-height:1.7;font-size:14px;margin:6px 0">' +
@@ -8124,7 +8150,9 @@ function adminSettingsHTML(){
     'Customers are never prompted to install. Staff can install from here only. ' +
     '顾客不会被提示安装；员工需要时只在这里安装。<br>' +
     'Kitchen opens locked; exiting asks for the Admin PIN. ' +
-    '后厨打开就是锁定后厨屏，退出需要管理员密码。</p>' +
+    '后厨打开就是锁定后厨屏，退出需要管理员密码。<br>' +
+    'Kitchen mode sticks to this browser tab: opening the Merchant link in the same tab stays on the kitchen screen until you exit with the Admin PIN or close the tab. ' +
+    '后厨模式会留在当前浏览器标签页：同标签打开商家链接仍停在后厨屏，要用管理员密码退出或关闭标签页才解除。</p>' +
     '<button class="big-btn" id="s-install-app">Install App 安装应用</button>' +
     '<p id="s-install-hint" style="color:var(--mut);font-size:13px;line-height:1.6;margin:8px 0 0"></p></div>' +
     '<div class="card"><h3 style="margin-top:0">Shop settings 店铺设置</h3>' +
@@ -8144,7 +8172,7 @@ function adminSettingsHTML(){
     '<select id="s-device-cooldown">' +
     [0,15,30,60].map(n=>'<option value="'+n+'"'+
       (deviceCooldownMinutes()===n?' selected':'')+'>'+
-      (n===0?'Off 关闭（0 分钟）':n+' min '+n+' 分钟')+'</option>').join('') +
+      (n===0?'Off 关闭':n+' min '+n+' 分钟')+'</option>').join('') +
     '</select></div>' +
     '<p style="color:var(--mut);font-size:13px;line-height:1.6">After paid/release, the same phone is in cooldown at this table — rescanning the table QR in store clears it so they can order again; remote refresh does not. Merchant-cancelled blocks are not cleared by rescanning. Merchant can also release below. 付款/释放后同一台手机本桌冷却中；在店内重新扫桌上二维码即可清除继续点单，远程刷新不清；商家取消的封锁扫码不清。商家也可在下方解除。</p>' +
     '<button class="big-btn" id="s-device-cooldown-save">Save cooldown 保存冷却时间</button>' +
@@ -8154,12 +8182,13 @@ function adminSettingsHTML(){
       (deviceIdleMinutes()===n?' selected':'')+'>'+
       (n===0?'Off 关闭':n+' min '+n+' 分钟')+'</option>').join('') +
     '</select></div>' +
+    '<p style="color:var(--mut);font-size:13px;line-height:1.6">If a customer phone sits idle this long with no taps, ordering pauses and they must rescan the table QR in store (in-page scanner) before ordering again. Refreshing or reopening the old link does not unlock. Default 15 min. 顾客手机闲置超过此时长没操作，再下单会暂停，必须在店内重新扫桌上二维码（页内扫码）才能继续；刷新或重开旧链接不能解锁。默认十五分钟。</p>' +
     '<button class="big-btn" id="s-device-idle-save">Save idle expiry 保存闲置过期</button>' +
     '<div class="field"><label>Order cooldown 下单冷却（同一手机两单最小间隔，服务器强制）</label>' +
     '<select id="s-order-cooldown">' +
     [0,10,30,60].map(n=>'<option value="'+n+'"'+
       (orderCooldownSeconds()===n?' selected':'')+'>'+
-      (n===0?'Off 关闭（0 秒）':n+' sec '+n+' 秒')+'</option>').join('') +
+      (n===0?'Off 关闭':n+' sec '+n+' 秒')+'</option>').join('') +
     '</select></div>' +
     '<p style="color:var(--mut);font-size:13px;line-height:1.6">Enforced by the server per device (default 30s); add-on orders inside the interval are rejected as too fast. Idempotent retries are exempt. 服务器按设备强制（默认30秒），间隔内加菜会被拒；断网重试不算。</p>' +
     '<button class="big-btn" id="s-order-cooldown-save">Save order cooldown 保存下单冷却</button>' +
