@@ -703,6 +703,14 @@ letter-spacing:9px;padding:14px;border:1.5px solid #d8c9ab;border-radius:13px;ba
 .recon-diff{font-size:17px;font-weight:800;padding:11px 14px;border-radius:12px;margin-top:8px}
 .recon-diff.ok{background:#e7f4e4;color:#256b1e}.recon-diff.bad{background:#fdecea;color:#a12618}
 .recon-unpaid{font-size:13.5px;line-height:1.7}
+.recon-cell .rl{line-height:1.45;overflow-wrap:anywhere}
+.recon-cell .rh{color:var(--mut);font-size:12px;line-height:1.45;margin-top:4px}
+.recon-check{font-size:14px;line-height:1.65;padding:11px 14px;border-radius:12px;margin:10px 0;overflow-wrap:anywhere}
+.recon-check.bad{background:#fdecea;color:#8f1d10;border:1.5px solid #d9534f}
+.recon-check.ok{background:#e7f4e4;color:#256b1e;border:1.5px solid #7fb069}
+.recon-cancel{font-size:13.5px;line-height:1.7;margin:8px 0;overflow-wrap:anywhere}
+.recon-cancel summary{cursor:pointer;font-weight:700}
+.recon-breakdown{font-size:13px;line-height:1.6;color:var(--mut);margin-top:2px;overflow-wrap:anywhere}
 .combo-note{color:var(--mut);font-size:12.5px;margin-top:2px}
 .dash-note{color:var(--mut);font-size:12.5px;margin:4px 0 8px}
 @media(max-width:640px){.dash-grid{grid-template-columns:1fr}.dash-custom{margin-left:0}}
@@ -7382,45 +7390,107 @@ const RECON_WIDGETS=['payment','orders','cancelModify','byTable'];
 function reconOn(){ if(!dashWidgets) dashWidgets=LS.get('qr_dashboard_widgets',{})||{};
   return dashWidgets._template==='recon'; }
 function reconKey(){ const r=dashRangeDates(); return 'qr_recon_'+r.from+'_'+r.to; }
-function reconData(){ return LS.get(reconKey(),{cash:'',transfer:'',refund:'',note:''}); }
-function reconDiff(st,d){ return r2((Number(d.cash)||0)+(Number(d.transfer)||0)
-  -(Number(d.refund)||0)-st.paidAmount); }
+function reconData(){ const d=LS.get(reconKey(),null);
+  return Object.assign({cash:'',float:'',transfer:'',expense:'',refund:'',note:''},
+    (d&&typeof d==='object')?d:{}); }
+function reconNum(v){ return Number(v)||0; }
+function reconMoney(v){ return money(v).replace(/^RM/,'RM '); }
+/* v2 identity: diff = (cash counted - float + cash expense) + transfer net
+   - (paid total - refunds). Cash counted already includes the float and is
+   already after refunds/expenses left the drawer, so float is deducted,
+   expense added back, and refunds reduce expected instead of actual. */
+function reconDiff(st,d){ return r2((reconNum(d.cash)-reconNum(d.float)
+  +reconNum(d.expense))+reconNum(d.transfer)
+  -(st.paidAmount-reconNum(d.refund))); }
+function reconDiffText(diff){ return Math.abs(diff)<0.005?'✓ Balanced 对平':
+  'Difference 差额 '+reconMoney(diff)+(diff<0?' (short 少收)':' (over 多收)'); }
+function reconBreakdownText(st,d){
+  const cashNet=r2(reconNum(d.cash)-reconNum(d.float)+reconNum(d.expense));
+  const actual=r2(cashNet+reconNum(d.transfer));
+  const expected=r2(st.paidAmount-reconNum(d.refund));
+  return 'Cash net 现金净额 '+reconMoney(cashNet)+' (counted 实点 '+reconMoney(reconNum(d.cash))+
+    ' − float 备用金 '+reconMoney(reconNum(d.float))+' + expense 支出 '+reconMoney(reconNum(d.expense))+
+    ') + Transfer 转账 '+reconMoney(reconNum(d.transfer))+' = Actual 实收 '+reconMoney(actual)+
+    ' · Expected net 应收净额 '+reconMoney(expected)+' (paid 已付 '+reconMoney(st.paidAmount)+
+    ' − refund 退款 '+reconMoney(reconNum(d.refund))+')'; }
+/* Snapshot for Close day: only the single-day recon for closingDate itself
+   (qr_recon_<date>_<date>), never a multi-day range entry. Returns null when
+   nothing was filled in, so a blank panel does not save a fake shortfall. */
+function reconSnapshotForClosing(dateStr,st){
+  const d=LS.get('qr_recon_'+dateStr+'_'+dateStr,null);
+  if(!d||typeof d!=='object') return null;
+  if(!['cash','float','transfer','expense','refund','note']
+    .some(k=>String(d[k]==null?'':d[k]).trim()!=='')) return null;
+  return {v:2,cashCounted:reconNum(d.cash),float:reconNum(d.float),
+    transferNet:reconNum(d.transfer),cashExpense:reconNum(d.expense),
+    refund:reconNum(d.refund),expectedPaid:r2(st.paidAmount),
+    diff:reconDiff(st,d),note:String(d.note||''),
+    savedAt:new Date().toISOString()};
+}
 function reconPanelHTML(st,orders){
   const d=reconData(), diff=reconDiff(st,d);
-  const unpaid=(orders||[]).filter(o=>o.status==='done'&&!isPaid(o));
+  const list=orders||[];
+  const unpaid=list.filter(o=>o.status==='done'&&!isPaid(o));
+  const active=list.filter(o=>['pending','cooking','served'].includes(o.status));
+  const cancelled=list.filter(o=>o.status==='cancelled');
+  const sumAmt=arr=>r2(arr.reduce((n,o)=>n+Number(o.total||0),0));
   const printToday=printQueue().filter(j=>mytDateStr(j.at)===mytDateStr())
     .reduce((n,j)=>n+(Number(j.tickets)||0),0);
   const cell=(l,v,sub)=>'<div class="recon-cell"><div class="rl">'+l+'</div>'+
     '<div class="rv">'+v+'</div>'+(sub?'<div style="color:var(--mut);font-size:12px">'+sub+'</div>':'')+'</div>';
-  const inp=(id,l,v)=>'<div class="recon-cell"><div class="rl">'+l+'</div>'+
+  const inp=(id,l,v,hint)=>'<div class="recon-cell"><div class="rl">'+l+'</div>'+
     '<input type="number" inputmode="decimal" min="0" step="0.01" id="recon-'+id+
-    '" value="'+esc(v)+'" placeholder="0.00"></div>';
+    '" value="'+esc(v)+'" placeholder="0.00">'+
+    (hint?'<div class="rh">'+hint+'</div>':'')+'</div>';
+  const orderLine=o=>'Table '+esc(o.table_no)+'号桌 · '+esc(STATUS[o.status]||o.status)+
+    ' · '+reconMoney(o.total)+' · '+(isPaid(o)?'Paid 已付':'Unpaid 未付')+
+    ' · '+esc(fmtDateTime(o.created_at));
+  const blocked=active.length||unpaid.length;
+  const checkHTML=blocked?
+    '<div class="recon-check bad" id="recon-check" role="alert">'+
+    '<b>⚠ Before closing 关账前检查:</b> Open 进行中 '+active.length+' orders 单 '+
+    reconMoney(sumAmt(active))+' · Done unpaid 完成未付 '+unpaid.length+' orders 单 '+
+    reconMoney(sumAmt(unpaid))+
+    '<br>Finish and collect first 先完成收款再关账, or tomorrow will not balance '+
+    '不然明天对不上. Warning only 只警告, not blocked 不硬拦.'+
+    (active.length?'<br><b>Open 进行中:</b><br>'+active.map(orderLine).join('<br>'):'')+
+    (unpaid.length?'<br><b>Done unpaid 完成未付:</b><br>'+unpaid.map(orderLine).join('<br>'):'')+
+    '</div>'
+    :'<div class="recon-check ok" id="recon-check">✓ OK to close 可以关账: '+
+     'No open orders 无进行中单 · No done-unpaid 无完成未付单</div>';
+  const cancelHTML='<details class="recon-cancel" id="recon-cancelled" open>'+
+    '<summary>Cancelled 已取消 '+cancelled.length+' 单 · '+reconMoney(sumAmt(cancelled))+
+    ' · 不计入应收，只核对异常 not in expected — check only</summary>'+
+    (cancelled.length?cancelled.map(o=>'Table '+esc(o.table_no)+'号桌 · '+
+      reconMoney(o.total)+' · '+esc(fmtDateTime(o.created_at))).join('<br>')
+      :'无取消单 No cancelled orders')+'</details>';
   return '<div class="dash-panel recon-panel" id="recon-panel">'+
     '<h4>Reconciliation 快速对账</h4>'+
-    '<p class="hint">Expected 应收 = paid total 已付总额 · fill actual cash / transfer '+
-    '填现金和转账实收，差额自动算 · saved on this device 本机保存</p>'+
+    '<p class="hint">Difference 差额 = (Cash counted 现金实点 − Float 备用金 '+
+    '+ Cash expense 现金支出) + Transfer net 转账净到账 − (Paid 已付 − Refund 退款)'+
+    ' · Saved here 本机保存, to cloud on Close day 关账存云端</p>'+
     '<div class="recon-grid">'+
     cell('EXPECTED PAID 应收已付',money(st.paidAmount),st.paidOrders+' orders 单')+
-    cell('UNPAID 未付',money(st.unpaidAmount),st.unpaidOrders+' orders 单')+
-    cell('CANCELLED 已取消',money(st.cancelledAmount),st.cancelled+' orders 单')+
-    cell('ORDERS / TABLES 单/桌',st.totalOrders+' / '+st.tablesUsed,
+    cell('UNPAID DONE 完成未付',money(st.unpaidAmount),st.unpaidOrders+' orders 单')+
+    cell('OPEN 进行中',reconMoney(sumAmt(active)),active.length+' orders 单')+
+    cell('ORDERS TABLES 单桌',st.totalOrders+' / '+st.tablesUsed,
       'done '+st.completed+' · open '+st.active)+
-    cell('PRINTED 本机打印',printToday+' 张','today 今日 tickets')+
+    cell('PRINTED 本机打印',printToday+' 张','tickets today 今日小票')+
     '</div>'+
-    (unpaid.length?'<div class="recon-unpaid"><b>Unpaid list 未付清单：</b>'+
-      unpaid.map(o=>'Table '+esc(o.table_no)+' · '+money(o.total)+' · '+
-        esc(fmtDateTime(o.created_at))).join('；')+'</div>'
-      :'<div class="recon-unpaid">No unpaid done orders 无完成未付单 ✓</div>')+
+    checkHTML+cancelHTML+
     '<div class="recon-grid">'+
-    inp('cash','CASH ACTUAL 现金实收 RM',d.cash)+
-    inp('transfer','TRANSFER ACTUAL 转账实收 RM',d.transfer)+
-    inp('refund','REFUNDS 退款 RM',d.refund)+
+    inp('cash','CASH COUNTED 现金实点 RM',d.cash,'Incl float 含备用金 · all drawer cash 抽屉全部现金')+
+    inp('float','FLOAT 备用金 RM',d.float,'Change money 找零金, deduct 扣掉')+
+    inp('transfer','TRANSFER NET 转账净到账 RM',d.transfer,'TNG DuitNow actual received 实际到账')+
+    inp('expense','CASH EXPENSE 现金支出 RM',d.expense,'Ice misc 买冰杂费 · taken out 已拿走, add back 加回')+
+    inp('refund','REFUND 退款 RM',d.refund,'Already returned 已退回顾客')+
     '<div class="recon-cell"><div class="rl">NOTE 差额原因</div>'+
     '<input type="text" id="recon-note" value="'+esc(d.note||'')+
-    '" placeholder="short / over 少收/多收原因"></div></div>'+
+    '" placeholder="reason 原因"></div></div>'+
+    '<div class="recon-breakdown" id="recon-breakdown">'+
+    esc(reconBreakdownText(st,d))+'</div>'+
     '<div class="recon-diff '+(Math.abs(diff)<0.005?'ok':'bad')+'" id="recon-diff">'+
-    (Math.abs(diff)<0.005?'✓ Balanced 对平':'Difference 差额 '+money(diff)+
-      (diff<0?'（少收 short）':'（多收 over）'))+'</div></div>';
+    reconDiffText(diff)+'</div></div>';
 }
 function dashboardHTML(){
   const _r=dashRangeDates();
@@ -8582,7 +8652,7 @@ function bindAdminTab(){
           ((document.querySelector('header.top')||{}).offsetHeight||100)-8;
         window.scrollTo({top:Math.max(0,y),behavior:'smooth'}); }
     };
-    ['cash','transfer','refund','note'].forEach(k=>{
+    ['cash','float','transfer','expense','refund','note'].forEach(k=>{
       const el=document.getElementById('recon-'+k);
       if(el) el.oninput=()=>{
         const d=reconData(); d[k]=el.value; LS.set(reconKey(),d);
@@ -8590,8 +8660,10 @@ function bindAdminTab(){
         const diff=reconDiff(dashboardStats(orders,adminMenu),d);
         const box=document.getElementById('recon-diff');
         if(box){ box.className='recon-diff '+(Math.abs(diff)<0.005?'ok':'bad');
-          box.textContent=Math.abs(diff)<0.005?'✓ Balanced 对平':
-            'Difference 差额 '+money(diff)+(diff<0?'（少收 short）':'（多收 over）'); }
+          box.textContent=reconDiffText(diff); }
+        const bd=document.getElementById('recon-breakdown');
+        if(bd) bd.textContent=reconBreakdownText(
+          dashboardStats(orders,adminMenu),d);
       };
     });
     document.querySelectorAll('[data-dash-move]').forEach(b=>b.onclick=async e=>{
@@ -8657,12 +8729,20 @@ function bindAdminTab(){
     const closeBtn=document.getElementById('closing-close');
     if(closeBtn) closeBtn.onclick=async()=>{
       const st=closingStats(closingOrders||[],closingDate);
-      const warn=st.active?('\n还有 '+st.active+' 单进行中未完成。'):'';
+      const activeAmt=r2((closingOrders||[])
+        .filter(o=>['pending','cooking','served'].includes(o.status))
+        .reduce((n,o)=>n+Number(o.total||0),0));
+      const warn=(st.active?('\n⚠ Open 进行中 '+st.active+' orders 单 '+
+          money(activeAmt).replace(/^RM/,'RM ')+' not finished 未完成 — tomorrow will not balance 明天对不上.'):'')+
+        (st.unpaidOrders?('\n⚠ Done unpaid 完成未付 '+st.unpaidOrders+' orders 单 '+
+          money(st.unpaidAmount).replace(/^RM/,'RM ')+' not collected 还没收款.'):'');
       if(!await confirmDialog('Close day '+closingDate+'？今日结账？',
         'Revenue 营业额 '+money(st.revenue)+' · Orders 订单 '+st.totalOrders+warn,
         'Close day 结账',false)) return;
       closeBtn.disabled=true;
       try{
+        const reconSnap=reconSnapshotForClosing(closingDate,st);
+        if(reconSnap) st.recon=reconSnap;
         closingSnapshot=await DB.saveClosing(closingDate,st);
         showFinishedAfterClose=false;
         let backupNote=' · Backup downloaded 备份已下载';
