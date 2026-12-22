@@ -1997,25 +1997,110 @@ function clearRescanRequired(table){
   if(map[String(table||'')]){ delete map[String(table||'')];
     LS.set('qr_rescan_required',map); }
 }
-/* 扫码到达（新导航打开 ?table=N）才解锁；刷新旧页面不算扫码。 */
+/* 扫码到达才解锁；刷新旧页面不算扫码。
+   静态二维码链接和旧链接一模一样，靠导航方式区分：
+   - navigate / back_forward（扫码、点链接、历史重开）= 新到达
+   - reload（刷新）= 不解锁，除非带没用过的新鲜时间戳参数
+     (?table=N&t=<ms>，扫码链接若带时间戳，刷新时时间戳已被
+      记录并从地址栏去掉，不能拿旧时间戳反复解锁)
+   - referrer 为空/外站是扫码的典型特征，只作辅助信号，
+     不作门槛（同站内跳回桌号链接也要能解锁）。
+   另：安卓 Chrome 扫同链接常只唤起已有标签页、不重新加载
+   (BFCache / 同文档)，boot 不重跑——pageshow/visibility/focus
+   时若地址栏有桌号但内存状态是结束/无桌号，说明导航发生过
+   却没走 boot，按扫码到达恢复（见 recoverScanArrival）。 */
+function navigationType(){
+  try{
+    const nav=(performance.getEntriesByType &&
+      performance.getEntriesByType('navigation')[0]) || null;
+    if(nav && nav.type) return nav.type;
+  }catch(e){}
+  try{ /* 旧版 performance.navigation: 0 navigate 1 reload 2 back_forward */
+    const t=performance.navigation && performance.navigation.type;
+    return t===1 ? 'reload' : t===2 ? 'back_forward' : 'navigate';
+  }catch(e){ return 'navigate'; }
+}
+function freshScanTimestamp(params){
+  const raw=params.get('t') || params.get('scan') || params.get('ts');
+  const ts=Number(raw);
+  if(!raw || !isFinite(ts) || ts<=0) return 0;
+  const ms=ts<1e12 ? ts*1000 : ts; /* 秒或毫秒都认 */
+  if(Math.abs(Date.now()-ms)>10*60*1000) return 0; /* 过期不算 */
+  const seen=Number(LS.get('qr_last_scan_ts',0))||0;
+  if(ms<=seen) return 0; /* 用过的时间戳刷新不能再解锁 */
+  return ms;
+}
+function unlockRescan(table){
+  const map=rescanRequiredMap(), r=map[String(table)];
+  if(r && r.token===deviceToken()) rotateDeviceToken();
+  clearRescanRequired(table);
+  try{ localStorage.removeItem('qr_tracked_orders_'+table);
+    localStorage.removeItem('qr_last_order_'+table);
+    localStorage.removeItem('qr_cart_'+table); }catch(e){}
+}
 function handleScanArrival(){
   try{
     const params=new URLSearchParams(location.search);
     const table=params.get('table');
-    if(!table || params.get('app')) return;
-    const nav=(performance.getEntriesByType &&
-      performance.getEntriesByType('navigation')[0]) || null;
-    if(nav && nav.type==='reload') return;
+    if(!table || params.get('app')) return false;
+    const ts=freshScanTimestamp(params);
+    if(ts){
+      LS.set('qr_last_scan_ts',ts);
+      try{ const u=new URL(location.href);
+        ['t','scan','ts'].forEach(k=>u.searchParams.delete(k));
+        history.replaceState(null,'',u.pathname+(u.search||'')+(u.hash||''));
+      }catch(e){}
+    }
+    if(!ts && navigationType()==='reload') return false;
     window.__qrScanArrival=String(table);
-    const map=rescanRequiredMap(), r=map[String(table)];
-    if(!r) return;
-    if(r.token===deviceToken()) rotateDeviceToken();
-    clearRescanRequired(table);
-    try{ localStorage.removeItem('qr_tracked_orders_'+table);
-      localStorage.removeItem('qr_last_order_'+table);
-      localStorage.removeItem('qr_cart_'+table); }catch(e){}
-  }catch(e){}
+    window.__qrScanArrivalAt=Date.now();
+    window.__qrScanHandled=false;
+    unlockRescan(table);
+    return true;
+  }catch(e){ return false; }
 }
+/* 同链接扫码唤起旧标签页：boot 没重跑，内存里还是结束/感谢页
+   状态，但地址栏已有桌号。只在「地址栏桌号与内存状态不一致」
+   时恢复——单纯切回旧页面（地址栏无桌号或状态一致）不解锁，
+   刷新更不会走到这里误解锁。 */
+let scanRecoveryBusy=false;
+function recoverScanArrival(){
+  try{
+    if(scanRecoveryBusy) return;
+    const params=new URLSearchParams(location.search);
+    const table=params.get('table');
+    if(!table || params.get('app')) return;
+    const stale = !tableFromQR || String(tableNo||'')!==String(table) ||
+      !!document.getElementById('thankyou-card') ||
+      /* 扫同链接只唤起标签页：页面曾切到后台（去扫码）再回来，
+         且正处于结束/待重扫状态，按扫码到达恢复。真正的防护
+         是服务端令牌撤销+设备冷却，轮换令牌后冷却仍挡下单。 */
+      (window.__qrHiddenAt && Date.now()-window.__qrHiddenAt>=2000 &&
+       (!!rescanRequired(table) ||
+        (typeof tableSessionStatus!=='undefined' && tableSessionStatus &&
+         tableSessionStatus.ended &&
+         String(tableSessionStatus.table_no||table)===String(table))));
+    if(!stale) return;
+    window.__qrHiddenAt=0;
+    scanRecoveryBusy=true;
+    window.__qrScanArrival=String(table);
+    window.__qrScanArrivalAt=Date.now();
+    window.__qrScanHandled=false;
+    unlockRescan(table);
+    Promise.resolve(renderCustomer())
+      .catch(()=>{})
+      .finally(()=>{ scanRecoveryBusy=false; });
+  }catch(e){ scanRecoveryBusy=false; }
+}
+window.addEventListener('pageshow',e=>{
+  if(e && e.persisted) recoverScanArrival();
+});
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState==='hidden') window.__qrHiddenAt=Date.now();
+  else if(document.visibilityState==='visible') recoverScanArrival();
+});
+window.addEventListener('focus',recoverScanArrival);
+window.addEventListener('popstate',recoverScanArrival);
 function isOpenSessionOrder(o){
   return !!o && (['pending','cooking','served'].includes(o.status) ||
     (o.status==='done' && !isPaid(o)));
@@ -2448,8 +2533,10 @@ const DB = {
         created_at:new Date().toISOString()});
       LS.set('qr_whitelisted_devices',list);
       const map=demoBlockedDevices();
-      if(map[String(table)]){ delete map[String(table)][String(hash)];
-        LS.set('qr_blocked_devices',map); }
+      Object.values(map).forEach(byHash=>{
+        if(byHash && typeof byHash==='object') delete byHash[String(hash)];
+      });
+      LS.set('qr_blocked_devices',map);
       return true;
     }
     const rpc=await merchantRpc('merchant_whitelist_device',
@@ -3583,11 +3670,16 @@ async function refreshTableSessionStatus(redraw){
   const before=JSON.stringify(tableSessionStatus);
   try{ tableSessionStatus=await DB.getTableSessionStatus(tableNo); }
   catch(e){ /* UI fail-open; place_order RPC is authoritative */ return tableSessionStatus; }
-  if(tableSessionStatus.ended &&
-     window.__qrScanArrival===String(tableNo) && !window.__qrScanHandled){
-    /* 手机付款时没开页面：这次扫码本身就是重新扫码，轮换令牌解锁
-       （设备冷却仍由 device_blocked 挡开新桌） */
+  /* 扫码到达只认首查（2 分钟内）：首查 ended 说明付款时没开
+     页面、这次扫码就是重新扫码，轮换解锁（冷却仍挡开新桌）；
+     首查未结束说明扫码已正常进入，清掉标记，之后再结束
+     (如快速付款/商家释放)不能靠旧扫码标记自动解锁。 */
+  const scanFresh = window.__qrScanArrival===String(tableNo) &&
+    !window.__qrScanHandled &&
+    Date.now()-(window.__qrScanArrivalAt||0)<2*60*1000;
+  if(tableSessionStatus.ended && scanFresh){
     window.__qrScanHandled=true;
+    window.__qrScanArrival=null;
     rotateDeviceToken(); clearRescanRequired(tableNo);
     return refreshTableSessionStatus(redraw);
   }
