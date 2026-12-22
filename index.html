@@ -802,6 +802,9 @@ padding:11px 13px;box-shadow:var(--shadow);font-size:14px}
 .table-lock-banner.open{background:#eef6ef;border-color:#9fc3a8;color:#24513a}
 .table-lock-banner.joined{background:#fffdf9;border-color:#d8c9ab;color:var(--ink)}
 .table-lock-banner b{font-size:15px}
+.table-lock-banner[data-rescan-scan]{cursor:pointer}
+#drawer .table-lock-banner[data-rescan-scan] .rescan-scan-cta{width:100%;justify-content:center;margin-left:0}
+.rescan-scan-cta{margin-left:auto;min-height:44px;display:inline-flex;align-items:center;padding:9px 15px;border-radius:11px;background:#1d1712;color:#e8d9b8;font-weight:850;font-size:14px;white-space:nowrap}
 .table-lock-banner .lock-note{color:#7a6428;font-weight:650}
 .table-lock-banner.open .lock-note{color:#4d7359}
 .table-lock-banner.joined .lock-note{color:var(--mut)}
@@ -1381,6 +1384,14 @@ function langToggleHTML(){
 document.addEventListener('click',e=>{
   const b=e.target.closest && e.target.closest('[data-lang]');
   if(b) setUiLang(b.dataset.lang);
+  /* 冷却/会话结束/无桌号横幅可点：直接弹扫码，不只提醒 */
+  const scan=e.target.closest && e.target.closest('[data-rescan-scan]');
+  if(scan && typeof openQrScanner==='function') openQrScanner();
+});
+document.addEventListener('keydown',e=>{
+  if(e.key!=='Enter' && e.key!==' ') return;
+  const scan=e.target.closest && e.target.closest('[data-rescan-scan]');
+  if(scan && typeof openQrScanner==='function'){ e.preventDefault(); openQrScanner(); }
 });
 document.addEventListener('DOMContentLoaded',()=>{
   document.documentElement.lang=uiLang==='zh'?'zh-CN':'en';
@@ -3594,17 +3605,19 @@ function deviceBlockedBannerHTML(){
   const when=until ? ' · Until 至 '+new Intl.DateTimeFormat('en-GB',
     {timeZone:'Asia/Kuala_Lumpur',hour:'2-digit',minute:'2-digit',
      hourCycle:'h23'}).format(new Date(until)) : '';
-  return '<div class="table-lock-banner" id="table-device-blocked-banner" role="alert">'+
+  return '<div class="table-lock-banner" id="table-device-blocked-banner" role="button" tabindex="0" data-rescan-scan="1">'+
     '<span><b>Device blocked 本机暂时不能开新桌</b><br>'+
     '<span class="lock-note">'+deviceCooldownMinutes()+' min after paid/release 付款/释放后'+deviceCooldownMinutes()+'分钟'+
     esc(when)+' · Rescan the table QR in store to order again, or ask staff '+
-    '在店内重新扫桌上二维码即可再点，或找店员解除</span></span></div>';
+    '在店内重新扫桌上二维码即可再点，或找店员解除</span></span>'+
+    '<span class="rescan-scan-cta">Scan now 点击扫码 ›</span></div>';
 }
 function sessionEndedBannerHTML(){
-  return '<div class="table-lock-banner" id="table-ended-banner" role="alert">'+
+  return '<div class="table-lock-banner" id="table-ended-banner" role="button" tabindex="0" data-rescan-scan="1">'+
     '<span><b>Session ended 本桌已结束</b><br>'+
     '<span class="lock-note">Please rescan the QR code on your table '+
-    '请重新扫桌上二维码</span></span></div>';
+    '请重新扫桌上二维码</span></span>'+
+    '<span class="rescan-scan-cta">Scan now 点击扫码 ›</span></div>';
 }
 function joinWindowCountdownText(until){
   const ms=new Date(until||0).getTime()-Date.now();
@@ -4374,7 +4387,7 @@ function drawCartBar(){
   const n = cartCount();
   if(!n){ bar.style.display='none'; return; }
   bar.style.display='flex';
-  const locked=tableOrderingBlocked();
+  const locked=tableOrderingBlocked() && !tableDeviceBlocked() && !tableSessionEnded();
   bar.innerHTML = '<div class="total">'+n+' · <b>'+money(cartTotal())+'</b></div>' +
     '<button class="go" id="open-cart"'+(locked?' disabled':'')+'>'+
     (tableDeviceBlocked()?'Device blocked 本机暂时不能开新桌':tableSessionEnded()?'Session ended 本桌已结束':locked?'Table in use 本桌使用中':'Order 下单')+'</button>';
@@ -4411,7 +4424,7 @@ function drawDrawer(){
   html += orderRemarkHTML(cartRemarkChips,cartRemarkText,'data-order-chip','data-order-remark') +
     (tableFromQR && tableNo
       ? '<div class="field"><label>Table 桌号</label><div class="locked-table" aria-readonly="true">'+esc(tableNo)+'</div></div>'
-      : '<div class="table-lock-banner"><b>Scan table QR 请扫桌上二维码</b></div>') +
+      : '<div class="table-lock-banner" role="button" tabindex="0" data-rescan-scan="1"><b>Scan table QR 请扫桌上二维码</b><span class="rescan-scan-cta">Scan now 点击扫码 ›</span></div>') +
     '<div class="sum-row grand"><span>Total 合计</span><span>'+money(cartTotal())+'</span></div>' +
     (tableDeviceBlocked()
       ? '<div style="margin-top:12px">'+deviceBlockedBannerHTML()+'</div>'
@@ -4420,8 +4433,11 @@ function drawDrawer(){
       : tableOrderingBlocked()
       ? '<div class="table-lock-banner" style="margin-top:12px"><b>Table in use 本桌使用中</b>'+
         '<span class="lock-note">Ask tablemates or staff 请找同桌或店员</span></div>' : '') +
-    '<button class="big-btn" id="submit-order"'+(tableOrderingBlocked()?' disabled':'')+'>'+
-    (tableDeviceBlocked()?'Device blocked 本机暂时不能开新桌':tableSessionEnded()?'Session ended 本桌已结束':tableOrderingBlocked()?'Table in use 本桌使用中':'Order 下单 · '+money(cartTotal()))+'</button>';
+    '<button class="big-btn" id="submit-order"'+
+    ((tableOrderingBlocked()&&!tableDeviceBlocked()&&!tableSessionEnded())?' disabled':'')+'>'+
+    ((tableDeviceBlocked()||tableSessionEnded()||!(tableFromQR&&tableNo))
+      ?'Rescan QR to order 扫码点餐 · '+money(cartTotal())
+      :tableOrderingBlocked()?'Table in use 本桌使用中':'Order 下单 · '+money(cartTotal()))+'</button>';
   d.innerHTML = html;
   bindSteppers(d);
   d.querySelectorAll('[data-edit-toppings]').forEach(b=>b.onclick=()=>{
@@ -4447,7 +4463,7 @@ async function submitOrder(){
 }
 async function submitOrderOnce(){
   const table = tableFromQR ? tableNo : '';
-  if(!table){ toast('Scan table QR 请扫桌上二维码'); return; }
+  if(!table){ openQrScanner(); return; }
   await DB.getTableCount();
   if(!isValidTableNo(table)){
     toast('Invalid table 无效桌号（1–'+tableCount+'）'); return; }
@@ -4458,11 +4474,10 @@ async function submitOrderOnce(){
   await refreshTableSessionStatus(false);
   if(tableOrderingBlocked(table)){
     drawTableLockBanner(); drawMenu(); drawCartBar(); drawDrawer();
-    toast(tableDeviceBlocked(table)
-      ? '本机冷却中，请在店内重新扫桌上二维码点餐，或找店员解除'
-      : tableSessionEnded(table)
-      ? 'Session ended 本桌已结束，请重新扫桌上二维码'
-      : 'Table in use 本桌使用中，请找店员'); return;
+    /* 冷却/会话结束：点下单直接弹扫码弹窗，不只 toast 提醒 */
+    if(tableDeviceBlocked(table) || tableSessionEnded(table)) openQrScanner();
+    else toast('Table in use 本桌使用中，请找店员');
+    return;
   }
   LS.set('qr_table',table);
   tableNo = table;
@@ -4498,12 +4513,12 @@ async function submitOrderOnce(){
     if(msg.includes('DEVICE_BLOCKED')){
       await refreshTableSessionStatus(false);
       drawTableLockBanner(); drawMenu(); drawCartBar(); drawDrawer();
-      toast('本机冷却中，请在店内重新扫桌上二维码点餐，或找店员解除');
+      openQrScanner();
     }else if(msg.includes('SESSION_ENDED')){
       markRescanRequired(table,null);
       await refreshTableSessionStatus(false);
       drawTableLockBanner(); drawMenu(); drawCartBar(); drawDrawer();
-      toast('Session ended 本桌已结束，请重新扫桌上二维码');
+      openQrScanner();
     }else if(msg.includes('TABLE_IN_USE')){
       await refreshTableSessionStatus(false);
       drawTableLockBanner(); drawMenu(); drawCartBar(); drawDrawer();
@@ -4832,10 +4847,8 @@ async function renderOrderStatus(orderId){
         '</span><span>'+money(it.price*it.qty)+'</span></div>'+toppingsHTML(it,o.items)).join('') +
       '<div class="sum-row grand"><span>Total 合计</span><span>'+money(o.total)+'</span></div></div>';
     if(tableDeviceBlocked(o.table_no) || tableSessionEnded(o.table_no)){
-      html += '<button class="big-btn" id="add-more" disabled>'+
-        (tableDeviceBlocked(o.table_no)
-          ? 'Device blocked — next party / ask staff 本机暂时不能开新桌'
-          : 'Session ended — rescan QR 本桌已结束，请重新扫码')+'</button>';
+      html += '<button class="big-btn" id="add-more" data-rescan-scan="1">'+
+        'Rescan QR to order 扫码点餐</button>';
       if(o.status==='pending')
         html += '<button class="cancel-order-btn" id="cancel-order">Cancel 取消</button>';
     }else if(o.status==='cancelled'){
@@ -4861,7 +4874,7 @@ async function renderOrderStatus(orderId){
       renderCustomer();
     };
     const addMoreBtn=document.getElementById('add-more');
-    if(addMoreBtn && !addMoreBtn.disabled) addMoreBtn.onclick = goMenu;
+    if(addMoreBtn && !addMoreBtn.dataset.rescanScan) addMoreBtn.onclick = goMenu;
     const newOrderBtn=document.getElementById('new-order');
     if(newOrderBtn) newOrderBtn.onclick = ()=>{
       forgetCustomerOrder(o.table_no,o.id); goMenu();
