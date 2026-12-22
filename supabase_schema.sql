@@ -5489,3 +5489,131 @@ end $$;
 grant execute on function
   public.place_order(text,numeric,jsonb,text,uuid,text)
   to anon, authenticated;
+
+-- Round 12 global device block + staff unlock (2026-12-22):
+-- Paid/cooldown block is device-global (changing table in URL does
+-- not bypass). In-store rescan clears it at any table; merchant
+-- cancel blocks still survive rescan. Staff unlock verifies PIN
+-- server-side with per-device attempt limit and issues NO merchant
+-- session/token (one-time release of this device only).
+create or replace function public.device_blocked_until(
+  p_table_no text, p_device_hash text)
+returns timestamptz language sql security definer
+set search_path = public as $$
+  select max(blocked_until) from public.blocked_devices
+  where device_hash = p_device_hash and blocked_until > now();
+$$;
+revoke all on function public.device_blocked_until(text, text)
+  from public, anon, authenticated;
+create or replace function public.clear_device_block_on_scan(
+  p_table_no text, p_device_hash text, p_scan_ts bigint)
+returns boolean language plpgsql security definer
+set search_path = public as $$
+declare v_deleted int;
+begin
+  if p_table_no is null or p_table_no !~ '^[1-9][0-9]*$'
+     or p_table_no::int > least(50,greatest(1,coalesce(
+          (select (value->>'count')::int from public.shop_settings
+           where key = 'table_count'),14)))
+     or p_device_hash is null or length(p_device_hash) < 8
+     or p_scan_ts is null
+     or abs(extract(epoch from now()) * 1000 - p_scan_ts) > 600000 then
+    return false;
+  end if;
+  delete from public.blocked_devices
+  where device_hash = p_device_hash
+    and reason <> 'merchant_cancel';
+  get diagnostics v_deleted = row_count;
+  return v_deleted > 0;
+end $$;
+grant execute on function
+  public.clear_device_block_on_scan(text, text, bigint)
+  to anon, authenticated;
+create or replace function public.merchant_release_device_block(
+  p_merchant_token text, p_table_no text, p_device_hash text default null)
+returns boolean language plpgsql security definer
+set search_path = public as $$
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  if public.merchant_role(p_merchant_token) not in ('admin','cashier') then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  perform public.log_operation(p_merchant_token,
+    'merchant_release_device_block',
+    jsonb_build_object('table_no',p_table_no));
+  if p_device_hash is not null then
+    delete from public.blocked_devices where device_hash = p_device_hash;
+  else
+    delete from public.blocked_devices where table_no = p_table_no;
+  end if;
+  return found;
+end $$;
+grant execute on function
+  public.merchant_release_device_block(text,text,text)
+  to anon, authenticated;
+create table if not exists public.staff_unlock_attempts (
+  device_hash text primary key,
+  failed int not null default 0,
+  locked_until timestamptz,
+  updated_at timestamptz not null default now());
+alter table public.staff_unlock_attempts enable row level security;
+revoke all on public.staff_unlock_attempts
+  from public, anon, authenticated;
+create or replace function public.staff_unlock_device(
+  p_table_no text, p_device_hash text, p_pin text)
+returns jsonb language plpgsql security definer
+set search_path = public as $$
+declare a public.merchant_auth; s public.staff_auth;
+  v_role text; v_failed int; v_locked timestamptz;
+begin
+  if p_device_hash is null or length(p_device_hash) < 8
+     or p_table_no is null or p_table_no !~ '^[1-9][0-9]*$' then
+    return jsonb_build_object('ok',false);
+  end if;
+  insert into public.staff_unlock_attempts(device_hash)
+  values (p_device_hash) on conflict (device_hash) do nothing;
+  select failed, locked_until into v_failed, v_locked
+  from public.staff_unlock_attempts
+  where device_hash = p_device_hash for update;
+  if v_locked is not null and v_locked > now() then
+    return jsonb_build_object('ok',false,'locked',true,
+      'locked_until',v_locked);
+  end if;
+  select * into a from public.merchant_auth where id = true;
+  if found and (a.locked_until is null or a.locked_until <= now())
+     and public.merchant_pin_digest(a.pin_salt, coalesce(p_pin,''))
+         = a.pin_hash then
+    v_role := 'admin';
+  else
+    select * into s from public.staff_auth where role = 'cashier'
+      and (locked_until is null or locked_until <= now());
+    if found and public.merchant_pin_digest(
+         s.pin_salt, coalesce(p_pin,'')) = s.pin_hash then
+      v_role := 'cashier';
+    end if;
+  end if;
+  if v_role is null then
+    update public.staff_unlock_attempts
+    set failed = failed + 1,
+        locked_until = case when failed + 1 >= 3
+                            then now() + interval '5 minutes'
+                            else null end,
+        updated_at = now()
+    where device_hash = p_device_hash
+    returning failed, locked_until into v_failed, v_locked;
+    return jsonb_build_object('ok',false,'failed',v_failed,
+      'locked',v_locked is not null and v_locked > now());
+  end if;
+  update public.staff_unlock_attempts
+  set failed = 0, locked_until = null, updated_at = now()
+  where device_hash = p_device_hash;
+  delete from public.blocked_devices where device_hash = p_device_hash;
+  insert into public.operation_log(role,action,detail)
+  values (v_role,'staff_unlock_device',
+          jsonb_build_object('table_no',p_table_no));
+  return jsonb_build_object('ok',true,'role',v_role);
+end $$;
+grant execute on function
+  public.staff_unlock_device(text,text,text) to anon, authenticated;

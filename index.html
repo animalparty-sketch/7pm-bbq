@@ -275,7 +275,7 @@ box-shadow:var(--shadow);padding:19px;margin-bottom:14px}
 .order-line{display:flex;justify-content:space-between;gap:12px;padding:7px 0;font-size:15.5px;
 font-variant-numeric:tabular-nums}
 .order-line .r{color:var(--warn);font-size:13.5px;font-weight:700}
-.toast{pointer-events:none;position:fixed;left:50%;top:calc(84px + env(safe-area-inset-top));transform:translate(-50%,-24px);opacity:0;z-index:90;
+.toast{pointer-events:none;position:fixed;left:50%;bottom:calc(104px + env(safe-area-inset-bottom));transform:translate(-50%,24px);opacity:0;z-index:90;
 background:#2b2118;color:#fff8ec;padding:13px 22px;border-radius:18px;font-weight:800;font-size:15px;line-height:1.45;
 transition:transform .32s cubic-bezier(.3,1.2,.4,1),opacity .25s;box-shadow:0 14px 32px rgba(0,0,0,.32);
 width:max-content;max-width:min(86vw,440px);text-align:center;white-space:normal;overflow-wrap:anywhere}
@@ -283,7 +283,7 @@ width:max-content;max-width:min(86vw,440px);text-align:center;white-space:normal
 .offline-indicator{pointer-events:none;position:fixed;left:10px;bottom:calc(10px + env(safe-area-inset-bottom));z-index:95;opacity:.92;display:none;align-items:center;gap:7px;background:#7b1d12;color:#fff8ec;border:1px solid #e8b4a8;border-radius:999px;padding:9px 13px;font-size:13px;font-weight:800;box-shadow:0 10px 26px rgba(0,0,0,.28)}
 .offline-indicator.show{display:flex}.offline-indicator .dot{width:9px;height:9px;border-radius:50%;background:#ffb3a3}
 .offline-indicator.online{background:rgba(29,23,18,.88);border-color:#c9b896;color:#f3e5c3;padding:6px 10px;font-size:11.5px}
-.offline-indicator.online.idle{padding:5px;opacity:.55}.offline-indicator.online.idle .offline-label{display:none}
+.offline-indicator.online.idle{padding:4px 8px;opacity:.8}.offline-indicator.online.idle .offline-label{font-size:10px}
 .offline-indicator.online .dot{background:#7bc47f}
 @media print{.offline-indicator{display:none!important}}
 body{padding-bottom:54px}
@@ -1351,6 +1351,14 @@ const langOrigText=new WeakMap(), langOrigAttr=new WeakMap();
 function langTransformText(orig){
   if(uiLang==='bi' || !orig || !orig.trim()) return orig;
   const hasCJK=/[\u3400-\u9fff]/.test(orig);
+  /* "English sentence. 中文句子。": the Chinese sentence is a repeat,
+     drop it whole so embedded QR/PIN/800px/X/0 cannot survive as tails
+     ("...reprint. 加桌：…QR 页…" -> "...reprint."). */
+  if(uiLang==='en' && hasCJK){
+    const cut=orig.search(/[.!?)]\s+(?=[\u3400-\u9fff])/);
+    if(cut>0 && /[A-Za-z]{2,}/.test(orig.slice(0,cut)))
+      orig=orig.slice(0,cut+1);
+  }
   /* protect URLs: language stripping + slash cleanup must not
      mangle https://... into https: / ... */
   const urls=[];
@@ -1387,16 +1395,23 @@ function langTransformText(orig){
      .replace(/\s+\/\s+(?=[,.!?%:)\]])/g,' ')
      .replace(/([?!])\s*\d+\s*\1/g,'$1')
      .replace(/([?!])\s*\d+\s*$/,'$1')
-     .replace(/\s*=\s*$/,'');
+     .replace(/\s*=\s*$/,'')
+     .replace(/\s+:/g,':')
+     .replace(/\s+\+\s*$/,'');
   t=t.replace(/(?<!\d)(\d+)\s*·\s*\1(?!\d)/g,'$1')
      .replace(/\b(Table|Portion|Round|Order)\s+(\d+)(?!\d)\s*·?\s*\2(?!\d)/gi,'$1 $2')
-     .replace(/(?<!\d)(\d+)(?!\d)\s+(minutes?|min)\s+\1(?!\d)/gi,'$1 $2')
+     .replace(/(?<!\d)(\d+)(?!\d)\s+(minutes?|min|seconds?|secs?|sec)\s+\1(?!\d)/gi,'$1 $2')
      .replace(/\b(PIN|Table|Portion|Round|Order|Closing|Merchant|Kitchen|Menu|Settings|Inventory|Available|Actions|Dish|Price|Stock|Edit|Delete|Refresh|Lock|Total|Note|Qty|minutes?|min)\s+\1\b/gi,'$1')
      .replace(/(?<!\d)(\d+(?:\.\d+)?)\s+\1(?!\d)/g,'$1')
      .replace(/\s+/g,' ')
      .replace(/\s*·\s*(·\s*)+/g,' · ')
      .replace(/^\s*[·\-–—]\s*/,'').replace(/\s*[·\-–—]\s*$/,'')
      .replace(/\(\s*\)/g,'').replace(/\s+([,.!?%:;)]])/g,'$1')
+  /* Chinese-only fragment whose only Latin survivors are an embedded
+     term/number ("上传…800px。", "…点 Whitelist 添加。") is not English UI. */
+  if(uiLang==='en' && /^\s*[\u3400-\u9fff]/.test(orig) &&
+     /^(?:\d[\d\s.,:;+\-/·()a-z]*|QR|PIN|RM|Whitelist)$/i.test(t.trim()))
+    return ' ';
   /* preserve leading/trailing space of inline fragments */
   /* A node fully stripped by language filtering must leave a space,
      otherwise neighbouring inline fragments concatenate
@@ -1414,7 +1429,7 @@ function langTransformText(orig){
         (new RegExp('\\b'+n+'\\b').test(t.slice(0,t.indexOf(m)))?'':m))
        .replace(/\s+=\s+(PIN|RM|\d+)\s*$/,(m,w)=>
         (t.slice(0,-m.length).includes(w)?'':m))
-       .replace(/:\s*(\d)/g,': $1')
+       .replace(/([A-Za-z]):\s*(\d)/g,'$1: $2').replace(/(\d):\s+(\d{2})\b/g,'$1:$2')
        .replace(/\b(Note)\s+(\d+)\s*$/,'$1 (max $2 chars)');
   }
   /* Stripped other-language text at an edge acted as the separator
@@ -1746,11 +1761,11 @@ function deviceIdleMinutes(){
 let lastCustomerActivity=(()=>{try{return Number(JSON.parse(localStorage.getItem('qr_last_customer_activity')||'0'))||Date.now();}catch(e){return Date.now();}})();
 let lastActivityPersist=0;
 function idleLockActive(){ return !!LS.get('qr_idle_locked',false); }
-function markCustomerActivity(){
+function markCustomerActivity(e){
+  if(e && e.isTrusted===false) return;
   if(idleLockActive() || idleExpired()){ LS.set('qr_idle_locked',true); return; }
-  lastCustomerActivity=Date.now();
-  if(Date.now()-lastActivityPersist>5000){ lastActivityPersist=Date.now();
-    LS.set('qr_last_customer_activity',lastCustomerActivity); }
+  lastCustomerActivity=Date.now(); lastActivityPersist=lastCustomerActivity;
+  LS.set('qr_last_customer_activity',lastCustomerActivity);
 }
 function idleExpired(){
   const m=deviceIdleMinutes();
@@ -1762,8 +1777,11 @@ function clearIdleLockByScanner(){
   LS.set('qr_idle_locked',false); lastCustomerActivity=Date.now();
   LS.set('qr_last_customer_activity',lastCustomerActivity);
 }
-['pointerdown','keydown','touchstart','scroll'].forEach(ev=>
+['pointerdown','keydown','touchstart'].forEach(ev=>
   document.addEventListener(ev,markCustomerActivity,{passive:true}));
+/* Polling/rerenders must never count as activity: check on a timer
+   so an untouched open page locks itself when idle time passes. */
+setInterval(()=>{ idleExpired(); },5000);
 function lowStockThreshold(){
   const n=parseInt(LS.get('qr_low_stock_threshold',5));
   return Number.isFinite(n)?Math.min(999,Math.max(0,n)):5;
@@ -2348,31 +2366,41 @@ function demoBlockDevice(table,hash,reason){
 }
 function demoUnblockDevice(table,hash){
   const map=demoBlockedDevices();
-  if(map[String(table)]){ delete map[String(table)][String(hash)];
-    LS.set('qr_blocked_devices',map); }
+  Object.values(map).forEach(byHash=>{
+    if(byHash && typeof byHash==='object') delete byHash[String(hash)]; });
+  LS.set('qr_blocked_devices',map);
 }
 /* 店内重新扫桌码 = 人在店里：清本桌付款/释放冷却，可继续点单。
    商家取消的封锁不清除（防恶意单被拒后扫码立刻重下），
    只能等冷却结束、商家解除或白名单。刷新不走这里。 */
 function demoClearDeviceBlockOnScan(table,hash){
-  const map=demoBlockedDevices(), key=String(table||'');
-  const row=(map[key]||{})[String(hash||'')];
-  if(!row) return false;
-  const reason=(row&&typeof row==='object')?row.reason:'paid_or_release';
-  if(reason==='merchant_cancel') return false;
-  delete map[key][String(hash)];
-  LS.set('qr_blocked_devices',map);
-  return true;
+  /* Device-global paid block: in-store rescan clears every table. */
+  const map=demoBlockedDevices(); let cleared=false;
+  Object.values(map).forEach(byHash=>{
+    const row=byHash && byHash[String(hash||'')];
+    if(!row) return;
+    const reason=(row&&typeof row==='object')?row.reason:'paid_or_release';
+    if(reason==='merchant_cancel') return;
+    delete byHash[String(hash)]; cleared=true;
+  });
+  if(cleared) LS.set('qr_blocked_devices',map);
+  return cleared;
 }
 function demoBlockedDevices(){
   const v=LS.get('qr_blocked_devices',{});
   return v && typeof v==='object' && !Array.isArray(v) ? v : {};
 }
 function demoDeviceBlockedUntil(table,hash){
+  /* Round 12: paid/cooldown block is device-global, changing the
+     table number in the URL must not bypass it. */
   if(demoIsWhitelisted(hash)) return null;
-  const row=(demoBlockedDevices()[String(table||'')]||{})[String(hash||'')];
-  const until=row ? new Date(row.until||row).getTime() : NaN;
-  return until>Date.now() ? new Date(until).toISOString() : null;
+  let best=NaN;
+  Object.values(demoBlockedDevices()).forEach(byHash=>{
+    const row=byHash && byHash[String(hash||'')];
+    const until=row ? new Date(row.until||row).getTime() : NaN;
+    if(until>Date.now() && !(best>until)) best=until;
+  });
+  return best>Date.now() ? new Date(best).toISOString() : null;
 }
 function demoBlockSessionDevices(table,s){
   if(!s) return;
@@ -2590,6 +2618,11 @@ async function readRpc(name,args){
   }
   return {missing:false,data};
 }
+function verifyDemoStaffPin(pin){
+  if(pinHash(pin)===storedPinHash()) return true;
+  const pins=LS.get('qr_staff_pins',{});
+  return !!(pins.cashier && pinHash(pin)===pins.cashier);
+}
 async function merchantLogin(pin){
   if(!LIVE||!sb){
     if(pinHash(pin)===storedPinHash()){ setStaffRole('admin');
@@ -2780,6 +2813,22 @@ const DB = {
       {p_device_hash:String(hash)});
     if(!rpc.missing) return rpc.data===true;
     return false;
+  },
+  async staffUnlockDevice(table,pin){
+    /* One-time staff unlock: server verifies PIN and releases this
+       device only; no merchant session/token is issued. */
+    if(!LIVE){
+      const ok=await verifyDemoStaffPin(pin);
+      if(!ok) return {ok:false};
+      demoUnblockDevice(table,stableDeviceHash());
+      logOperation('staff_unlock_device',{table_no:String(table)});
+      return {ok:true};
+    }
+    const rpc=await readRpc('staff_unlock_device',
+      {p_table_no:String(table),p_device_hash:stableDeviceHash(),
+       p_pin:String(pin||'')});
+    if(rpc.missing) return {ok:false,missing:true};
+    return rpc.data||{ok:false};
   },
   async submitReview(orderId,rating,comment){
     const payload={p_order_id:orderId,p_session_token:deviceToken(),
@@ -3853,7 +3902,7 @@ function deviceBlockedBannerHTML(){
     {timeZone:'Asia/Kuala_Lumpur',hour:'2-digit',minute:'2-digit',
      hourCycle:'h23'}).format(new Date(until)) : '';
   return '<div class="table-lock-banner" id="table-device-blocked-banner" role="button" tabindex="0" data-rescan-scan="1">'+
-    '<span><b>Device blocked 本机暂时不能开新桌</b><br>'+
+    '<span><b>Device blocked 本机暂时不能下单</b><br>'+
     '<span class="lock-note">'+deviceCooldownMinutes()+' min after paid/release 付款/释放后'+deviceCooldownMinutes()+'分钟'+
     esc(when)+' · Rescan the table QR in store to order again, or ask staff '+
     '在店内重新扫桌上二维码即可再点，或找店员解除</span></span>'+
@@ -4690,7 +4739,7 @@ function drawCartBar(){
   const locked=tableOrderingBlocked() && !tableDeviceBlocked() && !tableSessionEnded();
   bar.innerHTML = '<div class="total">'+n+' · <b>'+money(cartTotal())+'</b></div>' +
     '<button class="go" id="open-cart"'+(locked?' disabled':'')+'>'+
-    (tableDeviceBlocked()?'Device blocked 本机暂时不能开新桌':tableSessionEnded()?'Session ended 本桌已结束':locked?'Table in use 本桌使用中':'Order 下单')+'</button>';
+    (tableDeviceBlocked()?'Device blocked 本机暂时不能下单':tableSessionEnded()?'Session ended 本桌已结束':locked?'Table in use 本桌使用中':'Order 下单')+'</button>';
   document.getElementById('open-cart').onclick = openDrawer;
 }
 function openDrawer(){
@@ -4989,16 +5038,25 @@ async function openQrScanner(){
     const err=mask.querySelector('#qr-staff-err');
     if(!table||table<1||table>(typeof tableCount!=='undefined'?tableCount:50)){
       err.textContent='Invalid table 无效桌号'; return; }
+    const lockUntil=Number(LS.get('qr_staff_unlock_lock_until',0))||0;
+    if(lockUntil>Date.now()){
+      err.textContent='Too many tries — wait '+
+        Math.ceil((lockUntil-Date.now())/60000)+
+        ' min 尝试太多，请稍后再试'; return; }
     staffBtn.disabled=true;
     try{
-      const r=await merchantLogin(pin);
-      if(!r||!r.ok||staffRole()==='kitchen'){
-        err.textContent='Wrong staff PIN 员工密码不对'; staffBtn.disabled=false; return; }
-      /* release this device server-side, then drop the merchant
-         session so the customer phone keeps no staff access */
-      try{ await DB.releaseDeviceBlock(table,stableDeviceHash()); }catch(e){}
-      setMerchantToken(''); setStaffRole('admin');
-      try{ sessionStorage.removeItem('qr_admin_ok'); }catch(e){}
+      const r=await DB.staffUnlockDevice(table,pin);
+      if(!r||!r.ok){
+        const fails=(Number(LS.get('qr_staff_unlock_fails',0))||0)+1;
+        LS.set('qr_staff_unlock_fails',fails);
+        if(fails>=3){
+          LS.set('qr_staff_unlock_lock_until',Date.now()+5*60000);
+          LS.set('qr_staff_unlock_fails',0);
+          err.textContent='Too many tries — locked 5 min 尝试太多，已锁定五分钟';
+        }else err.textContent='Wrong staff PIN 员工密码不对 ('+fails+'/3)';
+        staffBtn.disabled=false; return; }
+      LS.set('qr_staff_unlock_fails',0);
+      LS.set('qr_staff_unlock_lock_until',0);
       clearIdleLockByScanner(); unlockRescan(table);
       closeQrScanner();
       location.href=location.pathname+'?table='+table+'&t='+Date.now();
@@ -7252,7 +7310,7 @@ function adminOrdersHTML(){
   html += shownUnits.length ? '<div class="board" data-order-board>'+shownUnits.map(unit=>
       unit.rounds.length>1 ? tableCardHTML(unit.rounds) : orderCardHTML(unit.rounds[0])
     ).join('')+'</div>'
-    : '<div class="empty"><span class="big">7</span>'+
+    : '<div class="empty"><span class="big" aria-hidden="true">—</span>'+
       (units.length?'No orders in this filter 此筛选暂无订单'
         :'No active orders 暂无进行中的订单<br>New QR orders ring here 顾客扫码下单后这里会响铃提醒')+'</div>';
   const closedToday = closingSnapshot &&
@@ -7806,11 +7864,11 @@ function dashboardHTML(){
         text:money(t.revenue)+' · '+t.orders+'单'})))
         : '<div class="dash-empty">No completed orders 暂无已完成订单</div>')+'</div>',
     payment:'<div class="card"><h3>Payment 付款</h3>' +
-      '<div class="rank-row"><span>Paid 已付款: <span style="color:var(--mut)">'+
+      '<div class="rank-row"><span>Paid 已付款:&nbsp;<span style="color:var(--mut)">'+
         st.paidOrders+' 单</span></span><b>'+money(st.paidAmount)+'</b></div>' +
-      '<div class="rank-row"><span>Done unpaid 完成未付: <span style="color:var(--mut)">'+
+      '<div class="rank-row"><span>Done unpaid 完成未付:&nbsp;<span style="color:var(--mut)">'+
         st.unpaidOrders+' 单</span></span><b>'+money(st.unpaidAmount)+'</b></div>' +
-      '<div class="rank-row"><span>Open unpaid 进行中未付: <span style="color:var(--mut)">'+st.active+' 单</span></span><b>'+money((orders||[]).filter(o=>['pending','cooking','served'].includes(o.status)&&!isPaid(o)).reduce((n,o)=>n+Number(o.total||0),0))+'</b></div>' +
+      '<div class="rank-row"><span>Open unpaid 进行中未付:&nbsp;<span style="color:var(--mut)">'+st.active+' 单</span></span><b>'+money((orders||[]).filter(o=>['pending','cooking','served'].includes(o.status)&&!isPaid(o)).reduce((n,o)=>n+Number(o.total||0),0))+'</b></div>' +
       '<div class="dash-note" style="margin-top:9px">'+
       'Counter payment is marked manually on each order card. 柜台付款在订单卡上手动标记。</div></div>',
     reviews:(()=>{ const rv=dashReviews||{avg:0,count:0,reviews:[]};
@@ -8389,12 +8447,14 @@ function adminSettingsHTML(){
     '<div class="field"><label>New PIN 新 PIN（4-8 位数字）</label>' +
     '<input id="s-pin" type="password" inputmode="numeric" maxlength="8" placeholder="PIN"></div>' +
     '<button class="big-btn" id="s-pin-save">Save PIN 保存 PIN</button>' +
-    '<p style="color:var(--mut);font-size:13px;line-height:1.6">PIN 只存在这台设备的浏览器里，换设备要重新设。' +
-    '忘了 PIN：请联系管理员重置。</p></div>' +
+    '<p style="color:var(--mut);font-size:13px;line-height:1.6">The PIN is stored only in this browser; a new device needs it set again. ' +
+    'PIN 只存在这台设备的浏览器里，换设备要重新设。忘了 PIN：请联系管理员重置。</p></div>' +
     '<div class="card"><h3 style="margin-top:0">Backend 后端连接（Supabase）</h3>' +
     '<p style="color:var(--mut);line-height:1.6;font-size:14px">Current status 当前状态：<b>'+
     (LIVE?'Live 正式模式（已连接）':'Demo 演示模式（未连接）')+'</b><br>' +
+    'For the live deployment the connection goes in config.js; values typed here stay on this device for testing. ' +
     '正式部署时把连接信息写进 config.js；这里填的只存在本机，方便先测试。' +
+    'Use only the anon public key — <b>never the service_role key or database password</b>. ' +
     '只能填 anon public key，<b>不要填 service_role key 或数据库密码</b>。</p>' +
     '<div class="field"><label>Project URL</label>' +
     '<input id="s-url" placeholder="https://xxxx.supabase.co" value="'+esc(conn.supabaseUrl||CFG.supabaseUrl||'')+'"></div>' +
@@ -9396,7 +9456,7 @@ function bindAdminTab(){
       try{
         const rows=await DB.listOperationLog(50);
         box.innerHTML=rows.length?rows.map(r=>
-          '<div class="rank-row"><span><b>'+esc(r.action)+'</b> '+
+          '<div class="rank-row"><span><b>'+esc(r.action)+'</b> · '+
           '<span style="color:var(--mut)">'+esc(r.role||'')+' · '+
           esc(fmtMYT(r.at||r.created_at))+'</span></span><span>'+
           esc(JSON.stringify(r.detail||{}).slice(0,60))+'</span></div>').join('')
