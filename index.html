@@ -2448,8 +2448,8 @@ const DB = {
         created_at:new Date().toISOString()});
       LS.set('qr_whitelisted_devices',list);
       const map=demoBlockedDevices();
-      Object.keys(map).forEach(t=>delete map[t][String(hash)]);
-      LS.set('qr_blocked_devices',map);
+      if(map[String(table)]){ delete map[String(table)][String(hash)];
+        LS.set('qr_blocked_devices',map); }
       return true;
     }
     const rpc=await merchantRpc('merchant_whitelist_device',
@@ -4265,9 +4265,9 @@ function drawDrawer(){
       '</div>';
   });
   html += orderRemarkHTML(cartRemarkChips,cartRemarkText,'data-order-chip','data-order-remark') +
-    (tableFromQR ? '' :
-      '<div class="field"><label>Table 桌号</label>' +
-      '<input id="f-table" inputmode="numeric" placeholder="5" value="'+esc(tableNo)+'"></div>') +
+    (tableFromQR && tableNo
+      ? '<div class="field"><label>Table 桌号</label><div class="locked-table" aria-readonly="true">'+esc(tableNo)+'</div></div>'
+      : '<div class="table-lock-banner"><b>Scan table QR 请扫桌上二维码</b></div>') +
     '<div class="sum-row grand"><span>Total 合计</span><span>'+money(cartTotal())+'</span></div>' +
     (tableDeviceBlocked()
       ? '<div style="margin-top:12px">'+deviceBlockedBannerHTML()+'</div>'
@@ -4302,9 +4302,8 @@ async function submitOrder(){
   finally{ submittingOrder=false; }
 }
 async function submitOrderOnce(){
-  const table = tableFromQR ? tableNo
-    : document.getElementById('f-table').value.trim();
-  if(!table){ toast('Table? 请填桌号'); return; }
+  const table = tableFromQR ? tableNo : '';
+  if(!table){ toast('Scan table QR 请扫桌上二维码'); return; }
   await DB.getTableCount();
   if(!isValidTableNo(table)){
     toast('Invalid table 无效桌号（1–'+tableCount+'）'); return; }
