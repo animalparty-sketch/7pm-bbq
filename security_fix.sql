@@ -745,3 +745,362 @@ begin
 end $$;
 grant execute on function public.merchant_save_table_count(text,int)
   to anon, authenticated;
+
+-- ============================================================
+-- Security phase 2 (2026-12-22): read lockdown.
+-- Deploy frontend FIRST (it tries these RPCs, falls back to direct
+-- selects only while a function is missing), THEN run this segment
+-- (whole file is idempotent). After this segment:
+--  * anon/authenticated cannot SELECT orders, order_items,
+--    daily_closings or shop_settings directly (menu stays public).
+--  * Customer reads own order(s) only with exact device session
+--    token; merchant reads orders/closings/settings only with a
+--    valid merchant token; public settings RPC exposes only
+--    remark_presets + table_count.
+--  * Storage menu-images: anon UPDATE/DELETE policies dropped and
+--    INSERT narrowed to random dish/<ts>-<rand>.jpg names. Anon
+--    INSERT itself remains (bucket caps 5MB + image MIME types):
+--    storage RLS cannot see the merchant token, so fully closing
+--    uploads needs Supabase Auth or an Edge Function issuing
+--    signed upload URLs. Residual risk = strangers can add junk
+--    images to the bucket (cannot overwrite/delete/list-link them
+--    into the menu; menu writes still need the merchant token).
+-- ============================================================
+
+create or replace function public.order_json(p_order_id uuid)
+returns jsonb language sql security definer set search_path = public as $$
+  select (to_jsonb(o) - 'session_token') || jsonb_build_object(
+    'items', coalesce((
+      select jsonb_agg(to_jsonb(i) order by i.created_at, i.id)
+      from public.order_items i where i.order_id = o.id), '[]'::jsonb))
+  from public.orders o where o.id = p_order_id
+$$;
+revoke all on function public.order_json(uuid)
+  from public, anon, authenticated;
+
+create or replace function public.public_shop_settings()
+returns jsonb language sql security definer set search_path = public as $$
+  select jsonb_build_object(
+    'remark_presets',
+      (select value from public.shop_settings where key = 'remark_presets'),
+    'table_count',
+      (select value from public.shop_settings where key = 'table_count'))
+$$;
+grant execute on function public.public_shop_settings()
+  to anon, authenticated;
+
+create or replace function public.customer_get_order(
+  p_order_id uuid, p_session_token text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  if p_session_token is null or length(p_session_token) < 16 then
+    return null;
+  end if;
+  if not exists (select 1 from public.orders
+                 where id = p_order_id
+                   and session_token = p_session_token) then
+    return null;
+  end if;
+  return public.order_json(p_order_id);
+end $$;
+grant execute on function public.customer_get_order(uuid,text)
+  to anon, authenticated;
+
+create or replace function public.customer_get_order_summaries(
+  p_order_ids uuid[], p_session_token text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_out jsonb;
+begin
+  if p_session_token is null or length(p_session_token) < 16
+     or p_order_ids is null or cardinality(p_order_ids) = 0
+     or cardinality(p_order_ids) > 50 then
+    return '[]'::jsonb;
+  end if;
+  select coalesce(jsonb_agg(public.order_json(o.id)
+                            order by o.created_at desc), '[]'::jsonb)
+    into v_out
+  from public.orders o
+  where o.id = any(p_order_ids)
+    and o.session_token = p_session_token;
+  return v_out;
+end $$;
+grant execute on function public.customer_get_order_summaries(uuid[],text)
+  to anon, authenticated;
+
+create or replace function public.merchant_get_order(
+  p_merchant_token text, p_order_id uuid)
+returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  return public.order_json(p_order_id);
+end $$;
+
+create or replace function public.merchant_list_orders(
+  p_merchant_token text, p_limit int default 200,
+  p_from timestamptz default null, p_to timestamptz default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_out jsonb;
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  select coalesce(jsonb_agg(public.order_json(o.id)
+                            order by o.created_at desc), '[]'::jsonb)
+    into v_out
+  from (
+    select id, created_at from public.orders
+    where (p_from is null or created_at >= p_from)
+      and (p_to is null or created_at < p_to)
+    order by created_at desc
+    limit least(10000, greatest(1, coalesce(p_limit, 200)))
+  ) o;
+  return v_out;
+end $$;
+
+create or replace function public.merchant_get_closing(
+  p_merchant_token text, p_business_date date)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_out jsonb;
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  select to_jsonb(c) into v_out from public.daily_closings c
+  where c.business_date = p_business_date;
+  return v_out;
+end $$;
+
+create or replace function public.merchant_list_closings(
+  p_merchant_token text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_out jsonb;
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  select coalesce(jsonb_agg(to_jsonb(c) order by c.business_date),
+                  '[]'::jsonb)
+    into v_out from public.daily_closings c;
+  return v_out;
+end $$;
+
+create or replace function public.merchant_list_settings(
+  p_merchant_token text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_out jsonb;
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  select coalesce(jsonb_object_agg(key, value), '{}'::jsonb)
+    into v_out from public.shop_settings;
+  return v_out;
+end $$;
+
+create or replace function public.merchant_list_table_sessions(
+  p_merchant_token text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_out jsonb;
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  select coalesce(jsonb_agg(to_jsonb(s) order by s.started_at),
+                  '[]'::jsonb)
+    into v_out from public.list_active_table_sessions() s;
+  return v_out;
+end $$;
+
+grant execute on function
+  public.merchant_get_order(text,uuid),
+  public.merchant_list_orders(text,int,timestamptz,timestamptz),
+  public.merchant_get_closing(text,date),
+  public.merchant_list_closings(text),
+  public.merchant_list_settings(text),
+  public.merchant_list_table_sessions(text)
+to anon, authenticated;
+
+-- Active-table list was anon-callable; merchant-only from now on.
+revoke all on function public.list_active_table_sessions()
+  from public, anon, authenticated;
+
+-- Revoke direct reads (table-level and the column-level grants the
+-- table-session segment added on orders) + drop permissive policies.
+revoke select on public.orders, public.order_items,
+  public.daily_closings, public.shop_settings
+from anon, authenticated;
+do $$
+declare c text;
+begin
+  for c in
+    select column_name from information_schema.columns
+    where table_schema = 'public' and table_name = 'orders'
+  loop
+    execute format(
+      'revoke select (%I) on public.orders from anon, authenticated', c);
+  end loop;
+end $$;
+drop policy if exists orders_select on public.orders;
+drop policy if exists items_select on public.order_items;
+drop policy if exists "daily_closings anon read" on public.daily_closings;
+drop policy if exists "shop_settings anon read" on public.shop_settings;
+
+-- Storage: no anon overwrite/delete; insert only random dish names
+-- (frontend compresses to JPEG; bucket enforces size + MIME).
+drop policy if exists menu_images_anon_update on storage.objects;
+drop policy if exists menu_images_anon_delete on storage.objects;
+drop policy if exists menu_images_anon_insert on storage.objects;
+create policy menu_images_anon_insert on storage.objects
+  for insert to anon, authenticated
+  with check (bucket_id = 'menu-images'
+    and name ~ '^dish/[0-9]{10,}-[a-z0-9]{6,}\.jpg$');
+
+-- Device fingerprint (2026-12-22): hash prefix only, never raw token.
+-- Same device = same hash across orders; used for CSV export and
+-- closing same-table multi-device first-order gap stats. Also
+-- place_order now honours shop_settings.table_count (was fixed 14).
+alter table public.orders add column if not exists device_hash text;
+update public.orders
+set device_hash = left(encode(sha256(convert_to(session_token,'UTF8')),'hex'),16)
+where device_hash is null and session_token is not null;
+create index if not exists idx_orders_device_hash
+  on public.orders (device_hash, created_at);
+
+create or replace function public.place_order(
+  p_table_no text, p_total numeric, p_items jsonb, p_session_token text,
+  p_order_id uuid default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare r record; m public.menu_items; v_order public.orders;
+  s public.table_sessions; v_items jsonb; v_total numeric;
+begin
+  if p_table_no is null or p_table_no !~ '^[1-9][0-9]*$'
+     or p_table_no::int > least(50,greatest(1,coalesce(
+          (select (value->>'count')::int from public.shop_settings
+           where key = 'table_count'),14)))
+     or p_session_token is null or length(p_session_token) < 16 then
+    raise exception 'TABLE_IN_USE';
+  end if;
+  perform pg_advisory_xact_lock(hashtext('table-session:' || p_table_no));
+  if p_order_id is not null then
+    select * into v_order from public.orders where id = p_order_id for update;
+    if found then
+      if v_order.session_token is distinct from p_session_token then
+        raise exception 'TABLE_IN_USE';
+      end if;
+      return to_jsonb(v_order) - 'session_token';
+    end if;
+  end if;
+  if public.table_session_is_active(p_table_no) then
+    select * into s from public.table_sessions
+    where table_no = p_table_no for update;
+    if s.owner_token = p_session_token
+       or coalesce(s.authorized_tokens,'[]'::jsonb)
+          @> jsonb_build_array(p_session_token) then
+      update public.table_sessions set last_order_at = now(),
+        expires_at = now() + interval '6 hours' where table_no = p_table_no;
+    elsif s.join_window_until is not null and s.join_window_until > now() then
+      update public.table_sessions
+      set authorized_tokens = coalesce(authorized_tokens,'[]'::jsonb)
+                              || jsonb_build_array(p_session_token),
+          last_order_at = now(), expires_at = now() + interval '6 hours'
+      where table_no = p_table_no;
+    else
+      raise exception 'TABLE_IN_USE';
+    end if;
+  else
+    insert into public.table_sessions
+      (table_no,owner_token,authorized_tokens,join_window_until,
+       started_at,last_order_at,expires_at,released_at)
+    values (p_table_no,p_session_token,jsonb_build_array(p_session_token),
+            now() + interval '5 minutes',now(),now(),
+            now() + interval '6 hours',null)
+    on conflict (table_no) do update set
+      owner_token = excluded.owner_token,
+      authorized_tokens = excluded.authorized_tokens,
+      join_window_until = excluded.join_window_until,
+      started_at = excluded.started_at,
+      last_order_at = excluded.last_order_at,
+      expires_at = excluded.expires_at, released_at = null;
+  end if;
+  v_items := public.priced_order_items(p_items, true);
+  v_total := public.priced_items_total(v_items);
+  for r in
+    select (e->>'menu_item_id')::uuid as mid, sum((e->>'qty')::int) as qty
+    from jsonb_array_elements(v_items) e group by 1 order by 1
+  loop
+    select * into m from public.menu_items where id = r.mid for update;
+    if not m.available or (m.stock is not null and m.stock < r.qty) then
+      raise exception 'SOLD_OUT:%|%', coalesce(nullif(m.name_en,''),m.name), m.name;
+    end if;
+    if m.stock is not null then
+      update public.menu_items set stock = stock - r.qty where id = m.id;
+    end if;
+  end loop;
+  insert into public.orders(id,table_no,total,status,session_token,device_hash)
+  values (coalesce(p_order_id,gen_random_uuid()),p_table_no,v_total,
+          'pending',p_session_token,
+          left(encode(sha256(convert_to(p_session_token,'UTF8')),'hex'),16))
+  returning * into v_order;
+  insert into public.order_items
+    (order_id,menu_item_id,name,name_en,price,qty,remark,toppings)
+  select v_order.id,(e->>'menu_item_id')::uuid,e->>'name',
+         coalesce(e->>'name_en',''),(e->>'price')::numeric,
+         (e->>'qty')::int,coalesce(e->>'remark',''),
+         coalesce(e->'toppings','[]'::jsonb)
+  from jsonb_array_elements(v_items) e;
+  return to_jsonb(v_order) - 'session_token';
+end $$;
+
+-- Merchant token auto-renew (2026-12-22): 7-day expiry + refresh RPC.
+-- Frontend refreshes silently before expiry; expired token prompts
+-- PIN inline and retries, keeping order context.
+create or replace function public.merchant_login(p_pin text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare a public.merchant_auth; v_token text;
+begin
+  select * into a from public.merchant_auth where id = true for update;
+  if not found then
+    return jsonb_build_object('ok',false,'configured',false,'not_configured',true);
+  end if;
+  if a.locked_until is not null and a.locked_until > now() then
+    return jsonb_build_object('ok',false,'configured',true,'locked',true);
+  end if;
+  if public.merchant_pin_digest(a.pin_salt, coalesce(p_pin,'')) <> a.pin_hash then
+    update public.merchant_auth
+    set failed = failed + 1,
+        locked_until = case when failed + 1 >= 5
+                            then now() + interval '5 minutes' else null end,
+        updated_at = now()
+    where id = true;
+    return jsonb_build_object('ok',false,'configured',true);
+  end if;
+  update public.merchant_auth set failed = 0, locked_until = null,
+    updated_at = now() where id = true;
+  v_token := replace(gen_random_uuid()::text,'-','')
+          || replace(gen_random_uuid()::text,'-','');
+  insert into public.merchant_sessions(token_hash, expires_at)
+  values (encode(sha256(convert_to(v_token,'UTF8')),'hex'),
+          now() + interval '7 days');
+  return jsonb_build_object('ok',true,'configured',true,'token',v_token,
+    'expires_at',now() + interval '7 days');
+end $$;
+create or replace function public.merchant_refresh_token(
+  p_merchant_token text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_exp timestamptz;
+begin
+  if p_merchant_token is null or length(p_merchant_token) < 32 then
+    return jsonb_build_object('ok',false);
+  end if;
+  update public.merchant_sessions
+  set expires_at = now() + interval '7 days'
+  where token_hash = encode(sha256(convert_to(p_merchant_token,'UTF8')),'hex')
+    and expires_at > now()
+  returning expires_at into v_exp;
+  if v_exp is null then return jsonb_build_object('ok',false); end if;
+  return jsonb_build_object('ok',true,'expires_at',v_exp);
+end $$;
+grant execute on function public.merchant_refresh_token(text)
+  to anon, authenticated;

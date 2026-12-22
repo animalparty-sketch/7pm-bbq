@@ -1135,6 +1135,25 @@ flex:0 0 auto!important;padding-left:18px!important;padding-right:18px!important
  table.menu-tbl.inv-tbl td:nth-child(5){grid-column:2;text-align:right}
  table.menu-tbl.inv-tbl .stock-set{justify-content:flex-end}
 }
+/* round6: price column never clipped/overlapped on narrow menu */
+table.menu-tbl:not(.inv-tbl) th:nth-child(3),
+table.menu-tbl:not(.inv-tbl) td:nth-child(3){
+  white-space:nowrap;min-width:78px;width:78px;overflow:visible;
+  overflow-wrap:normal;word-break:normal;font-variant-numeric:tabular-nums}
+table.menu-tbl:not(.inv-tbl) td:nth-child(4){overflow:hidden}
+@media(max-width:720px){
+  table.menu-tbl:not(.inv-tbl) th:nth-child(2),
+  table.menu-tbl:not(.inv-tbl) td:nth-child(2){width:auto}
+  table.menu-tbl:not(.inv-tbl) th:nth-child(3),
+  table.menu-tbl:not(.inv-tbl) td:nth-child(3){width:76px;min-width:76px}
+  table.menu-tbl:not(.inv-tbl) th:nth-child(4),
+  table.menu-tbl:not(.inv-tbl) td:nth-child(4){width:21%}
+  table.menu-tbl:not(.inv-tbl) th:nth-child(5),
+  table.menu-tbl:not(.inv-tbl) td:nth-child(5){width:13%}
+  table.menu-tbl:not(.inv-tbl) th:nth-child(6),
+  table.menu-tbl:not(.inv-tbl) td:nth-child(6){width:17%}
+}
+button:disabled{cursor:not-allowed!important}
 </style>
 </head>
 <body>
@@ -1230,6 +1249,12 @@ function langTransformText(orig){
      .replace(/^\s*[·\-–—]\s*/,'').replace(/\s*[·\-–—]\s*$/,'')
      .replace(/\(\s*\)/g,'').replace(/\s+([,.!?%:])/g,'$1')
   /* preserve leading/trailing space of inline fragments */
+  /* A node fully stripped by language filtering must leave a space,
+     otherwise neighbouring inline fragments concatenate
+     (Merchant + 商家 + https:// -> Merchanthttps://). */
+  if(!t.trim() && /[\u3400-\u9fffA-Za-z]/.test(orig)) return ' ';
+  t=t.replace(/\b(Install App|App|PIN)(\s+\1)+\b/g,'$1')
+     .replace(/\bInstall App\s+App\b/g,'Install App');
   if(!/^\s/.test(orig)) t=t.replace(/^\s+/,'');
   if(!/\s$/.test(orig)) t=t.replace(/\s+$/,'');
   if(/^\s/.test(orig) && t && !/^\s/.test(t)) t=' '+t;
@@ -1744,7 +1769,12 @@ const LS = {
   get(k,d){ try{ const v=JSON.parse(localStorage.getItem(k)); return v==null?d:v; }catch(e){ return d; } },
   set(k,v){ localStorage.setItem(k,JSON.stringify(v)); }
 };
-const ORDER_COLUMNS='id,table_no,total,status,paid,paid_method,modified_at,accepted_at,created_at,updated_at';
+const ORDER_COLUMNS='id,table_no,total,status,paid,paid_method,modified_at,accepted_at,created_at,updated_at,device_hash';
+/* Demo-only fingerprint; live device_hash is server SHA-256 prefix. */
+function deviceHashOf(token){ let h1=0x811c9dc5,h2=0x01000193; const t=String(token||'');
+  for(let i=0;i<t.length;i++){ h1=Math.imul(h1^t.charCodeAt(i),0x01000193)>>>0;
+    h2=Math.imul(h2+t.charCodeAt(i),0x85ebca6b)>>>0; }
+  return h1.toString(16).padStart(8,'0')+h2.toString(16).padStart(8,'0'); }
 const TABLE_SESSION_TTL_MS=6*60*60*1000;
 const TABLE_JOIN_WINDOW_MS=5*60*1000;
 function deviceToken(){
@@ -1867,17 +1897,65 @@ function pricedTotal(items){
 function merchantToken(){
   try{ return sessionStorage.getItem('qr_merchant_token')||''; }catch(e){ return ''; }
 }
-function setMerchantToken(t){
-  try{ t?sessionStorage.setItem('qr_merchant_token',t)
-        :sessionStorage.removeItem('qr_merchant_token'); }catch(e){}
+function setMerchantToken(t,expiresAt){
+  try{
+    if(t){ sessionStorage.setItem('qr_merchant_token',t);
+      sessionStorage.setItem('qr_merchant_token_exp',
+        String(expiresAt?new Date(expiresAt).getTime()
+                         :Date.now()+7*24*3600*1000));
+    }else{ sessionStorage.removeItem('qr_merchant_token');
+      sessionStorage.removeItem('qr_merchant_token_exp'); }
+  }catch(e){}
+}
+function merchantTokenExpiresAt(){
+  try{ return Number(sessionStorage.getItem('qr_merchant_token_exp')||0); }
+  catch(e){ return 0; }
+}
+let merchantRefreshPromise=null, merchantAuthPromptAt=0;
+async function refreshMerchantTokenIfNeeded(){
+  if(!LIVE||!sb||!merchantToken()) return;
+  const exp=merchantTokenExpiresAt();
+  if(exp && exp-Date.now()>24*3600*1000) return;
+  if(merchantRefreshPromise) return merchantRefreshPromise;
+  merchantRefreshPromise=(async()=>{
+    try{
+      const {data,error}=await sb.rpc('merchant_refresh_token',
+        {p_merchant_token:merchantToken()});
+      if(!error&&data&&data.ok)
+        setMerchantToken(merchantToken(),data.expires_at);
+    }catch(e){}
+    merchantRefreshPromise=null;
+  })();
+  return merchantRefreshPromise;
 }
 function rpcMissing(error){
   const m=String((error&&(error.message||error.code))||error||'');
   return /PGRST202|42883|Could not find the function|function .* does not exist/i.test(m);
 }
-async function merchantRpc(name,args){
+async function merchantRpc(name,args,retried){
+  await refreshMerchantTokenIfNeeded();
   const {data,error}=await sb.rpc(name,
     Object.assign({},args,{p_merchant_token:merchantToken()}));
+  if(error){
+    if(rpcMissing(error)) return {missing:true,data:null};
+    if(/MERCHANT_AUTH/.test(String(error.message||'')) && !retried &&
+       Date.now()-merchantAuthPromptAt>60000 &&
+       typeof promptAdminPin==='function'){
+      merchantAuthPromptAt=Date.now();
+      if(await promptAdminPin('Session expired 登录已过期')){
+        merchantAuthPromptAt=0;
+        return merchantRpc(name,args,true);
+      }
+    }
+    throw error;
+  }
+  return {missing:false,data};
+}
+/* Phase-2 read RPCs: customer token / merchant token / public subset.
+   Returns {missing:true} only pre-migration so callers can fall back
+   to legacy direct selects; auth errors still throw. */
+async function readRpc(name,args){
+  const {data,error}=await sb.rpc(name,args||{});
   if(error){
     if(rpcMissing(error)) return {missing:true,data:null};
     throw error;
@@ -1891,7 +1969,7 @@ async function merchantLogin(pin){
     if(rpcMissing(error)) return {ok:true,legacy:true};
     throw error;
   }
-  if(data&&data.ok&&data.token){ setMerchantToken(data.token); return data; }
+  if(data&&data.ok&&data.token){ setMerchantToken(data.token,data.expires_at); return data; }
   return data||{ok:false};
 }
 const DB = {
@@ -1988,6 +2066,8 @@ const DB = {
           expires_at:r.session.expires_at} : null;
       }).filter(Boolean);
     }
+    const rpc=await merchantRpc('merchant_list_table_sessions',{});
+    if(!rpc.missing) return rpc.data||[];
     const {data,error}=await sb.rpc('list_active_table_sessions');
     if(error) throw error;
     return data||[];
@@ -2013,7 +2093,7 @@ const DB = {
       name:it.name,name_en:it.name_en||dishEn(it),price:it.price,
       qty:it.qty,remark:it.remark||'',toppings:normalizeToppings(it.toppings).filter(t=>t.qty>0)}));
     const token=deviceToken();
-    order.session_token=token;
+    order.session_token=token; order.device_hash=deviceHashOf(token);
     if(!LIVE){
       const existing=LS.get('qr_orders',[]).find(o=>String(o.id)===String(order.id));
       if(existing) return existing; /* idempotent retry 防重复下单 */
@@ -2052,6 +2132,15 @@ const DB = {
   },
   async getOrder(id){
     if(!LIVE) return LS.get('qr_orders',[]).find(o=>o.id===id)||null;
+    /* merchant tab reads any order; customer only own device token */
+    if(merchantToken()){
+      const rpc=await merchantRpc('merchant_get_order',{p_order_id:id});
+      if(!rpc.missing) return rpc.data||null;
+    }else{
+      const rpc=await readRpc('customer_get_order',
+        {p_order_id:id,p_session_token:deviceToken()});
+      if(!rpc.missing) return rpc.data||null;
+    }
     const {data,error} = await sb.from('orders').select(ORDER_COLUMNS).eq('id',id).maybeSingle();
     if(error) throw error;
     if(!data) return null;
@@ -2067,6 +2156,12 @@ const DB = {
       const byId=new Map(LS.get('qr_orders',[]).map(o=>[String(o.id),o]));
       return wanted.map(id=>byId.get(id)).filter(Boolean);
     }
+    const rpc=await readRpc('customer_get_order_summaries',
+      {p_order_ids:wanted,p_session_token:deviceToken()});
+    if(!rpc.missing){
+      const byId=new Map((rpc.data||[]).map(o=>[String(o.id),o]));
+      return wanted.map(id=>byId.get(id)).filter(Boolean);
+    }
     const {data,error} = await sb.from('orders').select(ORDER_COLUMNS).in('id',wanted);
     if(error) throw error;
     const byId=new Map((data||[]).map(o=>[String(o.id),o]));
@@ -2074,6 +2169,9 @@ const DB = {
   },
   async listOrders(){
     if(!LIVE) return LS.get('qr_orders',[]);
+    const rpc=await merchantRpc('merchant_list_orders',
+      {p_limit:200,p_from:null,p_to:null});
+    if(!rpc.missing) return rpc.data||[];
     const {data,error} = await sb.from('orders').select(ORDER_COLUMNS)
       .order('created_at',{ascending:false}).limit(200);
     if(error) throw error;
@@ -2307,6 +2405,10 @@ const DB = {
         return t>=range.start && t<range.end;
       }).sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
     }
+    const rpc=await merchantRpc('merchant_list_orders',
+      {p_limit:10000,p_from:new Date(range.start).toISOString(),
+       p_to:new Date(range.end).toISOString()});
+    if(!rpc.missing) return rpc.data||[];
     const {data,error} = await sb.from('orders').select(ORDER_COLUMNS)
       .gte('created_at',new Date(range.start).toISOString())
       .lt('created_at',new Date(range.end).toISOString())
@@ -2320,6 +2422,26 @@ const DB = {
     (r.data||[]).forEach(it=>{(byOrder[it.order_id]=byOrder[it.order_id]||[]).push(it);});
     data.forEach(o=>o.items=byOrder[o.id]||[]);
     return data;
+  },
+  /* CSV export: MYT date range inclusive, or all when dates null */
+  async listOrdersRange(fromDate,toDate){
+    if(!fromDate && !toDate){
+      if(!LIVE) return LS.get('qr_orders',[]).slice();
+      const rpc=await merchantRpc('merchant_list_orders',
+        {p_limit:10000,p_from:null,p_to:null});
+      if(!rpc.missing) return rpc.data||[];
+      return DB.listOrders();
+    }
+    const start=mytDayRange(fromDate||toDate).start;
+    const end=mytDayRange(toDate||fromDate).end;
+    if(!LIVE) return LS.get('qr_orders',[]).filter(o=>{
+      const t=new Date(o.created_at).getTime();
+      return t>=start && t<end; });
+    const rpc=await merchantRpc('merchant_list_orders',
+      {p_limit:10000,p_from:new Date(start).toISOString(),
+       p_to:new Date(end).toISOString()});
+    if(!rpc.missing) return rpc.data||[];
+    return DB.listOrdersForDate(fromDate||toDate);
   },
   async setPaid(id,paid,expectedPaid){
     paid=!!paid;
@@ -2410,6 +2532,9 @@ const DB = {
       const all=LS.get('qr_closings',{});
       return all[dateStr]||null;
     }
+    const rpc=await merchantRpc('merchant_get_closing',
+      {p_business_date:dateStr});
+    if(!rpc.missing) return rpc.data||null;
     const {data,error}=await sb.from('daily_closings').select('*')
       .eq('business_date',dateStr).maybeSingle();
     if(error) throw error;
@@ -2439,9 +2564,17 @@ const DB = {
       return remarkSettings;
     }
     try{
-      const {data,error}=await sb.from('shop_settings').select('value')
-        .eq('key','remark_presets').maybeSingle();
-      if(error) throw error;
+      let data=null;
+      const rpc=await readRpc('public_shop_settings',{});
+      if(!rpc.missing){
+        if(rpc.data&&rpc.data.remark_presets)
+          data={value:rpc.data.remark_presets};
+      }else{
+        const r=await sb.from('shop_settings').select('value')
+          .eq('key','remark_presets').maybeSingle();
+        if(r.error) throw r.error;
+        data=r.data;
+      }
       if(data&&data.value){
         remarkSettings=normalizeRemarkSettings(data.value);
         LS.set('qr_remark_settings',remarkSettings);
@@ -2467,8 +2600,11 @@ const DB = {
   },
   async getTableCount(){
     if(!LIVE){ tableCount=normalizeTableCount(LS.get('qr_table_count',14)); return tableCount; }
-    try{ const {data,error}=await sb.from('shop_settings').select('value').eq('key','table_count').maybeSingle();
-      if(error) throw error;
+    try{ let data=null;
+      const rpc=await readRpc('public_shop_settings',{});
+      if(!rpc.missing){ if(rpc.data&&rpc.data.table_count) data={value:rpc.data.table_count}; }
+      else{ const r=await sb.from('shop_settings').select('value').eq('key','table_count').maybeSingle();
+        if(r.error) throw r.error; data=r.data; }
       tableCount=normalizeTableCount(data?data.value:LS.get('qr_table_count',14));
       LS.set('qr_table_count',tableCount);
     }catch(e){ tableCount=normalizeTableCount(LS.get('qr_table_count',14)); }
@@ -2492,16 +2628,27 @@ const DB = {
         delete x.session_token; return x; });
       closings=Object.values(LS.get('qr_closings',{}));
     }else{
-      const [m,o,oi,c]=await Promise.all([
-        sb.from('menu_items').select('*').order('sort_order'),
-        sb.from('orders').select(ORDER_COLUMNS).order('created_at',{ascending:true}).limit(10000),
-        sb.from('order_items').select('*').limit(50000),
-        sb.from('daily_closings').select('*').order('business_date')]);
-      for(const r of [m,o,oi,c]) if(r.error) throw r.error;
-      menu=m.data||[]; closings=c.data||[];
-      const byOrder={};
-      (oi.data||[]).forEach(it=>{(byOrder[it.order_id]=byOrder[it.order_id]||[]).push(it);});
-      orders=(o.data||[]).map(x=>Object.assign({},x,{items:byOrder[x.id]||[]}));
+      const m=await sb.from('menu_items').select('*').order('sort_order');
+      if(m.error) throw m.error;
+      menu=m.data||[];
+      const [ro,rc]=await Promise.all([
+        merchantRpc('merchant_list_orders',
+          {p_limit:10000,p_from:null,p_to:null}),
+        merchantRpc('merchant_list_closings',{})]);
+      if(!ro.missing && !rc.missing){
+        orders=(ro.data||[]).slice().reverse();
+        closings=rc.data||[];
+      }else{
+        const [o,oi,c]=await Promise.all([
+          sb.from('orders').select(ORDER_COLUMNS).order('created_at',{ascending:true}).limit(10000),
+          sb.from('order_items').select('*').limit(50000),
+          sb.from('daily_closings').select('*').order('business_date')]);
+        for(const r of [o,oi,c]) if(r.error) throw r.error;
+        closings=c.data||[];
+        const byOrder={};
+        (oi.data||[]).forEach(it=>{(byOrder[it.order_id]=byOrder[it.order_id]||[]).push(it);});
+        orders=(o.data||[]).map(x=>Object.assign({},x,{items:byOrder[x.id]||[]}));
+      }
     }
     const orderItems=[];
     orders.forEach(o=>(o.items||[]).forEach(it=>
@@ -2595,7 +2742,6 @@ const DB = {
     if(!LIVE || !sb) return null;
     try{
       const ch = sb.channel('qr-order-live')
-        .on('postgres_changes',{event:'*',schema:'public',table:'orders'},onChange)
         .on('postgres_changes',{event:'*',schema:'public',table:'menu_items'},onChange)
         .subscribe();
       return ch;
@@ -2649,6 +2795,8 @@ async function uploadDishImage(file){
       throw new Error('图片压缩后仍太大，演示模式存不下，请换小一点的图');
     return dataUrl;
   }
+  if(!merchantToken())
+    throw new Error('Merchant login expired — log in again to upload 商家登录已过期，请重新登录后再上传图片');
   const base=String(CFG.supabaseUrl||'').replace(/\/+$/,'');
   const path='dish/'+Date.now()+'-'+Math.random().toString(36).slice(2,10)+'.jpg';
   const res=await fetch(base+'/storage/v1/object/menu-images/'+path,{
@@ -4142,7 +4290,27 @@ function closingStats(orders,dateStr){
     if(isPaid(o)){ paidOrders++; paidAmount=r2(paidAmount+Number(o.total||0)); }
     else { unpaidOrders++; unpaidAmount=r2(unpaidAmount+Number(o.total||0)); }
   });
+  /* Same table, different devices: first order per device that day,
+     max gap between consecutive device first-orders (late joiner). */
+  const devByTable={};
+  nonCancelled.forEach(o=>{
+    if(!o.device_hash) return;
+    const t=String(o.table_no||''), at=new Date(o.created_at).getTime();
+    if(!devByTable[t]) devByTable[t]={};
+    if(devByTable[t][o.device_hash]===undefined ||
+       at<devByTable[t][o.device_hash]) devByTable[t][o.device_hash]=at;
+  });
+  const deviceGaps=Object.entries(devByTable).map(([table,devs])=>{
+    const firsts=Object.values(devs).sort((a,b)=>a-b);
+    let maxGapMin=0;
+    for(let i=1;i<firsts.length;i++)
+      maxGapMin=Math.max(maxGapMin,Math.round((firsts[i]-firsts[i-1])/60000));
+    return {table,devices:firsts.length,maxGapMin,
+      spanMin:firsts.length>1?Math.round((firsts[firsts.length-1]-firsts[0])/60000):0};
+  }).filter(x=>x.devices>1).sort((a,b)=>b.maxGapMin-a.maxGapMin);
+  const maxDeviceGapMin=deviceGaps.length?deviceGaps[0].maxGapMin:0;
   return {date:dateStr,totalOrders:list.length,completed:done.length,
+    deviceGaps,maxDeviceGapMin,
     cancelled:cancelled.length,cancelledAmount:sum(cancelled),
     active:active.length,pending:list.filter(o=>o.status==='pending').length,
     cooking:list.filter(o=>['cooking','served'].includes(o.status)).length,
@@ -4151,15 +4319,20 @@ function closingStats(orders,dateStr){
 }
 function closingCSV(orders){
   const cell=v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"';
-  const head=['Order No. 单号','DateTime (MYT) 时间','Table 桌号','Status 状态',
-    'Paid 已付款','Total (RM) 合计','Items 明细'];
+  const head=['Order No. 单号','Order ID','DateTime (MYT) 时间','Table 桌号',
+    'Status 状态','Paid 已付款','Total (RM) 合计','Device 设备',
+    'Modified 修改时间','Items 明细','Remarks 备注'];
   const rows=(orders||[]).slice()
     .sort((a,b)=>new Date(a.created_at)-new Date(b.created_at)).map(o=>[
-      shortOrderNo(o),fmtMYT(o.created_at),o.table_no,STATUS[o.status]||o.status,
-      paidLabel(o),
-      Number(o.total||0).toFixed(2),
+      shortOrderNo(o),o.id,fmtMYT(o.created_at),o.table_no,
+      STATUS[o.status]||o.status,paidLabel(o),
+      Number(o.total||0).toFixed(2),o.device_hash||'',
+      o.modified_at?fmtMYT(o.modified_at):'',
       (o.items||[]).map(it=>((it.name_en||dishEn(it)||it.name)+' '+(it.name||''))
-        .trim()+' x'+it.qty+(it.remark?' ('+it.remark+')':'')).join('; ')
+        .trim()+' x'+it.qty+(it.remark?' ('+it.remark+')':'')+
+        ((it.toppings||[]).filter(t=>t.qty>0).map(t=>
+          ' +'+(t.name_en||t.name)+' x'+t.qty).join(''))).join('; '),
+      (o.items||[]).map(it=>it.remark).filter(Boolean).join('; ')
     ].map(cell).join(','));
   return '\ufeff'+[head.map(cell).join(',')].concat(rows).join('\r\n');
 }
@@ -4534,29 +4707,36 @@ function setKitchenMode(on){
           : sessionStorage.removeItem('qr_kitchen_mode'); }catch(e){}
   if(on){ adminTab='kitchen'; lockClosing(true); }
 }
-function promptAdminPin(){
+function promptAdminPin(title){
   return new Promise(resolve=>{
     document.querySelectorAll('.confirm-mask').forEach(el=>el.remove());
     const mask=document.createElement('div');
     mask.className='confirm-mask'; mask.id='kitchen-pin-modal';
     mask.setAttribute('role','alertdialog'); mask.setAttribute('aria-modal','true');
     mask.innerHTML='<div class="confirm-box"><h3>Admin PIN 管理员密码</h3>'+
-      '<div class="confirm-meta">Exit kitchen mode 退出后厨模式</div>'+
+      '<div class="confirm-meta">'+esc(title||'Exit kitchen mode 退出后厨模式')+'</div>'+
       '<input class="pin-modal-input" id="kitchen-exit-pin" type="password" '+
       'inputmode="numeric" maxlength="8" placeholder="••••" autocomplete="off">'+
       '<div class="confirm-actions">'+
       '<button type="button" class="confirm-back" id="kitchen-pin-back">Back 返回</button>'+
-      '<button type="button" class="confirm-go" id="kitchen-pin-go">Exit 退出</button>'+
+      '<button type="button" class="confirm-go" id="kitchen-pin-go">'+
+      (title?'Log in 登录':'Exit 退出')+'</button>'+
       '</div></div>';
     document.body.appendChild(mask);
     const input=mask.querySelector('#kitchen-exit-pin');
     const done=v=>{ mask.remove(); document.removeEventListener('keydown',onKey); resolve(v); };
     const submit=async()=>{
       const v=input.value.trim();
-      if(pinHash(v)!==storedPinHash()){
+      if(pinHash(v)!==storedPinHash() && !LIVE){
         toast('Wrong PIN, try again PIN 不对，再试一次'); input.value=''; input.focus(); return;
       }
-      try{ await merchantLogin(v); }catch(e){}
+      try{
+        const r=await merchantLogin(v);
+        if(r&&r.configured&&!r.ok){
+          toast('Wrong PIN, try again PIN 不对，再试一次');
+          input.value=''; input.focus(); return;
+        }
+      }catch(e){ toast('Login failed 登录失败：'+e.message); return; }
       done(true);
     };
     const onKey=e=>{ if(e.key==='Escape') done(false); if(e.key==='Enter') submit(); };
@@ -4583,9 +4763,18 @@ function findAdminOrder(id){
 }
 function setOrderButtonsDisabled(id,disabled){
   document.querySelectorAll('[data-status][data-id="'+CSS.escape(String(id))+'"],'+
-    '[data-paid-toggle][data-id="'+CSS.escape(String(id))+'"]')
-    .forEach(b=>{ b.disabled=disabled; });
+    '[data-paid-toggle][data-id="'+CSS.escape(String(id))+'"],'+
+    '[data-merchant-modify="'+CSS.escape(String(id))+'"],'+
+    '[data-print="'+CSS.escape(String(id))+'"]')
+    .forEach(b=>{ b.disabled=disabled;
+      b.setAttribute('aria-disabled',String(!!disabled)); });
 }
+document.addEventListener('click',e=>{
+  const b=e.target.closest&&e.target.closest('button');
+  if(b&&(b.disabled||b.getAttribute('aria-disabled')==='true')){
+    e.preventDefault(); e.stopPropagation();
+  }
+},true);
 function confirmMerchantAction(o,titleEn,titleZh,goEn,goZh,danger,backEn,backZh){
   return new Promise(resolve=>{
     document.querySelectorAll('.confirm-mask').forEach(el=>el.remove());
@@ -4760,8 +4949,10 @@ function renderAdmin(){
      (!kitchenMode || (LIVE && !merchantToken()))){
     app.innerHTML = headerHTML('<span class="pill">Merchant 商家后台</span>') + demoBanner() +
       '<main class="no-cart"><div class="pin-wrap card">' +
-      '<div class="dish-mono" style="font-size:40px;color:var(--brass)">7</div><h2>Merchant 商家后台</h2>' +
-      '<p style="color:var(--mut)">Enter your PIN 请输入密码<br>Default 1234, change in Settings 默认密码进去后在设置里改</p>' +
+      '<div class="dish-mono" style="font-size:40px;color:var(--brass)">7</div><h2>'+
+      (kitchenMode?'Kitchen 后厨':'Merchant 商家后台')+'</h2>' +
+      '<p style="color:var(--mut)">Enter Admin PIN 请输入管理员密码<br>'+
+      'Default 1234 — change it in Settings 默认密码 1234，进去后在设置里改</p>' +
       '<input id="pin" type="password" inputmode="numeric" maxlength="8" placeholder="••••">' +
       '<button class="big-btn pin-go-btn" id="pin-go">Enter 进入后台</button>' +
       '<button class="ghost-btn" onclick="location.hash=\'\';location.search=\'\'">Back to customer 返回顾客端</button>' +
@@ -4856,8 +5047,10 @@ function drawAdmin(){
   const pending = adminOrders.filter(o=>o.status==='pending').length;
   const lowN = adminMenu.filter(m=>{const st=stockOf(m);return st!==null&&st<=LOW_STOCK;}).length;
   const kdsActive = adminOrders.filter(o=>['pending','cooking','served'].includes(o.status)).length;
-  const tabs = [['orders','Orders 订单'+(kdsActive?'（'+kdsActive+'）':'')],
-['kitchen','Kitchen 后厨'+(kdsActive?'（'+kdsActive+'）':'')],
+  const unpaidDone = adminOrders.filter(o=>o.status==='done'&&!isPaid(o)).length;
+  const tabs = [['orders','Orders 订单'+(kdsActive||unpaidDone
+      ?'（进行中 '+kdsActive+(unpaidDone?' · 未付 '+unpaidDone:'')+'）':'')],
+['kitchen','Kitchen 后厨'+(kdsActive?'（待做 '+kdsActive+'）':'')],
 ['menu','Menu 菜单管理'],['inventory','Inventory 库存'+(lowN?'（'+lowN+' 低）':'')],
 ['closing','Closing 结账'],['qr','QR 桌号二维码'],['settings','Settings 设置']];
   if(kitchenMode) adminTab='kitchen';
@@ -5048,7 +5241,7 @@ function orderCardHTML(o,opts){
     (o.modified_at?' · Modified 已修改 '+esc(fmtDateTime(o.modified_at)):'')+'</div>' +
     (!merged && o._tableOrderCount>1
       ? '<div class="table-unpaid">Table unpaid 本桌未付 <b>'+money(o._tableUnpaidTotal)+
-        '</b> · '+o._tableOrderCount+' rounds</div>' : '') +
+        '</b> · '+o._tableOrderCount+(o._tableOrderCount===1?' round':' rounds')+'</div>' : '') +
     '<div style="margin-top:8px">' + (o.items||[]).map(it=>
       '<div class="order-line"><span><b>'+dishNameHTML(it)+'</b> × '+it.qty+
       (it.remark?' <span class="r">'+esc(it.remark)+'</span>':'')+
@@ -5167,8 +5360,8 @@ function adminTableOverviewHTML(open){
       esc(t)+'" data-tile-state="'+st.state+'" aria-label="Table '+esc(t)+' '+esc(st.label)+'">'+
       '<div class="tt-no">T'+esc(t)+'</div>'+
       '<div class="tt-state">'+esc(st.label)+'</div>'+
-      '<div class="tt-meta">'+elapsed+
-      (st.rounds?' · '+st.rounds+' rounds 轮':'')+
+      '<div class="tt-meta">'+(st.oldest?'Wait 等待 ':'')+elapsed+
+      (st.rounds?' · '+st.rounds+(st.rounds===1?' round':' rounds')+' 轮':'')+
       ((st.counts.pending&&st.counts.cooking)||st.counts.unpaidDone&&st.rounds>1
         ?'<br>Pending 待接 '+st.counts.pending+' · Cooking 制作 '+st.counts.cooking+
          (st.counts.unpaidDone?' · Unpaid 未付 '+st.counts.unpaidDone:''):'')+
@@ -5202,7 +5395,7 @@ function finishedOrderRowHTML(o){
     '<button type="button" class="finished-head" data-finished-toggle="'+esc(o.id)+'" '+
     'aria-expanded="'+open+'">'+
     '<span class="fh-table">T'+esc(o.table_no)+'</span>'+
-    '<span class="fh-time">'+esc(fmtDateTime(o.created_at).slice(5,16))+'</span>'+
+    '<span class="fh-time">'+esc(fmtDateTime(o.created_at).slice(0,16))+'</span>'+
     '<span class="badge '+badge+'">'+state+'</span>'+
     '<span class="fh-total">'+money(o.total)+'</span>'+
     '<span class="fh-chev" aria-hidden="true">›</span></button>'+
@@ -5452,7 +5645,7 @@ function adminOrdersHTML(){
     .filter(o=>['done','cancelled'].includes(o.status) && !displayed.has(String(o.id)))
     .sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
   let html = '<h3 style="margin:4px 0 12px">In progress 进行中（'+activeCount+'）'+
-    (unpaidDoneCount?' · Unpaid 未付款（'+unpaidDoneCount+'）':'')+
+    (unpaidDoneCount?' · Done unpaid 已完成未付款（'+unpaidDoneCount+'）':'')+
     ' · Oldest first 先到先做</h3>';
   html += adminTableOverviewHTML(open);
   html += adminIdleTableSessionsHTML(open);
@@ -5533,7 +5726,7 @@ function adminKitchenHTML(){
     const first=unit.rounds[0];
     return '<section class="kds-group" data-kds-table-group="'+esc(first.table_no)+'">' +
       '<div class="kds-group-head"><span>Table '+esc(first.table_no)+' · '+
-      esc(first.table_no)+' 号桌 · '+unit.rounds.length+' rounds</span>' +
+      esc(first.table_no)+' 号桌 · '+unit.rounds.length+(unit.rounds.length===1?' round':' rounds')+'</span>' +
       '<span>Table unpaid 本桌未付 '+money(first._tableUnpaidTotal)+'</span></div>' +
       '<div class="kds-group-grid">'+unit.rounds.map(kdsCardHTML).join('')+'</div></section>';
   }).join('');
@@ -5551,7 +5744,8 @@ function adminKitchenHTML(){
       stat(cooking,'Cooking','制作中')+stat(doneToday,'Done today','今日完成')+'</div>' +
     '<div class="kds-tools no-print">' +
       (kitchenMode
-        ? '<button class="kds-tool" id="kds-exit-lock">Exit kitchen mode 退出后厨模式</button>'
+        ? '<button class="kds-tool" id="kds-exit-lock">Exit kitchen mode 退出后厨模式</button>' +
+          '<button class="kds-tool" id="kds-to-merchant">Merchant 商家后台</button>'
         : '<button class="kds-tool'+(rc.autoPrint?' on':'')+'" id="kds-auto-print" '+
           'aria-pressed="'+!!rc.autoPrint+'">Auto print 自动打印商家联 '+(rc.autoPrint?'ON 开':'OFF 关')+'</button>' +
           '<button class="kds-tool" id="kds-lock">Kitchen mode 后厨模式</button>') +
@@ -5601,14 +5795,20 @@ function bindKitchen(){
     setKitchenMode(true); drawAdmin();
     toast('Kitchen mode 后厨模式 · Start / Done / Print only');
   };
-  const exitKitchen=document.getElementById('kds-exit-lock');
-  if(exitKitchen) exitKitchen.onclick=async()=>{
+  const exitToMerchant=async()=>{
     if(await promptAdminPin()){
       setKitchenMode(false);
       try{ sessionStorage.setItem('qr_admin_ok','1'); }catch(e){}
+      if(/[?&]app=kitchen\b/.test(location.search)){
+        location.search='?app=merchant'; return;
+      }
       adminTab='orders'; drawAdmin(); toast('Admin 管理员模式');
     }
   };
+  const exitKitchen=document.getElementById('kds-exit-lock');
+  if(exitKitchen) exitKitchen.onclick=exitToMerchant;
+  const toMerchant=document.getElementById('kds-to-merchant');
+  if(toMerchant) toMerchant.onclick=exitToMerchant;
 }
 
 async function loadClosing(force){
@@ -5648,6 +5848,12 @@ function adminClosingHTML(){
     '<span class="field"><label>Date 日期</label>' +
     '<input type="date" id="closing-date" value="'+esc(closingDate)+'"></span>' +
     '<button class="mini-btn" id="closing-csv">Export CSV 导出</button>' +
+    '<span class="field"><label>From 起</label>' +
+    '<input type="date" id="csv-from" value="'+esc(closingDate)+'"></span>' +
+    '<span class="field"><label>To 止</label>' +
+    '<input type="date" id="csv-to" value="'+esc(closingDate)+'"></span>' +
+    '<button class="mini-btn" id="closing-csv-range">Export range 导出区间</button>' +
+    '<button class="mini-btn" id="closing-csv-all">Export all 导出全部</button>' +
     '<button class="mini-btn" id="closing-print">Print closing 打印结账单</button>' +
     backupButtonsHTML()+
     '<button class="mini-btn primary" id="closing-close">'+
@@ -5694,6 +5900,16 @@ function adminClosingHTML(){
         ).join('')+'</div>' +
       '<div class="hour-labels">'+st.byHour.map(b=>'<span>'+
         (b.hour%3===0?String(b.hour).padStart(2,'0'):'')+'</span>').join('')+'</div>' +
+    '</div>' +
+    '<div class="card"><h3>Devices per table 同桌设备</h3>' +
+      '<p style="color:var(--mut);font-size:12.5px;margin:4px 0 8px">' +
+      'Max gap between first orders of different devices at one table ' +
+      '同桌不同设备首单最大间隔 · <b>'+st.maxDeviceGapMin+' min 分钟</b></p>' +
+      (st.deviceGaps.length ? st.deviceGaps.map(g=>'<div class="rank-row"><span>Table '+
+        esc(g.table)+' <span class="name-zh">'+esc(g.table)+'号桌</span> '+
+        '<span style="color:var(--mut)">'+g.devices+' devices 台设备</span></span><b>'+
+        g.maxGapMin+' min</b></div>').join('')
+        : '<div style="color:var(--mut)">No multi-device tables 暂无多设备桌</div>') +
     '</div>' +
     '<div class="card"><h3>By table 各桌营业额</h3>' +
       (st.byTable.length ? st.byTable.map(t=>'<div class="rank-row"><span>Table '+
@@ -5908,8 +6124,10 @@ function adminSettingsHTML(){
     '<p style="color:var(--mut);line-height:1.7;font-size:14px;margin:6px 0">' +
     'Merchant 商家: <b>' + esc(baseUrl + '?app=merchant') + '</b><br>' +
     'Kitchen 后厨: <b>' + esc(baseUrl + '?app=kitchen') + '</b><br>' +
-    '用手机浏览器打开链接，点底部「Install App 安装」即可装成独立 App；' +
-    '后厨 App 打开就是锁定后厨屏，退出要 PIN。</p></div>' +
+    'Open the link on your phone and tap Install App to add it to the home screen. ' +
+    '用手机浏览器打开链接，点底部「安装」即可装成独立应用。<br>' +
+    'Kitchen opens locked; exiting asks for the Admin PIN. ' +
+    '后厨打开就是锁定后厨屏，退出需要管理员密码。</p></div>' +
     '<div class="card"><h3 style="margin-top:0">Shop settings 店铺设置</h3>' +
     '<div class="field"><label>Shop name 店名</label><input id="s-shop" value="'+esc(CFG.shopName)+'"></div>' +
     '<button class="big-btn" id="s-shop-save">Save shop name 保存店名</button>' +
@@ -6463,6 +6681,28 @@ function bindAdminTab(){
       setTimeout(()=>URL.revokeObjectURL(a.href),2000);
       toast('CSV exported 已导出 '+(closingOrders||[]).length+' 单');
     };
+    const downloadOrdersCSV=async(from,to,label)=>{
+      try{
+        const orders=await DB.listOrdersRange(from,to);
+        const csv=closingCSV(orders||[]);
+        window.__lastClosingCSV=csv;
+        const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});
+        const a=document.createElement('a');
+        a.href=URL.createObjectURL(blob);
+        a.download='7pm-bbq-orders-'+label+'.csv';
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+        toast('CSV exported 已导出 '+(orders||[]).length+' 单');
+      }catch(e){ toast('Export failed 导出失败：'+e.message); }
+    };
+    const csvRangeBtn=document.getElementById('closing-csv-range');
+    if(csvRangeBtn) csvRangeBtn.onclick=()=>{
+      const from=document.getElementById('csv-from').value||closingDate;
+      const to=document.getElementById('csv-to').value||closingDate;
+      downloadOrdersCSV(from,to,from+'_to_'+to);
+    };
+    const csvAllBtn=document.getElementById('closing-csv-all');
+    if(csvAllBtn) csvAllBtn.onclick=()=>downloadOrdersCSV(null,null,'all');
     const printBtn=document.getElementById('closing-print');
     if(printBtn) printBtn.onclick=()=>{
       if(!printClosingReceipt(closingStats(closingOrders||[],closingDate)))
