@@ -700,6 +700,10 @@ letter-spacing:9px;padding:14px;border:1.5px solid #d8c9ab;border-radius:13px;ba
 .dash-panel .hint{color:var(--mut);font-size:12.5px;margin:0 0 10px}
 .dash-toggles{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:6px 18px}
 .dash-toggle{display:flex;align-items:center;gap:10px;padding:8px 2px;font-size:14.5px;font-weight:600;cursor:pointer}
+.dash-move{display:inline-flex;gap:2px;margin-left:auto}.dash-move button{border:1px solid var(--line);background:var(--card,#fff);border-radius:6px;padding:1px 7px;cursor:pointer}
+.suspicious-banner{border:2px solid #c0392b;background:#fdecea;color:#7b1d12;border-radius:12px;padding:12px 14px;margin-bottom:12px;line-height:1.55}
+.print-queue-row{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px dashed var(--line);font-size:13.5px}
+.device-detail{padding:6px 0;border-bottom:1px dashed var(--line)}.device-detail summary{cursor:pointer;font-weight:600}
 .dash-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin-top:14px}
 .dash-grid .card{margin:0}
 .dash-grid .card h3{margin-top:0}
@@ -1616,6 +1620,18 @@ function deviceCooldownMinutes(){
   const n=parseInt(LS.get('qr_device_cooldown_minutes',30));
   return [0,15,30,60].includes(n) ? n : 30;
 }
+function deviceIdleMinutes(){
+  const n=parseInt(LS.get('qr_device_idle_minutes',15));
+  return [0,5,10,15,30].includes(n) ? n : 15;
+}
+let lastCustomerActivity=Date.now();
+function markCustomerActivity(){ if(!idleExpired()) lastCustomerActivity=Date.now(); }
+function idleExpired(){
+  const m=deviceIdleMinutes();
+  return m>0 && Date.now()-lastCustomerActivity>m*60000;
+}
+['pointerdown','keydown','touchstart','scroll'].forEach(ev=>
+  document.addEventListener(ev,markCustomerActivity,{passive:true}));
 function lowStockThreshold(){
   const n=parseInt(LS.get('qr_low_stock_threshold',5));
   return Number.isFinite(n)?Math.min(999,Math.max(0,n)):5;
@@ -2052,9 +2068,20 @@ function freshScanTimestamp(params){
   if(ms<=seen) return 0; /* 用过的时间戳刷新不能再解锁 */
   return ms;
 }
+function reviewCandidateIds(table){
+  const v=LS.get('qr_review_candidates_'+String(table||''),[]);
+  return Array.isArray(v)?v.map(String):[];
+}
 function unlockRescan(table){
   const map=rescanRequiredMap(), r=map[String(table)];
   if(!r) return; /* 普通扫码进入：保留购物车/进行中订单 pill */
+  /* 重扫解锁会清 tracked，但已付款订单的评价不能因此丢：
+     先把候选单号存下，菜单页首查时强制弹评价。 */
+  try{
+    const ids=[...new Set(reviewCandidateIds(table)
+      .concat(trackedOrderIds(table)))].slice(-20);
+    if(ids.length) LS.set('qr_review_candidates_'+String(table),ids);
+  }catch(e){}
   if(r.token===deviceToken()) rotateDeviceToken();
   clearRescanRequired(table);
   try{ localStorage.removeItem('qr_tracked_orders_'+table);
@@ -3320,6 +3347,32 @@ const DB = {
     if(error) throw new Error('Saved locally, cloud sync failed 已存本机，但云端同步失败：'+error.message);
     return n;
   },
+  async getDeviceIdle(){
+    if(!LIVE) return deviceIdleMinutes();
+    try{
+      const rpc=await readRpc('public_shop_settings',{});
+      if(!rpc.missing && rpc.data && rpc.data.device_idle_minutes!=null){
+        const v=rpc.data.device_idle_minutes;
+        const n=parseInt(v&&typeof v==='object'?v.minutes:v);
+        if([0,5,10,15,30].includes(n)){
+          LS.set('qr_device_idle_minutes',n); return n; }
+      }
+    }catch(e){}
+    return deviceIdleMinutes();
+  },
+  async saveDeviceIdle(n){
+    n=parseInt(n);
+    if(![0,5,10,15,30].includes(n)) n=15;
+    LS.set('qr_device_idle_minutes',n);
+    logOperation('device_idle',{minutes:n});
+    if(!LIVE) return n;
+    const rpc=await merchantRpc('merchant_save_device_idle',{p_minutes:n});
+    if(!rpc.missing) return n;
+    const {error}=await sb.from('shop_settings')
+      .upsert({key:'device_idle_minutes',value:{minutes:n}},{onConflict:'key'});
+    if(error) throw new Error('Saved locally, cloud sync failed 已存本机，但云端同步失败：'+error.message);
+    return n;
+  },
   async setStaffPin(role,pin){
     logOperation('set_staff_pin',{role});
     if(!LIVE){
@@ -3897,6 +3950,23 @@ async function refillCartFromOrder(order){
              :'Items unavailable 菜品已下架/售罄');
   return added;
 }
+function syncCustomerHistoryStatus(orders){
+  const byTable={};
+  (orders||[]).forEach(o=>{ if(o&&o.id&&o.table_no)
+    (byTable[String(o.table_no)]=byTable[String(o.table_no)]||[]).push(o); });
+  Object.entries(byTable).forEach(([table,list])=>{
+    const hist=customerHistory(table); if(!hist.length) return;
+    let changed=false;
+    list.forEach(o=>{
+      const h=hist.find(x=>String(x.id)===String(o.id));
+      if(h && (h.status!==o.status || h.paid!==isPaid(o))){
+        h.status=o.status; h.paid=isPaid(o);
+        h.total=Number(o.total||h.total||0); changed=true;
+      }
+    });
+    if(changed) LS.set('qr_customer_history_'+table,hist);
+  });
+}
 function openCustomerHistory(){
   const list=customerHistory(tableNo);
   const d=document.getElementById('drawer');
@@ -3907,7 +3977,7 @@ function openCustomerHistory(){
     '<h2>Order history 历史订单</h2>'+
     (list.length?list.map((o,i)=>
       '<div class="history-row"><div><b>#'+esc(shortOrderNo(o))+'</b> · '+
-      esc(STATUS[o.status]||o.status)+(o.paid?' · Paid 已付款':'')+'<br>'+
+      esc(o.paid?'Done · Paid 已完成 · 已付款':(STATUS[o.status]||o.status))+'<br>'+
       '<span style="color:var(--mut);font-size:13px">'+
       esc(fmtDateTime(o.created_at))+' · '+money(o.total)+'<br>'+
       esc((o.items||[]).map(it=>(it.name_en||it.name)+' ×'+it.qty).join(', '))+
@@ -3919,6 +3989,14 @@ function openCustomerHistory(){
     const o=list[Number(b.dataset.historyReorder)];
     if(o) refillCartFromOrder(o);
   });
+  if(list.length && !openCustomerHistory._refreshing){
+    openCustomerHistory._refreshing=true;
+    DB.getOrderSummaries(list.map(o=>o.id)).then(fresh=>{
+      syncCustomerHistoryStatus(fresh);
+      openCustomerHistory._refreshing=false;
+      if(d.classList.contains('open')) openCustomerHistory();
+    }).catch(()=>{ openCustomerHistory._refreshing=false; });
+  }
 }
 function customerOrderState(o){
   if(!o) return '';
@@ -4060,7 +4138,8 @@ async function refreshActiveOrderPill(){
   const slot=document.getElementById('active-order-slot');
   if(!slot) return;
   const seq=++activeOrderRefreshSeq, table=tableNo;
-  const ids=trackedOrderIds(table);
+  const ids=[...new Set(trackedOrderIds(table)
+    .concat(reviewCandidateIds(table)))];
   if(!ids.length){
     activeOrderOrders=[]; drawActiveOrderPill(); return;
   }
@@ -4072,6 +4151,7 @@ async function refreshActiveOrderPill(){
     /* 在菜单页时本桌付款结束：和状态页一样强制弹评价，
        提交/关闭后进感谢页清会话（maybeReviewPrompt 同规则：
        done+paid、会话已结束/设备冷却、无未结订单、每单一次）。 */
+    syncCustomerHistoryStatus(fetched);
     const paidDone=fetched
       .filter(o=>o.status==='done' && isPaid(o) &&
         String(o.table_no)===String(table))
@@ -4128,7 +4208,7 @@ async function renderCustomer(){
     window.addEventListener('resize',syncCustomerStickyOffsets);
   }
   syncCustomerStickyOffsets();
-  try{ [menuCache] = await Promise.all([DB.getMenu(),DB.getRemarkSettings(),DB.getTableCount(),DB.getDeviceCooldown().catch(()=>30),refreshTableSessionStatus(false)]); tableInvalid=tableFromQR && !isValidTableNo(tableNo); }
+  try{ [menuCache] = await Promise.all([DB.getMenu(),DB.getRemarkSettings(),DB.getTableCount(),DB.getDeviceCooldown().catch(()=>30),DB.getDeviceIdle().catch(()=>15),refreshTableSessionStatus(false)]); tableInvalid=tableFromQR && !isValidTableNo(tableNo); }
   catch(e){
     document.getElementById('cust-main').innerHTML =
       '<div class="empty">Load failed 加载失败<br>'+esc(customerErrorText(e))+
@@ -4488,6 +4568,11 @@ async function submitOrderOnce(){
   try{ menuCache=await DB.getMenu(); pruneCart(); }catch(e){}
   if(!cartCount()){ drawMenu(); drawCartBar(); drawDrawer();
     toast('Sold out 售罄'); return; }
+  await DB.getDeviceIdle();
+  if(idleExpired()){
+    toast('Idle too long, please rescan table QR 闲置太久，请重新扫桌上二维码');
+    openQrScanner(); return;
+  }
   await refreshTableSessionStatus(false);
   if(tableOrderingBlocked(table)){
     drawTableLockBanner(); drawMenu(); drawCartBar(); drawDrawer();
@@ -4573,7 +4658,8 @@ function reviewPromptedIds(){
 function maybeReviewPrompt(order,tracked){
   if(!order || reviewPromptOpen) return;
   if(order.status!=='done' || !isPaid(order)) return;
-  if(!tableSessionEnded(order.table_no) && !tableDeviceBlocked(order.table_no))
+  if(!tableSessionEnded(order.table_no) && !tableDeviceBlocked(order.table_no) &&
+     !reviewCandidateIds(order.table_no).includes(String(order.id)))
     return;
   const open=(tracked||[]).some(o=>isOpenSessionOrder(o));
   if(open) return;
@@ -4593,6 +4679,7 @@ function finishPaidSession(table){
   });
   try{ localStorage.removeItem('qr_table'); }catch(e){}
   clearRescanRequired(key);
+  try{ localStorage.removeItem('qr_review_candidates_'+key); }catch(e){}
   rotateDeviceToken();
   tableSessionStatus={active:false,mine:false,joined:false,join_open:false,
     join_window_until:null,can_order:false,ended:true,table_no:key};
@@ -5254,6 +5341,24 @@ function printReceiptParts(parts){
   return true;
 }
 const printedBillIds=new Set();
+function printQueue(){ const v=LS.get('qr_print_queue',[]);
+  return Array.isArray(v)?v:[]; }
+function recordPrintJob(label,parts){
+  const q=printQueue();
+  q.unshift({at:new Date().toISOString(),label,
+    tickets:parts.length,status:'sent 已发送'});
+  LS.set('qr_print_queue',q.slice(0,20));
+}
+function printQueueHTML(){
+  const q=printQueue();
+  return '<h3 style="margin:16px 0 6px">Print queue 打印队列（本机）</h3>'+
+    (q.length?q.map(j=>'<div class="print-queue-row"><span>'+
+      esc(fmtDateTime(j.at))+' · '+esc(j.label)+'</span><span>'+
+      j.tickets+' ticket(s) 张 · '+esc(j.status)+'</span></div>').join('')
+    :'<p style="color:var(--mut);font-size:13px">No print jobs yet on this device 本机暂无打印记录。'+
+     'Preview: use Print test receipt below — the browser print dialog is the preview. '+
+     '预览：点下方测试小票，浏览器打印弹窗即预览。</p>');
+}
 function printReceipts(orders,copies){
   const list=(Array.isArray(orders)?orders:[orders]).filter(Boolean);
   if(!list.length) return false;
@@ -5266,7 +5371,8 @@ function printReceipts(orders,copies){
     }
     if(copies!=='merchant') parts.push(customerReceiptHTML(o));
   });
-  const ok=printReceiptParts(parts); if(ok) list.forEach(o=>printedBillIds.add(String(o.id))); return ok;
+  const ok=printReceiptParts(parts); if(ok){ list.forEach(o=>printedBillIds.add(String(o.id)));
+    recordPrintJob(list.map(o=>'Table '+o.table_no+' #'+shortOrderNo(o)).join(', '),parts); } return ok;
 }
 function printOrderReceipt(o){ return printReceipts([o],'both'); }
 function printTableBill(orders,copies){
@@ -5280,7 +5386,8 @@ function printTableBill(orders,copies){
   if(mode!=='merchant'){
     const h=tableBillReceiptHTML(orders,'customer'); if(h) parts.push(h);
   }
-  const ok=parts.length ? printReceiptParts(parts) : false; if(ok) orders.forEach(o=>printedBillIds.add(String(o.id))); return ok;
+  const ok=parts.length ? printReceiptParts(parts) : false; if(ok){ orders.forEach(o=>printedBillIds.add(String(o.id)));
+    recordPrintJob('Table bill 本桌账单 Table '+(orders[0]&&orders[0].table_no),parts); } return ok;
 }
 
 
@@ -5355,15 +5462,22 @@ function closingStats(orders,dateStr){
     if(!o.device_hash) return;
     const t=String(o.table_no||''), at=new Date(o.created_at).getTime();
     if(!devByTable[t]) devByTable[t]={};
-    if(devByTable[t][o.device_hash]===undefined ||
-       at<devByTable[t][o.device_hash]) devByTable[t][o.device_hash]=at;
+    const d=devByTable[t][o.device_hash] ||
+      (devByTable[t][o.device_hash]={first:at,last:at,orders:0,total:0});
+    d.first=Math.min(d.first,at); d.last=Math.max(d.last,at);
+    d.orders++; d.total=r2(d.total+Number(o.total||0));
   });
   const deviceGaps=Object.entries(devByTable).map(([table,devs])=>{
-    const firsts=Object.values(devs).sort((a,b)=>a-b);
+    const firsts=Object.values(devs).map(d=>d.first).sort((a,b)=>a-b);
+    const detail=Object.entries(devs).map(([hash,d])=>({
+      hash:String(hash).slice(0,8),orders:d.orders,total:d.total,
+      first:new Date(d.first).toISOString(),
+      last:new Date(d.last).toISOString()}))
+      .sort((a,b)=>a.first<b.first?-1:1);
     let maxGapMin=0;
     for(let i=1;i<firsts.length;i++)
       maxGapMin=Math.max(maxGapMin,Math.round((firsts[i]-firsts[i-1])/60000));
-    return {table,devices:firsts.length,maxGapMin,
+    return {table,devices:firsts.length,maxGapMin,detail,
       spanMin:firsts.length>1?Math.round((firsts[firsts.length-1]-firsts[0])/60000):0};
   }).filter(x=>x.devices>1).sort((a,b)=>b.maxGapMin-a.maxGapMin);
   const maxDeviceGapMin=deviceGaps.length?deviceGaps[0].maxGapMin:0;
@@ -6040,8 +6154,8 @@ function renderAdmin(){
       '<div class="dish-mono" style="font-size:40px;color:var(--brass)">7</div><h2>'+
       (kitchenMode?'Kitchen 后厨':'Merchant 商家后台')+'</h2>' +
       '<p style="color:var(--mut)">Enter PIN 请输入密码（Admin 管理员 / Cashier 收银 / Kitchen 后厨）<br>'+
-      'Default 1234 — change it in Settings 默认密码 1234，进去后在设置里改</p>' +
-      '<input id="pin" type="password" inputmode="numeric" maxlength="8" placeholder="••••">' +
+      'Change the PIN in Settings after signing in 登录后请在设置里改 PIN</p>' +
+      '<input id="pin" type="password" inputmode="numeric" maxlength="8" placeholder="PIN" autocomplete="off">' +
       '<button class="big-btn pin-go-btn" id="pin-go">Enter 进入后台</button>' +
       '<button class="ghost-btn" onclick="location.hash=\'\';location.search=\'\'">Back to customer 返回顾客端</button>' +
       '</div></main>';
@@ -6145,6 +6259,46 @@ function fmtTime(iso){
   const mins=Math.max(0,Math.round((Date.now()-d)/60000));
   return hm+' MYT · '+(mins>=60?Math.floor(mins/60)+'h '+(mins%60)+'m ago 小时前':mins+' min ago 分钟前');
 }
+function suspiciousAlerts(){
+  const now=Date.now(), out=[];
+  const byTable={};
+  (adminOrders||[]).filter(o=>o&&o.status!=='cancelled').forEach(o=>{
+    const t=String(o.table_no||'');
+    (byTable[t]=byTable[t]||[]).push(o);
+  });
+  Object.entries(byTable).forEach(([table,list])=>{
+    const recent=list.filter(o=>now-new Date(o.created_at).getTime()<10*60000);
+    const pending=list.filter(o=>o.status==='pending');
+    const sess=adminTableSession(table);
+    const devices=sess?Number(sess.device_count||0):0;
+    const reasons=[];
+    if(devices>=4) reasons.push(devices+' devices joined 已加入'+devices+'台设备');
+    if(recent.length>=5) reasons.push(recent.length+' orders in 10 min 10分钟内'+recent.length+'单');
+    if(pending.length>=4) reasons.push(pending.length+' pending 待接单'+pending.length+'单');
+    const byDev={};
+    recent.forEach(o=>{ if(o.device_hash)
+      byDev[o.device_hash]=(byDev[o.device_hash]||0)+1; });
+    const maxDev=Math.max(0,...Object.values(byDev));
+    if(maxDev>=4) reasons.push('same device '+maxDev+' orders 同一设备'+maxDev+'单');
+    if(reasons.length) out.push({table,reasons,
+      sig:table+':'+reasons.join('|')});
+  });
+  return out;
+}
+function suspiciousAlertHTML(){
+  const dismissed=LS.get('qr_suspicious_dismissed',[]);
+  const alerts=suspiciousAlerts()
+    .filter(a=>!(Array.isArray(dismissed)&&dismissed.includes(a.sig)));
+  if(!alerts.length) return '';
+  return alerts.map(a=>'<div class="suspicious-banner" role="alert" '+
+    'data-suspicious-alert="'+esc(a.table)+'"><b>⚠ Suspicious activity '+
+    '可疑下单 · Table '+esc(a.table)+' '+esc(a.table)+'号桌</b><br>'+
+    esc(a.reasons.join(' · '))+
+    '<br><span>Check before accepting — cancel + block the device if '+
+    'malicious. 接单前先确认，恶意单可取消并封锁设备。</span> '+
+    '<button type="button" class="mini-btn" data-suspicious-dismiss="'+
+    esc(a.sig)+'">Dismiss 知道了</button></div>').join('');
+}
 function drawAdmin(){
   const main = document.getElementById('admin-main');
   if(!main) return;
@@ -6177,8 +6331,9 @@ function drawAdmin(){
       '<button class="mini-btn" id="offline-sync-now">Sync now 立即同步</button></div>';
   if(!kitchenMode && storedPinHash()===pinHash(DEFAULT_PIN))
     html += '<div class="table-lock-banner" style="margin-bottom:12px" role="alert">'+
-      '<span><b>Default PIN 默认密码 1234</b><br>'+
+      '<span><b>Default PIN still in use 仍在使用默认 PIN</b><br>'+
       '<span class="lock-note">Change it in Settings 请在设置里修改，后厨锁也靠它</span></span></div>';
+  if(adminTab==='orders'||adminTab==='kitchen') html += suspiciousAlertHTML();
   if(adminTab==='orders') html += adminOrdersHTML();
   else if(adminTab==='kitchen') html += adminKitchenHTML();
   else if(adminTab==='menu') html += adminMenuHTML();
@@ -6192,6 +6347,11 @@ function drawAdmin(){
     adminTab=b.dataset.tab;
     if(adminTab==='closing' && !closingUnlocked()) closingGateNeedsFocus=true;
     drawAdmin();
+  });
+  main.querySelectorAll('[data-suspicious-dismiss]').forEach(b=>b.onclick=()=>{
+    const v=LS.get('qr_suspicious_dismissed',[]);
+    const list=Array.isArray(v)?v:[]; list.push(b.dataset.suspiciousDismiss);
+    LS.set('qr_suspicious_dismissed',list.slice(-50)); drawAdmin();
   });
   const syncBtn=document.getElementById('offline-sync-now');
   if(syncBtn) syncBtn.onclick=async()=>{ await syncOfflineQueue(); drawAdmin(); };
@@ -6989,6 +7149,18 @@ function dashWidgetOn(id){
   if(!dashWidgets) dashWidgets=LS.get('qr_dashboard_widgets',{})||{};
   return dashWidgets[id]!==false;
 }
+function dashWidgetOrder(){
+  if(!dashWidgets) dashWidgets=LS.get('qr_dashboard_widgets',{})||{};
+  const saved=Array.isArray(dashWidgets._order)?dashWidgets._order:[];
+  const ids=DASH_WIDGETS.map(w=>w[0]);
+  return saved.filter(id=>ids.includes(id))
+    .concat(ids.filter(id=>!saved.includes(id)));
+}
+async function saveDashWidgets(){
+  LS.set('qr_dashboard_widgets',dashWidgets);
+  try{ await DB.saveDashboardWidgets(dashWidgets); }
+  catch(e){ toast(e.message); }
+}
 async function loadDashWidgets(){
   if(dashWidgetsLoaded) return;
   dashWidgetsLoaded=true;
@@ -7153,10 +7325,15 @@ function dashboardHTML(){
     devices:'<div class="card"><h3>Devices per table 同桌设备</h3>'+
       '<p class="dash-note">Max gap between first orders of different devices ' +
       '同桌不同设备首单最大间隔 · <b>'+st.maxDeviceGapMin+' min 分钟</b></p>' +
-      (st.deviceGaps.length ? st.deviceGaps.map(g=>'<div class="rank-row"><span>Table '+
-        esc(g.table)+' <span class="name-zh">'+esc(g.table)+'号桌</span> '+
-        '<span style="color:var(--mut)">'+g.devices+' devices 台设备</span></span><b>'+
-        g.maxGapMin+' min</b></div>').join('')
+      (st.deviceGaps.length ? st.deviceGaps.map(g=>
+        '<details class="device-detail" data-device-detail="'+esc(g.table)+'">'+
+        '<summary>Table '+esc(g.table)+' '+esc(g.table)+'号桌 · '+
+        g.devices+' devices 台设备 · max gap 最大间隔 '+g.maxGapMin+' min</summary>'+
+        (g.detail||[]).map(d=>'<div class="rank-row"><span>Device 设备 '+
+          esc(d.hash)+'… · '+d.orders+' orders 单</span><b>'+money(d.total)+
+          '</b></div><div style="color:var(--mut);font-size:12.5px">'+
+          esc(fmtDateTime(d.first))+' → '+esc(fmtDateTime(d.last))+
+          '</div>').join('')+'</details>').join('')
         : '<div class="dash-empty">No multi-device tables 暂无多设备桌</div>')+'</div>',
     best:'<div class="card"><h3>Top dishes 热销排行</h3>'+
       '<p class="dash-note">Revenue includes toppings 收入含加料</p>' +
@@ -7214,10 +7391,12 @@ function dashboardHTML(){
     html+='<div class="dash-panel no-print"><h4>Show / hide cards 显示 / 隐藏卡片</h4>'+
       '<p class="hint">Saved on this device and synced to other merchant devices '+
       '保存在本机并同步到其他商家设备。</p><div class="dash-toggles">'+
-      DASH_WIDGETS.map(w=>'<label class="dash-toggle">'+
+      dashWidgetOrder().map(id=>DASH_WIDGETS.find(w=>w[0]===id)).map((w,wi,arr)=>'<label class="dash-toggle">'+
         '<span class="switch"><input type="checkbox" data-dash-widget="'+w[0]+'"'+
         (dashWidgetOn(w[0])?' checked':'')+'><i></i></span>'+
-        '<span>'+w[1]+' '+w[2]+'</span></label>').join('')+
+        '<span>'+w[1]+' '+w[2]+'</span>'+
+        '<span class="dash-move"><button type="button" data-dash-move="-1" data-dash-id="'+w[0]+'"'+(wi===0?' disabled':'')+' aria-label="Move up 上移">▲</button>'+
+        '<button type="button" data-dash-move="1" data-dash-id="'+w[0]+'"'+(wi===arr.length-1?' disabled':'')+' aria-label="Move down 下移">▼</button></span></label>').join('')+
       '</div></div>';
   }
   if(st.unpaidOrders)
@@ -7225,11 +7404,11 @@ function dashboardHTML(){
       'Unpaid orders remain 还有未付款订单：'+st.unpaidOrders+' · '+
       money(st.unpaidAmount)+'</b><span class="lock-note">'+
       'Collect payment before closing 结账前先收款</span></div>';
-  const kpiIds=DASH_WIDGETS.map(w=>w[0]).filter(id=>kpis[id]&&dashWidgetOn(id));
+  const kpiIds=dashWidgetOrder().filter(id=>kpis[id]&&dashWidgetOn(id));
   if(kpiIds.length)
     html+='<div class="stat-grid dash-kpis">'+
       kpiIds.map(id=>kpis[id]).join('')+'</div>';
-  const cardIds=DASH_WIDGETS.map(w=>w[0]).filter(id=>cards[id]&&dashWidgetOn(id));
+  const cardIds=dashWidgetOrder().filter(id=>cards[id]&&dashWidgetOn(id));
   if(cardIds.length)
     html+='<div class="dash-grid">'+cardIds.map(id=>cards[id]).join('')+'</div>';
   if(!kpiIds.length && !cardIds.length)
@@ -7549,7 +7728,19 @@ function adminSettingsHTML(){
   const rc = receiptSettings();
   const al = alertSettings();
   const baseUrl = location.origin + location.pathname;
-  return '<div class="card"><h3 style="margin-top:0">Apps 安装到主屏幕</h3>' +
+  const tokExp=merchantTokenExpiresAt();
+  const sessionCard='<div class="card"><h3 style="margin-top:0">Session 登录状态</h3>'+
+    '<p style="color:var(--mut);line-height:1.7;font-size:14px;margin:6px 0">'+
+    'Role 角色：<b>'+esc(staffRole())+'</b><br>'+
+    (LIVE&&tokExp?'Merchant token expires 商家令牌到期：<b>'+
+      esc(fmtDateTime(new Date(tokExp).toISOString()))+'</b> '+
+      '(auto-renews before expiry, 7-day sessions 到期前自动续期，每次7天)<br>'
+      :LIVE?'Merchant token: sign in again if actions ask for PIN 商家令牌：操作时提示 PIN 就重新登录<br>'
+      :'Demo mode 演示模式<br>')+
+    'Cloud-synced 云端同步：menu, tables, cooldown/idle, remarks, dashboard, staff PINs 菜单/桌数/冷却/备注/仪表盘/员工PIN。<br>'+
+    'This device only 只存本机：print settings, ringtone, Closing PIN, print queue 打印设置/铃声/结账PIN/打印队列。</p></div>';
+  return sessionCard +
+    '<div class="card"><h3 style="margin-top:0">Apps 安装到主屏幕</h3>' +
     '<p style="color:var(--mut);line-height:1.7;font-size:14px;margin:6px 0">' +
     'Merchant 商家: <b>' + esc(baseUrl + '?app=merchant') + '</b><br>' +
     'Kitchen 后厨: <b>' + esc(baseUrl + '?app=kitchen') + '</b><br>' +
@@ -7578,6 +7769,13 @@ function adminSettingsHTML(){
     '</select></div>' +
     '<p style="color:var(--mut);font-size:13px;line-height:1.6">After paid/release, the same phone is in cooldown at this table — rescanning the table QR in store clears it so they can order again; remote refresh does not. Merchant-cancelled blocks are not cleared by rescanning. Merchant can also release below. 付款/释放后同一台手机本桌冷却中；在店内重新扫桌上二维码即可清除继续点单，远程刷新不清；商家取消的封锁扫码不清。商家也可在下方解除。</p>' +
     '<button class="big-btn" id="s-device-cooldown-save">Save cooldown 保存冷却时间</button>' +
+    '<div class="field"><label>Device idle expiry 设备闲置过期（没操作再下单要重扫）</label>' +
+    '<select id="s-device-idle">' +
+    [0,5,10,15,30].map(n=>'<option value="'+n+'"'+
+      (deviceIdleMinutes()===n?' selected':'')+'>'+
+      (n===0?'Off 关闭':n+' min '+n+' 分钟')+'</option>').join('') +
+    '</select></div>' +
+    '<button class="big-btn" id="s-device-idle-save">Save idle expiry 保存闲置过期</button>' +
     '<h3>Blocked devices 被限制设备</h3><div id="blocked-list">Loading…</div>' +
     '<h3>Whitelisted devices 设备白名单</h3>' +
     '<p style="color:var(--mut);font-size:13px;line-height:1.6">Whitelisted phones skip device cooldown. Add from the blocked devices list above. 白名单手机免设备冷却；在上方被限制设备列表点 Whitelist 添加。</p>' +
@@ -7603,7 +7801,10 @@ function adminSettingsHTML(){
     '<label class="switch"><input type="checkbox" id="s-rc-split"'+(rc.splitPrint?' checked':'')+'><i></i></label>' +
     '<span style="font-size:13px;color:var(--mut);margin-left:10px">商家联按 BBQ 烧烤 / Drinks 饮品 / Other 其他分开打</span></div>' +
     '<button class="big-btn" id="s-rc-save">Save print settings 保存打印设置</button>' +
-    '<button class="ghost-btn" id="s-rc-test">Print test receipt 打印测试小票（商家联+客户联）</button></div>' +
+    '<button class="ghost-btn" id="s-rc-preview">Preview receipt 预览小票</button>' +
+    '<button class="ghost-btn" id="s-rc-test">Print test receipt 打印测试小票（商家联+客户联）</button>' +
+    printQueueHTML() +
+    '<p style="color:var(--mut);font-size:12.5px">Print settings are per-device (this browser only) — set them on the printer device. 打印设置只存本机，请在连打印机的设备上设置。</p></div>' +
     '<div class="card"><h3 style="margin-top:0">Remark presets 备注选项</h3>' +
     '<p style="color:var(--mut);line-height:1.6;font-size:14px">顾客购物车里的备注按钮由商家控制：' +
     '可新增、编辑、删除、启用/停用和上下排序，保存后所有设备同步（正式模式存云端）。' +
@@ -7719,7 +7920,7 @@ function adminSettingsHTML(){
     '<input id="s-pin" type="password" inputmode="numeric" maxlength="8" placeholder="••••"></div>' +
     '<button class="big-btn" id="s-pin-save">Save PIN 保存 PIN</button>' +
     '<p style="color:var(--mut);font-size:13px;line-height:1.6">PIN 只存在这台设备的浏览器里，换设备要重新设。' +
-    '忘了 PIN：清除浏览器网站数据后恢复默认 1234。</p></div>' +
+    '忘了 PIN：请联系管理员重置。</p></div>' +
     '<div class="card"><h3 style="margin-top:0">Backend 后端连接（Supabase）</h3>' +
     '<p style="color:var(--mut);line-height:1.6;font-size:14px">Current status 当前状态：<b>'+
     (LIVE?'Live 正式模式（已连接）':'Demo 演示模式（未连接）')+'</b><br>' +
@@ -8207,6 +8408,15 @@ function bindAdminTab(){
     if(dashCustomBtn) dashCustomBtn.onclick=()=>{
       dashCustomizeOpen=!dashCustomizeOpen; drawAdmin();
     };
+    document.querySelectorAll('[data-dash-move]').forEach(b=>b.onclick=async e=>{
+      e.preventDefault();
+      if(!dashWidgets) dashWidgets=LS.get('qr_dashboard_widgets',{})||{};
+      const order=dashWidgetOrder(), i=order.indexOf(b.dataset.dashId);
+      const j=i+Number(b.dataset.dashMove);
+      if(i<0||j<0||j>=order.length) return;
+      [order[i],order[j]]=[order[j],order[i]];
+      dashWidgets._order=order; drawAdmin(); await saveDashWidgets();
+    });
     document.querySelectorAll('[data-dash-widget]').forEach(inp=>{
       inp.onchange=async()=>{
         if(!dashWidgets) dashWidgets=LS.get('qr_dashboard_widgets',{})||{};
@@ -8571,6 +8781,23 @@ function bindAdminTab(){
         phone:document.getElementById('s-rc-phone').value.trim()});
       toast('打印设置已保存');
     };
+    const rcPreview=document.getElementById('s-rc-preview');
+    if(rcPreview) rcPreview.onclick=()=>{
+      const o={id:'preview-'+uid(),table_no:'5',total:17.30,status:'pending',
+        created_at:new Date().toISOString(),
+        items:[{name:'羊肉串',name_en:'Lamb Skewers',price:5.90,qty:2,remark:'少辣'},
+               {name:'牛肉串',name_en:'Beef Skewers',price:5.50,qty:1,remark:''}]};
+      const mask=document.createElement('div');
+      mask.className='confirm-mask'; mask.id='receipt-preview-modal';
+      mask.innerHTML='<div class="confirm-box" style="max-height:88vh;overflow:auto;text-align:left">'+
+        '<h3>Receipt preview 小票预览</h3>'+
+        merchantReceiptHTML(o)+'<hr>'+customerReceiptHTML(o)+
+        '<div class="confirm-actions" style="grid-template-columns:1fr">'+
+        '<button type="button" class="confirm-back" id="receipt-preview-close">Close 关闭</button></div></div>';
+      document.body.appendChild(mask);
+      mask.querySelector('#receipt-preview-close').onclick=()=>mask.remove();
+      mask.addEventListener('click',e=>{ if(e.target===mask) mask.remove(); });
+    };
     document.getElementById('s-rc-test').onclick=()=>{
       saveReceiptSettings({
         width:parseInt(document.getElementById('s-rc-width').value)||80,
@@ -8596,6 +8823,13 @@ function bindAdminTab(){
       try{ const n=await DB.saveDeviceCooldown(
           document.getElementById('s-device-cooldown').value);
         toast('Cooldown saved 冷却时间已保存：'+n+' min 分钟'); drawAdmin(); }
+      catch(e){ toast(e.message); }
+    };
+    const idleSave=document.getElementById('s-device-idle-save');
+    if(idleSave) idleSave.onclick=async()=>{
+      try{ const n=await DB.saveDeviceIdle(
+          document.getElementById('s-device-idle').value);
+        toast('Idle expiry saved 闲置过期已保存：'+n+' min 分钟'); drawAdmin(); }
       catch(e){ toast(e.message); }
     };
     const staffPinBind=(btnId,inputId,role,label)=>{

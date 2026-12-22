@@ -5183,3 +5183,43 @@ end $$;
 grant execute on function
   public.place_order(text,numeric,jsonb,text,uuid,text)
   to anon, authenticated;
+
+-- Device idle expiry setting (2026-12-22):
+create or replace function public.merchant_save_device_idle(
+  p_merchant_token text, p_minutes int)
+returns int language plpgsql security definer set search_path = public as $$
+declare v_n int := case when p_minutes in (0,5,10,15,30)
+                         then p_minutes else 15 end;
+begin
+  if public.merchant_role(p_merchant_token) is distinct from 'admin' then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  insert into public.shop_settings(key, value)
+  values ('device_idle_minutes', jsonb_build_object('minutes', v_n))
+  on conflict (key) do update set value = excluded.value,
+    updated_at = now();
+  perform public.log_operation(p_merchant_token, 'device_idle',
+    jsonb_build_object('minutes', v_n));
+  return v_n;
+end $$;
+grant execute on function public.merchant_save_device_idle(text,int)
+  to anon, authenticated;
+create or replace function public.public_shop_settings()
+returns jsonb language sql security definer set search_path = public as $$
+  select jsonb_build_object(
+    'remark_presets',
+      (select value from public.shop_settings where key = 'remark_presets'),
+    'table_count',
+      (select value from public.shop_settings where key = 'table_count'),
+    'low_stock_threshold',
+      (select value from public.shop_settings
+       where key = 'low_stock_threshold'),
+    'device_cooldown_minutes',
+      (select value from public.shop_settings
+       where key = 'device_cooldown_minutes'),
+    'device_idle_minutes',
+      (select value from public.shop_settings
+       where key = 'device_idle_minutes'))
+$$;
+grant execute on function public.public_shop_settings()
+  to anon, authenticated;
