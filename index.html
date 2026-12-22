@@ -3186,6 +3186,13 @@ function currentSessionCustomerOrders(orders,session){
   });
 }
 function relevantCustomerOrders(orders,now,table,session){
+  const seen=new Set();
+  orders=(orders||[]).filter(o=>{
+    if(!o || o.id===undefined || o.id===null) return false;
+    const id=String(o.id);
+    if(seen.has(id)) return false;
+    seen.add(id); return true;
+  });
   const paidSeen=table!==undefined ? markPaidSeen(table,orders,now) : null;
   const priority={pending:0,cooking:1,done:2,paid:3};
   return currentSessionCustomerOrders(orders,session)
@@ -3789,8 +3796,7 @@ async function renderOrderStatus(orderId){
     let html = '';
     const STATUS_EN={pending:'Pending',cooking:'Cooking',served:'Cooking',done:'Done',cancelled:'Cancelled'};
     const STATUS_ICON={pending:'all',cooking:'grilled',served:'grilled',done:'snacks',cancelled:'plus'};
-    if(tracked.length>1 || (tracked.length===1 &&
-        String(tracked[0].id)!==String(o.id))){
+    if(tracked.length>1){
       html += '<div class="customer-order-switch" aria-label="Orders 订单">' +
         tracked.map(x=>{
           const state=customerOrderState(x);
@@ -3834,11 +3840,9 @@ async function renderOrderStatus(orderId){
         '</span><span>'+money(it.price*it.qty)+'</span></div>'+toppingsHTML(it,o.items)).join('') +
       '<div class="sum-row grand"><span>Total 合计</span><span>'+money(o.total)+'</span></div></div>';
     if(o.status==='cancelled'){
-      html += '<button class="big-btn" id="reorder">Reorder 再来一单</button>' +
-        '<button class="modify-order-btn" id="new-order">Order again 重新点餐</button>';
+      html += '<button class="big-btn" id="new-order">Order again 重新点餐</button>';
     }else{
-      html += '<button class="big-btn" id="add-more">+ Add 加菜</button>' +
-        '<button class="modify-order-btn" id="reorder">Reorder 再来一单</button>';
+      html += '<button class="big-btn" id="add-more">+ Add 加菜</button>';
       if(o.status==='pending'){
         html += '<button class="modify-order-btn" id="modify-order">Modify 修改</button>' +
           '<button class="cancel-order-btn" id="cancel-order">Cancel 取消</button>';
@@ -3862,8 +3866,6 @@ async function renderOrderStatus(orderId){
     if(newOrderBtn) newOrderBtn.onclick = ()=>{
       forgetCustomerOrder(o.table_no,o.id); goMenu();
     };
-    const reorderBtn=document.getElementById('reorder');
-    if(reorderBtn) reorderBtn.onclick=()=>refillCartFromOrder(o);
     const modifyBtn=document.getElementById('modify-order');
     if(modifyBtn) modifyBtn.onclick=()=>renderModifyOrder(o.id);
     const cancelBtn=document.getElementById('cancel-order');
