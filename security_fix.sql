@@ -2022,13 +2022,15 @@ begin
   if not found then return; end if;
   insert into public.table_session_revocations
     (table_no, token_hash, session_started_at, released_at)
-  select p_table_no,
-         encode(sha256(convert_to(t, 'UTF8')), 'hex'),
-         s.started_at, now()
-  from jsonb_array_elements_text(
-    jsonb_build_array(s.owner_token)
-    || coalesce(s.authorized_tokens, '[]'::jsonb)) t
-  where t is not null and length(t) >= 16
+  select distinct on (token_hash)
+         p_table_no, token_hash, s.started_at, now()
+  from (
+    select encode(sha256(convert_to(t, 'UTF8')), 'hex') as token_hash
+    from jsonb_array_elements_text(
+      jsonb_build_array(s.owner_token)
+      || coalesce(s.authorized_tokens, '[]'::jsonb)) t
+    where t is not null and length(t) >= 16
+  ) deduped
   on conflict (table_no, token_hash) do update set
     session_started_at = excluded.session_started_at,
     released_at = excluded.released_at;
@@ -3268,3 +3270,32 @@ revoke all on function public.merchant_list_reviews(text,integer)
   from public;
 grant execute on function public.merchant_list_reviews(text,integer)
   to anon, authenticated;
+
+-- Fix revoke_table_session_tokens ON CONFLICT duplicate (2026-12-22):
+-- owner_token also appears in authorized_tokens, so the same
+-- (table_no, token_hash) could be inserted twice in one statement and
+-- Postgres rejects ON CONFLICT DO UPDATE affecting a row twice.
+-- Dedupe by token_hash with DISTINCT ON before insert.
+create or replace function public.revoke_table_session_tokens(p_table_no text)
+returns void language plpgsql security definer set search_path = public as $$
+declare s public.table_sessions;
+begin
+  select * into s from public.table_sessions where table_no = p_table_no;
+  if not found then return; end if;
+  insert into public.table_session_revocations
+    (table_no, token_hash, session_started_at, released_at)
+  select distinct on (token_hash)
+         p_table_no, token_hash, s.started_at, now()
+  from (
+    select encode(sha256(convert_to(t, 'UTF8')), 'hex') as token_hash
+    from jsonb_array_elements_text(
+      jsonb_build_array(s.owner_token)
+      || coalesce(s.authorized_tokens, '[]'::jsonb)) t
+    where t is not null and length(t) >= 16
+  ) deduped
+  on conflict (table_no, token_hash) do update set
+    session_started_at = excluded.session_started_at,
+    released_at = excluded.released_at;
+end $$;
+revoke all on function public.revoke_table_session_tokens(text)
+  from public, anon, authenticated;
