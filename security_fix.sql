@@ -3299,3 +3299,23 @@ begin
 end $$;
 revoke all on function public.revoke_table_session_tokens(text)
   from public, anon, authenticated;
+
+-- Device management list (2026-12-22): blocked devices with reason.
+create or replace function public.merchant_list_blocked_devices(
+  p_merchant_token text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_out jsonb;
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'table_no', table_no, 'device_hash', device_hash,
+           'blocked_until', blocked_until, 'reason', reason,
+           'created_at', created_at) order by blocked_until), '[]'::jsonb)
+    into v_out
+  from public.blocked_devices where blocked_until > now();
+  return v_out;
+end $$;
+grant execute on function public.merchant_list_blocked_devices(text)
+  to anon, authenticated;

@@ -2502,10 +2502,11 @@ const DB = {
       const map=demoBlockedDevices(), out=[];
       Object.keys(map).forEach(table=>Object.keys(map[table]||{})
         .forEach(hash=>{ const until=demoDeviceBlockedUntil(table,hash);
-          if(until) out.push({table_no:table,device_hash:hash,blocked_until:until}); }));
+          if(until) out.push({table_no:table,device_hash:hash,blocked_until:until,reason:'paid_or_release'}); }));
       return out;
     }
-    const rpc=await merchantRpc('merchant_list_device_blocks',{});
+    let rpc=await merchantRpc('merchant_list_blocked_devices',{});
+    if(rpc.missing) rpc=await merchantRpc('merchant_list_device_blocks',{});
     if(!rpc.missing) return rpc.data||[];
     return [];
   },
@@ -6490,7 +6491,6 @@ function adminOrdersHTML(){
     ' · Oldest first 先到先做</h3>';
   html += adminTableOverviewHTML(open);
   html += adminIdleTableSessionsHTML(open);
-  html += adminDeviceBlocksHTML();
   const shownUnits=units.filter(unitMatchesFilter);
   html += shownUnits.length ? '<div class="board">'+shownUnits.map(unit=>
       unit.rounds.length>1 ? tableCardHTML(unit.rounds) : orderCardHTML(unit.rounds[0])
@@ -7276,15 +7276,18 @@ function adminSettingsHTML(){
     '<input id="s-low-stock" type="number" min="0" max="999" step="1" value="'+lowStockThreshold()+'"></div>' +
     '<p style="color:var(--mut);font-size:13px;line-height:1.6">Dishes at or below this show Low stock / Only X left. 库存≤此数显示库存低/只剩X份；0 份自动售罄。</p>' +
     '<button class="big-btn" id="s-low-stock-save">Save low-stock alert 保存低库存提醒</button>' +
+    '</div>' +
+    '<div class="card"><h3 style="margin-top:0">Device management 设备管理</h3>' +
     '<div class="field"><label>Device cooldown 设备冷却（付款/释放后同机不能开新桌）</label>' +
     '<select id="s-device-cooldown">' +
     [0,15,30,60].map(n=>'<option value="'+n+'"'+
       (deviceCooldownMinutes()===n?' selected':'')+'>'+
       (n===0?'Off 关闭（0 分钟）':n+' min '+n+' 分钟')+'</option>').join('') +
     '</select></div>' +
-    '<p style="color:var(--mut);font-size:13px;line-height:1.6">After paid/release, the same phone cannot start a new order at this table during cooldown. It may join if another device opens a new session, or merchant releases it in Orders. 付款/释放后同一台手机冷却期内不能在本桌开新单；下一桌他人开桌后可扫码加入，商家也可在订单页解除。</p>' +
-    '<button class="big-btn" id="s-device-cooldown-save">Save cooldown 保存冷却时间</button></div>' +
-    '<div class="card"><h3 style="margin-top:0">Whitelisted devices 设备白名单</h3>' +
+    '<p style="color:var(--mut);font-size:13px;line-height:1.6">After paid/release, the same phone cannot start a new order at this table during cooldown. It may join if another device opens a new session, or merchant releases it below. 付款/释放后同一台手机冷却期内不能在本桌开新单；下一桌他人开桌后可扫码加入，商家也可在下方解除。</p>' +
+    '<button class="big-btn" id="s-device-cooldown-save">Save cooldown 保存冷却时间</button>' +
+    '<h3>Blocked devices 被限制设备</h3><div id="blocked-list">Loading…</div>' +
+    '<h3>Whitelisted devices 设备白名单</h3>' +
     '<p style="color:var(--mut);font-size:13px;line-height:1.6">Whitelisted phones skip device cooldown. Add from an order card Whitelist button. 白名单手机免设备冷却；在订单卡点 Whitelist 添加。</p>' +
     '<div id="whitelist-list">Loading…</div></div>' +
     '<div class="card"><h3 style="margin-top:0">Receipt printing 小票打印</h3>' +
@@ -7675,6 +7678,27 @@ function bindAdminTab(){
             toast('Removed 已移除'); drawAdmin(); }
           catch(e){ toast(e.message); } });
     }).catch(()=>{ wlBox.innerHTML=''; });
+  }
+  const blBox=document.getElementById('blocked-list');
+  if(blBox){
+    const reasonText=r=>({'paid_or_release':'Paid / released 已付款/释放','merchant_cancel':'Merchant cancelled 商家取消'}[r]||r||'Cooldown 冷却');
+    DB.listDeviceBlocks().then(list=>{
+      if(!document.body.contains(blBox)) return;
+      const blocks=(list||[]).filter(b=>new Date(b.blocked_until).getTime()>Date.now());
+      blBox.innerHTML=blocks.length?blocks.map(b=>
+        '<div class="rank-row"><span><b>Table '+esc(b.table_no)+' · '+esc(b.table_no)+' 号桌</b> · '+
+        esc(String(b.device_hash||'').slice(0,8))+'<br><small>'+esc(reasonText(b.reason))+
+        ' · Until 至 '+esc(fmtTime(b.blocked_until))+'</small></span>'+
+        '<button type="button" class="mini-btn" data-release-device-block="'+esc(b.table_no)+
+        '" data-device-hash="'+esc(b.device_hash)+'">Release 解除</button></div>').join('')
+        :'<div class="empty">No blocked devices 暂无被限制设备</div>';
+      blBox.querySelectorAll('[data-release-device-block]').forEach(b=>b.onclick=async()=>{
+        if(!await confirmDialog('Release device? 解除设备限制？','Table '+b.dataset.releaseDeviceBlock+' · This device can order again.\n解除后这台手机可重新下单。','Release 解除',false)) return;
+        b.disabled=true;
+        try{ await DB.releaseDeviceBlock(b.dataset.releaseDeviceBlock,b.dataset.deviceHash);
+          toast('Device released 已解除'); drawAdmin(); }
+        catch(e){ toast(e.message); }});
+    }).catch(()=>{ blBox.innerHTML='<div class="empty">Failed to load 加载失败</div>'; });
   }
   main.querySelectorAll('[data-table-bill]').forEach(b=>b.onclick=()=>{
     annotateTableSessions(adminOrders);
