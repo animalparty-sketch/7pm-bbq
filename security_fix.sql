@@ -1104,3 +1104,799 @@ begin
 end $$;
 grant execute on function public.merchant_refresh_token(text)
   to anon, authenticated;
+
+-- Dashboard widget preferences (2026-12-22): merchant-chosen closing cards.
+create or replace function public.merchant_save_dashboard_settings(
+  p_merchant_token text, p_value jsonb)
+returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  insert into public.shop_settings(key, value)
+  values ('dashboard_widgets', coalesce(p_value, '{}'::jsonb))
+  on conflict (key) do update set value = excluded.value;
+  return coalesce(p_value, '{}'::jsonb);
+end $$;
+grant execute on function public.merchant_save_dashboard_settings(text,jsonb)
+  to anon, authenticated;
+
+-- Staff roles / operation log / combos / low-stock (2026-12-22).
+-- Roles: admin (all), cashier (orders/paid/cancel/modify/closing view),
+-- kitchen (order status only). Server-enforced via session role.
+alter table public.merchant_sessions
+  add column if not exists role text not null default 'admin';
+create table if not exists public.staff_auth (
+  role text primary key check (role in ('cashier','kitchen')),
+  pin_salt text not null, pin_hash text not null,
+  failed int not null default 0, locked_until timestamptz,
+  updated_at timestamptz not null default now());
+alter table public.staff_auth enable row level security;
+revoke all on public.staff_auth from anon, authenticated;
+create table if not exists public.operation_log (
+  id bigint generated always as identity primary key,
+  at timestamptz not null default now(),
+  role text not null default 'admin',
+  action text not null, detail jsonb not null default '{}'::jsonb);
+create index if not exists idx_operation_log_at
+  on public.operation_log (at desc);
+alter table public.operation_log enable row level security;
+revoke all on public.operation_log from anon, authenticated;
+alter table public.menu_items
+  add column if not exists combo_components jsonb not null default '[]'::jsonb;
+
+create or replace function public.merchant_role(p_token text)
+returns text language plpgsql security definer set search_path = public as $$
+declare v_role text;
+begin
+  if p_token is null or length(p_token) < 32 then return null; end if;
+  select role into v_role from public.merchant_sessions
+  where token_hash = encode(sha256(convert_to(p_token,'UTF8')),'hex')
+    and expires_at > now();
+  return v_role;
+end $$;
+revoke all on function public.merchant_role(text)
+  from public, anon, authenticated;
+create or replace function public.log_operation(
+  p_token text, p_action text, p_detail jsonb default '{}'::jsonb)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.operation_log(role,action,detail)
+  values (coalesce(public.merchant_role(p_token),'admin'),
+          p_action, coalesce(p_detail,'{}'::jsonb));
+end $$;
+revoke all on function public.log_operation(text,text,jsonb)
+  from public, anon, authenticated;
+create or replace function public.merchant_list_operation_log(
+  p_merchant_token text, p_limit int default 100)
+returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  if public.merchant_role(p_merchant_token) <> 'admin' then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  return coalesce((select jsonb_agg(to_jsonb(x) order by x.at desc)
+    from (select * from public.operation_log
+          order by at desc limit least(500,greatest(1,coalesce(p_limit,100)))) x),
+    '[]'::jsonb);
+end $$;
+grant execute on function public.merchant_list_operation_log(text,int)
+  to anon, authenticated;
+create or replace function public.merchant_set_staff_pin(
+  p_merchant_token text, p_role text, p_pin text)
+returns boolean language plpgsql security definer set search_path = public as $$
+declare v_salt text := replace(gen_random_uuid()::text,'-','');
+begin
+  if public.merchant_role(p_merchant_token) <> 'admin' then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  if p_role not in ('cashier','kitchen') then return false; end if;
+  if coalesce(p_pin,'') = '' then
+    delete from public.staff_auth where role = p_role;
+    delete from public.merchant_sessions where role = p_role;
+  else
+    if p_pin !~ '^\d{4,8}$' then return false; end if;
+    insert into public.staff_auth(role,pin_salt,pin_hash,failed,locked_until)
+    values (p_role,v_salt,public.merchant_pin_digest(v_salt,p_pin),0,null)
+    on conflict (role) do update set pin_salt=excluded.pin_salt,
+      pin_hash=excluded.pin_hash, failed=0, locked_until=null,
+      updated_at=now();
+    delete from public.merchant_sessions where role = p_role;
+  end if;
+  perform public.log_operation(p_merchant_token,'set_staff_pin',
+    jsonb_build_object('role',p_role));
+  return true;
+end $$;
+grant execute on function public.merchant_set_staff_pin(text,text,text)
+  to anon, authenticated;
+create or replace function public.merchant_save_low_stock_threshold(
+  p_merchant_token text, p_threshold int)
+returns int language plpgsql security definer set search_path = public as $$
+declare v_n int := least(999,greatest(0,coalesce(p_threshold,5)));
+begin
+  if public.merchant_role(p_merchant_token) <> 'admin' then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  insert into public.shop_settings(key,value)
+  values ('low_stock_threshold', jsonb_build_object('threshold',v_n))
+  on conflict (key) do update set value=excluded.value, updated_at=now();
+  perform public.log_operation(p_merchant_token,'low_stock_threshold',
+    jsonb_build_object('threshold',v_n));
+  return v_n;
+end $$;
+grant execute on function public.merchant_save_low_stock_threshold(text,int)
+  to anon, authenticated;
+
+
+create or replace function public.public_shop_settings()
+returns jsonb language sql security definer set search_path = public as $$
+  select jsonb_build_object(
+    'remark_presets',
+      (select value from public.shop_settings where key = 'remark_presets'),
+    'table_count',
+      (select value from public.shop_settings where key = 'table_count'),
+    'low_stock_threshold',
+      (select value from public.shop_settings
+       where key = 'low_stock_threshold'))
+$$;
+grant execute on function public.public_shop_settings()
+  to anon, authenticated;
+
+-- Login tries admin PIN, then cashier, then kitchen; session carries role.
+create or replace function public.merchant_login(p_pin text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare a public.merchant_auth; s public.staff_auth;
+  v_token text; v_role text;
+begin
+  select * into a from public.merchant_auth where id = true for update;
+  if found and (a.locked_until is null or a.locked_until <= now())
+     and public.merchant_pin_digest(a.pin_salt, coalesce(p_pin,'')) = a.pin_hash then
+    update public.merchant_auth set failed = 0, locked_until = null,
+      updated_at = now() where id = true;
+    v_role := 'admin';
+  else
+    for s in select * from public.staff_auth
+             where locked_until is null or locked_until <= now()
+             order by role loop
+      if public.merchant_pin_digest(s.pin_salt, coalesce(p_pin,'')) = s.pin_hash then
+        update public.staff_auth set failed = 0, locked_until = null,
+          updated_at = now() where role = s.role;
+        v_role := s.role; exit;
+      end if;
+    end loop;
+    if v_role is null then
+      if not found then
+        return jsonb_build_object('ok',false,'configured',false,
+          'not_configured',true);
+      end if;
+      if a.locked_until is not null and a.locked_until > now() then
+        return jsonb_build_object('ok',false,'configured',true,'locked',true);
+      end if;
+      update public.merchant_auth
+      set failed = failed + 1,
+          locked_until = case when failed + 1 >= 5
+                              then now() + interval '5 minutes' else null end,
+          updated_at = now()
+      where id = true;
+      return jsonb_build_object('ok',false,'configured',true);
+    end if;
+  end if;
+  v_token := replace(gen_random_uuid()::text,'-','')
+             || replace(gen_random_uuid()::text,'-','');
+  insert into public.merchant_sessions(token_hash, expires_at, role)
+  values (encode(sha256(convert_to(v_token,'UTF8')),'hex'),
+          now() + interval '7 days', v_role);
+  perform public.log_operation(v_token,'login',
+    jsonb_build_object('role',v_role));
+  return jsonb_build_object('ok',true,'configured',true,'token',v_token,
+    'role',v_role,'expires_at',now() + interval '7 days');
+end $$;
+grant execute on function public.merchant_login(text) to anon, authenticated;
+
+-- Combo stock: expand set items to component requirements.
+create or replace function public.stock_requirements(p_items jsonb)
+returns table(menu_item_id uuid, qty int)
+language sql stable security definer set search_path = public as $$
+  select mid, sum(q)::int from (
+    select (e->>'menu_item_id')::uuid as mid, (e->>'qty')::int as q
+    from jsonb_array_elements(coalesce(p_items,'[]'::jsonb)) e
+    join public.menu_items m on m.id = (e->>'menu_item_id')::uuid
+    where coalesce(jsonb_array_length(m.combo_components),0) = 0
+    union all
+    select (c->>'menu_item_id')::uuid,
+           (e->>'qty')::int * (c->>'qty')::int
+    from jsonb_array_elements(coalesce(p_items,'[]'::jsonb)) e
+    join public.menu_items m on m.id = (e->>'menu_item_id')::uuid
+    cross join lateral jsonb_array_elements(m.combo_components) c
+  ) x group by mid
+$$;
+revoke all on function public.stock_requirements(jsonb)
+  from public, anon, authenticated;
+create or replace function public.order_stock_requirements(p_order_id uuid)
+returns table(menu_item_id uuid, qty int)
+language sql stable security definer set search_path = public as $$
+  select * from public.stock_requirements(coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'menu_item_id',menu_item_id,'qty',qty))
+    from public.order_items
+    where order_id = p_order_id and menu_item_id is not null),
+    '[]'::jsonb))
+$$;
+revoke all on function public.order_stock_requirements(uuid)
+  from public, anon, authenticated;
+
+create or replace function public.place_order(
+  p_table_no text, p_total numeric, p_items jsonb, p_session_token text,
+  p_order_id uuid default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare r record; m public.menu_items; v_order public.orders;
+  s public.table_sessions; v_items jsonb; v_total numeric;
+begin
+  if p_table_no is null or p_table_no !~ '^[1-9][0-9]*$'
+     or p_table_no::int > least(50,greatest(1,coalesce(
+          (select (value->>'count')::int from public.shop_settings
+           where key = 'table_count'),14)))
+     or p_session_token is null or length(p_session_token) < 16 then
+    raise exception 'TABLE_IN_USE';
+  end if;
+  perform pg_advisory_xact_lock(hashtext('table-session:' || p_table_no));
+  if p_order_id is not null then
+    select * into v_order from public.orders where id = p_order_id for update;
+    if found then
+      if v_order.session_token is distinct from p_session_token then
+        raise exception 'TABLE_IN_USE';
+      end if;
+      return to_jsonb(v_order) - 'session_token';
+    end if;
+  end if;
+  if public.table_session_is_active(p_table_no) then
+    select * into s from public.table_sessions
+    where table_no = p_table_no for update;
+    if s.owner_token = p_session_token
+       or coalesce(s.authorized_tokens,'[]'::jsonb)
+          @> jsonb_build_array(p_session_token) then
+      update public.table_sessions set last_order_at = now(),
+        expires_at = now() + interval '6 hours' where table_no = p_table_no;
+    elsif s.join_window_until is not null and s.join_window_until > now() then
+      update public.table_sessions
+      set authorized_tokens = coalesce(authorized_tokens,'[]'::jsonb)
+                              || jsonb_build_array(p_session_token),
+          last_order_at = now(), expires_at = now() + interval '6 hours'
+      where table_no = p_table_no;
+    else
+      raise exception 'TABLE_IN_USE';
+    end if;
+  else
+    insert into public.table_sessions
+      (table_no,owner_token,authorized_tokens,join_window_until,
+       started_at,last_order_at,expires_at,released_at)
+    values (p_table_no,p_session_token,jsonb_build_array(p_session_token),
+            now() + interval '5 minutes',now(),now(),
+            now() + interval '6 hours',null)
+    on conflict (table_no) do update set
+      owner_token = excluded.owner_token,
+      authorized_tokens = excluded.authorized_tokens,
+      join_window_until = excluded.join_window_until,
+      started_at = excluded.started_at,
+      last_order_at = excluded.last_order_at,
+      expires_at = excluded.expires_at, released_at = null;
+  end if;
+  v_items := public.priced_order_items(p_items, true);
+  if exists (select 1 from jsonb_array_elements(v_items) e
+             join public.menu_items m
+               on m.id = (e->>'menu_item_id')::uuid
+             where not m.available) then
+    raise exception 'SOLD_OUT:Set|套餐';
+  end if;
+  v_total := public.priced_items_total(v_items);
+  for r in
+    select menu_item_id as mid, qty
+    from public.stock_requirements(v_items) order by 1
+  loop
+    select * into m from public.menu_items where id = r.mid for update;
+    if not m.available or (m.stock is not null and m.stock < r.qty) then
+      raise exception 'SOLD_OUT:%|%', coalesce(nullif(m.name_en,''),m.name), m.name;
+    end if;
+    if m.stock is not null then
+      update public.menu_items set stock = stock - r.qty where id = m.id;
+    end if;
+  end loop;
+  insert into public.orders(id,table_no,total,status,session_token,device_hash)
+  values (coalesce(p_order_id,gen_random_uuid()),p_table_no,v_total,
+          'pending',p_session_token,
+          left(encode(sha256(convert_to(p_session_token,'UTF8')),'hex'),16))
+  returning * into v_order;
+  insert into public.order_items
+    (order_id,menu_item_id,name,name_en,price,qty,remark,toppings)
+  select v_order.id,(e->>'menu_item_id')::uuid,e->>'name',
+         coalesce(e->>'name_en',''),(e->>'price')::numeric,
+         (e->>'qty')::int,coalesce(e->>'remark',''),
+         coalesce(e->'toppings','[]'::jsonb)
+  from jsonb_array_elements(v_items) e;
+  return to_jsonb(v_order) - 'session_token';
+end $$;;
+grant execute on function public.place_order(text,numeric,jsonb,text,uuid)
+  to anon, authenticated;
+create or replace function public.apply_order_modify(
+  p_order_id uuid, p_items jsonb)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_order public.orders; r record; v_item public.menu_items;
+  v_old_qty int; v_items jsonb; v_total numeric;
+begin
+  v_items := public.priced_order_items(p_items, false);
+  v_total := public.priced_items_total(v_items);
+  for r in
+    select menu_item_id as mid, qty
+    from public.stock_requirements(v_items) order by 1
+  loop
+    select * into v_item from public.menu_items where id = r.mid for update;
+    select coalesce(qty,0) into v_old_qty
+    from public.order_stock_requirements(p_order_id)
+    where menu_item_id = r.mid;
+    v_old_qty := coalesce(v_old_qty,0);
+    if (not v_item.available and r.qty > v_old_qty)
+       or (v_item.stock is not null and r.qty > v_item.stock + v_old_qty) then
+      raise exception 'SOLD_OUT:%|%',
+        coalesce(nullif(v_item.name_en,''),v_item.name), v_item.name;
+    end if;
+  end loop;
+  update public.menu_items mi set stock = mi.stock + agg.qty
+  from public.order_stock_requirements(p_order_id) agg
+  where mi.id = agg.menu_item_id and mi.stock is not null;
+  update public.menu_items mi set stock = mi.stock - agg.qty
+  from public.stock_requirements(v_items) agg
+  where mi.id = agg.menu_item_id and mi.stock is not null;
+  delete from public.order_items where order_id = p_order_id;
+  insert into public.order_items
+    (order_id,menu_item_id,name,name_en,price,qty,remark,toppings)
+  select p_order_id,(e->>'menu_item_id')::uuid,e->>'name',
+         coalesce(e->>'name_en',''),(e->>'price')::numeric,
+         (e->>'qty')::int,coalesce(e->>'remark',''),
+         coalesce(e->'toppings','[]'::jsonb)
+  from jsonb_array_elements(v_items) e;
+  update public.orders set total = v_total, modified_at = now(),
+    updated_at = now()
+  where id = p_order_id returning * into v_order;
+  return to_jsonb(v_order) - 'session_token';
+end $$;;
+revoke all on function public.apply_order_modify(uuid,jsonb)
+  from public, anon, authenticated;
+create or replace function public.cancel_order(
+  p_order_id uuid, p_from_customer boolean default false,
+  p_session_token text default null)
+returns boolean language plpgsql security definer set search_path = public as $$
+declare v_id uuid;
+begin
+  if not coalesce(p_from_customer,false) then return false; end if;
+  update public.orders set status = 'cancelled', updated_at = now()
+  where id = p_order_id and status = 'pending'
+    and session_token is not null and session_token = p_session_token
+  returning id into v_id;
+  if v_id is null then return false; end if;
+  update public.menu_items mi set stock = mi.stock + agg.qty
+  from public.order_stock_requirements(p_order_id) agg
+  where mi.id = agg.menu_item_id and mi.stock is not null;
+  return true;
+end $$;;
+grant execute on function public.cancel_order(uuid,boolean,text)
+  to anon, authenticated;
+create or replace function public.merchant_cancel_order(
+  p_merchant_token text, p_order_id uuid)
+returns boolean language plpgsql security definer set search_path = public as $$
+declare v_id uuid;
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  if public.merchant_role(p_merchant_token) not in ('admin','cashier') then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  perform public.log_operation(p_merchant_token,'merchant_cancel_order',jsonb_build_object('order_id',p_order_id));
+  update public.orders set status='cancelled', updated_at=now()
+  where id=p_order_id and status in ('pending','cooking','served')
+  returning id into v_id;
+  if v_id is null then return false; end if;
+  update public.menu_items mi set stock = mi.stock + agg.qty
+  from public.order_stock_requirements(p_order_id) agg
+  where mi.id=agg.menu_item_id and mi.stock is not null;
+  return true;
+end $$;;
+create or replace function public.merchant_undo_order_status(
+  p_merchant_token text, p_order_id uuid,
+  p_expected_status text, p_restore_status text)
+returns boolean language plpgsql security definer set search_path = public as $$
+declare v_cur text; r record; m public.menu_items;
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  if public.merchant_role(p_merchant_token) not in ('admin','cashier') then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  perform public.log_operation(p_merchant_token,'merchant_undo_order_status',jsonb_build_object('order_id',p_order_id));
+  if not ((p_expected_status='cooking' and p_restore_status='pending')
+       or (p_expected_status='done' and p_restore_status in ('cooking','served'))
+       or (p_expected_status='cancelled'
+           and p_restore_status in ('pending','cooking','served'))) then
+    return false;
+  end if;
+  select status into v_cur from public.orders where id=p_order_id for update;
+  if v_cur is distinct from p_expected_status then return false; end if;
+  if p_expected_status='cancelled' then
+    for r in select menu_item_id,qty
+             from public.order_stock_requirements(p_order_id) loop
+      select * into m from public.menu_items where id=r.menu_item_id for update;
+      if m.stock is not null and m.stock < r.qty then return false; end if;
+    end loop;
+    update public.menu_items mi set stock=mi.stock-agg.qty
+    from public.order_stock_requirements(p_order_id) agg
+    where mi.id=agg.menu_item_id and mi.stock is not null;
+  end if;
+  update public.orders set status=p_restore_status, updated_at=now(),
+    accepted_at=case when p_restore_status='pending' then null
+                     else accepted_at end
+  where id=p_order_id;
+  return true;
+end $$;;
+create or replace function public.merchant_adjust_stock(
+  p_merchant_token text, p_id uuid, p_delta int)
+returns int language plpgsql security definer set search_path = public as $$
+declare v_stock int;
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  if public.merchant_role(p_merchant_token) <> 'admin' then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  perform public.log_operation(p_merchant_token,'merchant_adjust_stock',jsonb_build_object('id',p_id));
+  update public.menu_items
+  set stock=case when stock is null then null
+                 else greatest(0,stock+coalesce(p_delta,0)) end,
+      updated_at=now()
+  where id=p_id returning stock into v_stock;
+  return v_stock;
+end $$;;
+create or replace function public.merchant_restock_all(
+  p_merchant_token text, p_qty int)
+returns int language plpgsql security definer set search_path = public as $$
+declare v_n int;
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  if public.merchant_role(p_merchant_token) <> 'admin' then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  perform public.log_operation(p_merchant_token,'merchant_restock_all','{}'::jsonb);
+  update public.menu_items set stock=greatest(0,coalesce(p_qty,0)),
+    updated_at=now()
+  where stock is not null or default_stock is not null;
+  get diagnostics v_n=row_count; return v_n;
+end $$;;
+create or replace function public.merchant_reset_daily_stock(
+  p_merchant_token text)
+returns int language plpgsql security definer set search_path = public as $$
+declare v_n int;
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  if public.merchant_role(p_merchant_token) <> 'admin' then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  perform public.log_operation(p_merchant_token,'merchant_reset_daily_stock','{}'::jsonb);
+  update public.menu_items set stock=default_stock, updated_at=now()
+  where default_stock is not null;
+  get diagnostics v_n=row_count; return v_n;
+end $$;;
+create or replace function public.merchant_upsert_menu_item(
+  p_merchant_token text, p_item jsonb)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_row public.menu_items; v_price numeric;
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  if public.merchant_role(p_merchant_token) <> 'admin' then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  perform public.log_operation(p_merchant_token,'merchant_upsert_menu_item','{}'::jsonb);
+  v_price := round(coalesce((p_item->>'price')::numeric,-1),2);
+  if coalesce(btrim(p_item->>'name'),'')='' or v_price<0 or v_price>10000 then
+    raise exception 'INVALID_MENU_ITEM';
+  end if;
+  insert into public.menu_items
+    (id,name,name_en,price,category,category_en,category_emoji,emoji,
+     image_url,description,sort_order,stock,default_stock,available,toppings,combo_components)
+  values (
+    coalesce(nullif(p_item->>'id','')::uuid,gen_random_uuid()),
+    left(p_item->>'name',120),left(coalesce(p_item->>'name_en',''),120),
+    v_price,left(coalesce(nullif(p_item->>'category',''),'主食'),60),
+    left(coalesce(p_item->>'category_en',''),60),
+    left(coalesce(p_item->>'category_emoji',''),40),
+    left(coalesce(p_item->>'emoji',''),20),
+    left(coalesce(p_item->>'image_url',''),2000),
+    left(coalesce(p_item->>'description',''),500),
+    coalesce((p_item->>'sort_order')::int,0),
+    case when p_item->'stock' is null or p_item->'stock'='null'::jsonb
+         then null else greatest(0,(p_item->>'stock')::int) end,
+    case when p_item->'default_stock' is null
+              or p_item->'default_stock'='null'::jsonb
+         then null else greatest(0,(p_item->>'default_stock')::int) end,
+    coalesce((p_item->>'available')::boolean,true),
+    coalesce(p_item->'toppings','[]'::jsonb),
+    coalesce(p_item->'combo_components','[]'::jsonb))
+  on conflict (id) do update set
+    name=excluded.name,name_en=excluded.name_en,price=excluded.price,
+    category=excluded.category,category_en=excluded.category_en,
+    category_emoji=excluded.category_emoji,emoji=excluded.emoji,
+    image_url=excluded.image_url,description=excluded.description,
+    sort_order=excluded.sort_order,stock=excluded.stock,
+    default_stock=excluded.default_stock,available=excluded.available,
+    toppings=excluded.toppings,
+    combo_components=excluded.combo_components,updated_at=now()
+  returning * into v_row;
+  return to_jsonb(v_row);
+end $$;;
+create or replace function public.merchant_delete_menu_item(
+  p_merchant_token text, p_id uuid)
+returns boolean language plpgsql security definer set search_path = public as $$
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  if public.merchant_role(p_merchant_token) <> 'admin' then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  perform public.log_operation(p_merchant_token,'merchant_delete_menu_item',jsonb_build_object('id',p_id));
+  delete from public.menu_items where id=p_id;
+  return found;
+end $$;;
+create or replace function public.merchant_save_closing(
+  p_merchant_token text, p_business_date date, p_totals jsonb)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_row public.daily_closings;
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  if public.merchant_role(p_merchant_token) <> 'admin' then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  perform public.log_operation(p_merchant_token,'merchant_save_closing','{}'::jsonb);
+  insert into public.daily_closings(business_date,totals)
+  values (p_business_date,coalesce(p_totals,'{}'::jsonb))
+  on conflict (business_date) do update set totals=excluded.totals,
+    updated_at=now()
+  returning * into v_row;
+  return to_jsonb(v_row);
+end $$;;
+create or replace function public.merchant_save_remark_settings(
+  p_merchant_token text, p_value jsonb)
+returns boolean language plpgsql security definer set search_path = public as $$
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  if public.merchant_role(p_merchant_token) <> 'admin' then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  perform public.log_operation(p_merchant_token,'merchant_save_remark_settings','{}'::jsonb);
+  insert into public.shop_settings(key,value)
+  values ('remark_presets',coalesce(p_value,'{}'::jsonb))
+  on conflict (key) do update set value=excluded.value,updated_at=now();
+  return true;
+end $$;;
+create or replace function public.merchant_restore_backup(
+  p_merchant_token text, p_backup jsonb)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_menu int:=0; v_orders int:=0; v_closings int:=0;
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  if public.merchant_role(p_merchant_token) <> 'admin' then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  perform public.log_operation(p_merchant_token,'merchant_restore_backup','{}'::jsonb);
+  if coalesce(p_backup->>'app','') <> '7pm-bbq' then
+    raise exception 'INVALID_BACKUP';
+  end if;
+  insert into public.menu_items
+    (id,name,name_en,price,category,category_en,category_emoji,emoji,
+     image_url,description,sort_order,stock,default_stock,available,toppings)
+  select (e->>'id')::uuid,e->>'name',coalesce(e->>'name_en',''),
+    round((e->>'price')::numeric,2),coalesce(e->>'category','主食'),
+    coalesce(e->>'category_en',''),coalesce(e->>'category_emoji',''),
+    coalesce(e->>'emoji',''),coalesce(e->>'image_url',''),
+    coalesce(e->>'description',''),coalesce((e->>'sort_order')::int,0),
+    case when e->'stock'='null'::jsonb then null else (e->>'stock')::int end,
+    case when e->'default_stock'='null'::jsonb then null
+         else (e->>'default_stock')::int end,
+    coalesce((e->>'available')::boolean,true),
+    coalesce(e->'toppings','[]'::jsonb)
+  from jsonb_array_elements(coalesce(p_backup->'menu_items','[]'::jsonb)) e
+  where (e->>'id') ~ '^[0-9a-fA-F-]{36}$'
+  on conflict (id) do update set name=excluded.name,
+    name_en=excluded.name_en,price=excluded.price,category=excluded.category,
+    category_en=excluded.category_en,category_emoji=excluded.category_emoji,
+    emoji=excluded.emoji,image_url=excluded.image_url,
+    description=excluded.description,sort_order=excluded.sort_order,
+    stock=excluded.stock,default_stock=excluded.default_stock,
+    available=excluded.available,toppings=excluded.toppings,updated_at=now();
+  get diagnostics v_menu=row_count;
+  insert into public.orders
+    (id,table_no,total,status,paid,paid_method,modified_at,created_at)
+  select (e->>'id')::uuid,e->>'table_no',
+    round(coalesce((e->>'total')::numeric,0),2),
+    coalesce(nullif(e->>'status',''),'pending'),
+    coalesce((e->>'paid')::boolean,false),
+    coalesce(e->>'paid_method',''),
+    nullif(e->>'modified_at','')::timestamptz,
+    coalesce(nullif(e->>'created_at','')::timestamptz,now())
+  from jsonb_array_elements(coalesce(p_backup->'orders','[]'::jsonb)) e
+  where (e->>'id') ~ '^[0-9a-fA-F-]{36}$'
+  on conflict (id) do update set table_no=excluded.table_no,
+    total=excluded.total,status=excluded.status,paid=excluded.paid,
+    paid_method=excluded.paid_method,modified_at=excluded.modified_at,
+    updated_at=now();
+  get diagnostics v_orders=row_count;
+  insert into public.order_items
+    (id,order_id,menu_item_id,name,name_en,price,qty,remark,toppings)
+  select coalesce(nullif(e->>'id','')::uuid,gen_random_uuid()),
+    (e->>'order_id')::uuid,
+    case when (e->>'menu_item_id') ~ '^[0-9a-fA-F-]{36}$'
+         then (e->>'menu_item_id')::uuid else null end,
+    e->>'name',coalesce(e->>'name_en',''),
+    round(coalesce((e->>'price')::numeric,0),2),
+    coalesce((e->>'qty')::int,0),coalesce(e->>'remark',''),
+    coalesce(e->'toppings','[]'::jsonb)
+  from jsonb_array_elements(coalesce(p_backup->'order_items','[]'::jsonb)) e
+  where (e->>'order_id') ~ '^[0-9a-fA-F-]{36}$'
+  on conflict (id) do update set order_id=excluded.order_id,
+    menu_item_id=excluded.menu_item_id,name=excluded.name,
+    name_en=excluded.name_en,price=excluded.price,qty=excluded.qty,
+    remark=excluded.remark,toppings=excluded.toppings;
+  insert into public.daily_closings(business_date,totals)
+  select (e->>'business_date')::date,coalesce(e->'totals','{}'::jsonb)
+  from jsonb_array_elements(coalesce(p_backup->'daily_closings','[]'::jsonb)) e
+  where coalesce(e->>'business_date','') <> ''
+  on conflict (business_date) do update set totals=excluded.totals,
+    updated_at=now();
+  get diagnostics v_closings=row_count;
+  if p_backup#>'{settings,remark}' is not null then
+    insert into public.shop_settings(key,value)
+    values ('remark_presets',p_backup#>'{settings,remark}')
+    on conflict (key) do update set value=excluded.value,updated_at=now();
+  end if;
+  return jsonb_build_object('menu',v_menu,'orders',v_orders,
+                            'closings',v_closings);
+end $$;;
+create or replace function public.merchant_save_table_count(
+  p_merchant_token text, p_count int)
+returns int language plpgsql security definer set search_path = public as $$
+declare v_count int := least(50,greatest(1,coalesce(p_count,14)));
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  if public.merchant_role(p_merchant_token) <> 'admin' then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  perform public.log_operation(p_merchant_token,'merchant_save_table_count','{}'::jsonb);
+  insert into public.shop_settings(key,value)
+  values ('table_count',jsonb_build_object('count',v_count))
+  on conflict (key) do update set value=excluded.value,updated_at=now();
+  return v_count;
+end $$;;
+create or replace function public.merchant_save_dashboard_settings(
+  p_merchant_token text, p_value jsonb)
+returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  if public.merchant_role(p_merchant_token) <> 'admin' then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  perform public.log_operation(p_merchant_token,'merchant_save_dashboard_settings','{}'::jsonb);
+  insert into public.shop_settings(key, value)
+  values ('dashboard_widgets', coalesce(p_value, '{}'::jsonb))
+  on conflict (key) do update set value = excluded.value;
+  return coalesce(p_value, '{}'::jsonb);
+end $$;;
+create or replace function public.merchant_change_pin(
+  p_merchant_token text, p_new_pin text)
+returns boolean language plpgsql security definer set search_path = public as $$
+declare v_salt text := replace(gen_random_uuid()::text,'-','');
+begin
+  if not public.verify_merchant(p_merchant_token) then return false; end if;
+  if public.merchant_role(p_merchant_token) <> 'admin' then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  perform public.log_operation(p_merchant_token,'merchant_change_pin','{}'::jsonb);
+  if p_new_pin !~ '^\d{4,8}$' then return false; end if;
+  insert into public.merchant_auth(id,pin_salt,pin_hash,failed,locked_until)
+  values (true,v_salt,public.merchant_pin_digest(v_salt,p_new_pin),0,null)
+  on conflict (id) do update set pin_salt=excluded.pin_salt,
+    pin_hash=excluded.pin_hash, failed=0, locked_until=null, updated_at=now();
+  delete from public.merchant_sessions
+  where token_hash <> encode(sha256(convert_to(p_merchant_token,'UTF8')),'hex');
+  return true;
+end $$;;
+create or replace function public.merchant_set_paid(
+  p_merchant_token text, p_order_id uuid, p_paid boolean,
+  p_expected_paid boolean default null)
+returns boolean language plpgsql security definer set search_path = public as $$
+declare v_id uuid;
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  if public.merchant_role(p_merchant_token) not in ('admin','cashier') then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  perform public.log_operation(p_merchant_token,'merchant_set_paid',jsonb_build_object('order_id',p_order_id));
+  update public.orders
+  set paid=p_paid, paid_method=case when p_paid then 'cash' else '' end,
+      updated_at=now()
+  where id=p_order_id and status='done'
+    and (p_expected_paid is null
+         or coalesce(paid,false)=p_expected_paid)
+  returning id into v_id;
+  return v_id is not null;
+end $$;;
+create or replace function public.merchant_modify_order_v2(
+  p_merchant_token text, p_order_id uuid, p_items jsonb, p_total numeric)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_order public.orders;
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  if public.merchant_role(p_merchant_token) not in ('admin','cashier') then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  perform public.log_operation(p_merchant_token,'merchant_modify_order_v2',jsonb_build_object('order_id',p_order_id));
+  select * into v_order from public.orders where id=p_order_id for update;
+  if not found or v_order.status not in ('pending','cooking')
+     or coalesce(v_order.paid,false) then return null; end if;
+  return public.apply_order_modify(p_order_id,p_items);
+end $$;;
+create or replace function public.merchant_release_table_session(
+  p_merchant_token text, p_table_no text)
+returns boolean language plpgsql security definer set search_path = public as $$
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  if public.merchant_role(p_merchant_token) not in ('admin','cashier') then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  perform public.log_operation(p_merchant_token,'merchant_release_table_session','{}'::jsonb);
+  perform pg_advisory_xact_lock(hashtext('table-session:'||coalesce(p_table_no,'')));
+  update public.table_sessions set released_at=now()
+  where table_no=p_table_no and released_at is null;
+  return found;
+end $$;;
+create or replace function public.merchant_set_order_status(
+  p_merchant_token text, p_order_id uuid, p_status text)
+returns boolean language plpgsql security definer set search_path = public as $$
+declare v_cur text;
+begin
+  if not public.verify_merchant(p_merchant_token) then
+    raise exception 'MERCHANT_AUTH';
+  end if;
+  perform public.log_operation(p_merchant_token,'merchant_set_order_status',jsonb_build_object('order_id',p_order_id,'status',p_status));
+  select status into v_cur from public.orders where id=p_order_id for update;
+  if not found then return false; end if;
+  if not ((v_cur='pending' and p_status='cooking')
+       or (v_cur in ('cooking','served') and p_status='done')) then
+    return false;
+  end if;
+  update public.orders set status=p_status, updated_at=now(),
+    accepted_at=case when p_status='cooking' and accepted_at is null
+                     then now() else accepted_at end
+  where id=p_order_id;
+  return true;
+end $$;;

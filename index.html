@@ -688,6 +688,31 @@ letter-spacing:9px;padding:14px;border:1.5px solid #d8c9ab;border-radius:13px;ba
 .pay-btn{padding:8px 14px;border-radius:999px;border:1px solid #d8c9ab;background:transparent;font-weight:650;font-size:13.5px;color:var(--ink)}
 .pay-btn.on{background:#1d1712;color:#e8d9b8;border-color:#1d1712}
 .pay-btn:disabled{opacity:.45}
+/* ---------- closing dashboard 结账仪表盘 ---------- */
+.dash-bar{display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin:16px 0 4px}
+.dash-range{display:inline-flex;background:#efe6d4;border:1px solid var(--line);border-radius:999px;padding:3px}
+.dash-range button{border:0;background:transparent;padding:9px 18px;border-radius:999px;font-weight:700;font-size:14px;color:var(--mut);cursor:pointer}
+.dash-range button.on{background:#1d1712;color:#e8d9b8}
+.dash-range-label{color:var(--mut);font-size:13px;font-weight:650}
+.dash-custom{margin-left:auto}
+.dash-panel{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:16px 18px;margin:12px 0}
+.dash-panel h4{margin:0 0 4px;font-size:16px}
+.dash-panel .hint{color:var(--mut);font-size:12.5px;margin:0 0 10px}
+.dash-toggles{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:6px 18px}
+.dash-toggle{display:flex;align-items:center;gap:10px;padding:8px 2px;font-size:14.5px;font-weight:600;cursor:pointer}
+.dash-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin-top:14px}
+.dash-grid .card{margin:0}
+.dash-grid .card h3{margin-top:0}
+.dash-kpis{margin-bottom:0}
+.bar-row{display:grid;grid-template-columns:86px 1fr 92px;gap:10px;align-items:center;padding:6px 0;font-size:13.5px}
+.bar-row .bl{color:var(--mut);font-weight:650;white-space:nowrap}
+.bar-row .bv{text-align:right;font-weight:700;white-space:nowrap}
+.bar-track{height:12px;background:#efe6d4;border-radius:999px;overflow:hidden}
+.bar-fill{height:100%;background:linear-gradient(90deg,#9a7a3f,var(--gold));border-radius:999px;min-width:2px}
+.dash-empty{color:var(--mut);font-size:14px;padding:8px 0}
+.combo-note{color:var(--mut);font-size:12.5px;margin-top:2px}
+.dash-note{color:var(--mut);font-size:12.5px;margin:4px 0 8px}
+@media(max-width:640px){.dash-grid{grid-template-columns:1fr}.dash-custom{margin-left:0}}
 
 
 /* ===== Customer simple 顾客页简化：少字、大图、大按钮 ===== */
@@ -1530,12 +1555,12 @@ function stockOf(m){ if(!m || m.stock===null || m.stock===undefined || m.stock==
   const n=parseInt(m.stock); return isNaN(n)?null:Math.max(0,n); }
 function defaultStockOf(m){ if(!m || m.default_stock===null || m.default_stock===undefined || m.default_stock==='') return null;
   const n=parseInt(m.default_stock); return isNaN(n)?null:Math.max(0,n); }
-function isSoldOut(m){ const st=stockOf(m); return !m.available || st===0; }
+function isSoldOut(m){ return !m.available || effectiveStock(m,menuCacheAll())===0; }
 function stockBadgeHTML(m){
-  const st=stockOf(m);
+  const st=effectiveStock(m,menuCacheAll());
   if(st===null) return '<span class="stock-badge unlimited">Unlimited 不限量</span>';
   if(st===0) return '<span class="stock-badge out">Sold out 售罄 · 0</span>';
-  if(st<=LOW_STOCK) return '<span class="stock-badge low">Low stock 库存低 · '+st+'</span>';
+  if(st<=lowStockThreshold()) return '<span class="stock-badge low">Low stock 库存低 · '+st+'</span>';
   return '<span class="stock-badge ok">In stock 充足 · '+st+'</span>';
 }
 function parseStockInput(v){ v=String(v==null?'':v).trim();
@@ -1546,6 +1571,140 @@ function remarkHTML(r){
     return bits.map(b=>{const en=remarkEnOf(b);return en&&en!==b?esc(en)+' '+esc(b):esc(b);}).join(', ');
   }).join('; ');
 }
+/* ---- low-stock threshold 商家可调低库存提醒线 ---- */
+function lowStockThreshold(){
+  const n=parseInt(LS.get('qr_low_stock_threshold',5));
+  return Number.isFinite(n)?Math.min(999,Math.max(0,n)):5;
+}
+function isLowStock(m){ const st=effectiveStock(m,menuCacheAll());
+  return st!==null && st>0 && st<=lowStockThreshold(); }
+/* ---- combo/set menu 套餐：components deduct their own stock ---- */
+function comboComponents(m){
+  return (Array.isArray(m&&m.combo_components)?m.combo_components:[])
+    .filter(c=>c&&c.menu_item_id&&Number(c.qty)>0)
+    .map(c=>({menu_item_id:String(c.menu_item_id),
+      qty:Math.max(1,parseInt(c.qty)||1)}));
+}
+function isCombo(m){ return comboComponents(m).length>0; }
+function menuCacheAll(){
+  return (typeof adminMenu!=='undefined'&&adminMenu.length)?adminMenu:
+    (typeof menuCache!=='undefined'?menuCache:[]);
+}
+/* Effective sellable qty: combo = min over components floor(stock/qty);
+   null = unlimited. */
+function effectiveStock(m,menu){
+  if(!m) return null;
+  const comps=comboComponents(m);
+  if(!comps.length) return stockOf(m);
+  let best=null;
+  for(const c of comps){
+    const dish=(menu||[]).find(x=>String(x.id)===c.menu_item_id);
+    if(!dish) return 0;
+    if(!dish.available) return 0;
+    const st=stockOf(dish);
+    if(st===null) continue;
+    const can=Math.floor(st/c.qty);
+    best=best===null?can:Math.min(best,can);
+  }
+  return best;
+}
+function comboSoldOut(m,menu){
+  return !m.available || effectiveStock(m,menu)===0;
+}
+/* Expand order items to stock requirements {menu_item_id: qty},
+   combos expand to components. */
+function stockRequirements(items,menu){
+  const want={};
+  (items||[]).forEach(it=>{
+    if(!it.menu_item_id) return;
+    const dish=(menu||[]).find(x=>String(x.id)===String(it.menu_item_id));
+    const comps=dish?comboComponents(dish):[];
+    if(comps.length){
+      comps.forEach(c=>{ want[c.menu_item_id]=
+        (want[c.menu_item_id]||0)+c.qty*Number(it.qty||0); });
+    }else{
+      want[it.menu_item_id]=(want[it.menu_item_id]||0)+Number(it.qty||0);
+    }
+  });
+  return want;
+}
+function comboLabel(m,menu){
+  return comboComponents(m).map(c=>{
+    const d=(menu||[]).find(x=>String(x.id)===c.menu_item_id);
+    return d?((dishEn(d)||d.name)+' ×'+c.qty):'';
+  }).filter(Boolean).join(' + ');
+}
+/* ---- staff roles 员工角色 admin/cashier/kitchen ---- */
+function staffRole(){
+  try{ return sessionStorage.getItem('qr_staff_role')||'admin'; }
+  catch(e){ return 'admin'; }
+}
+function setStaffRole(r){
+  try{ sessionStorage.setItem('qr_staff_role',r||'admin'); }catch(e){}
+}
+function roleCan(action){
+  const r=staffRole();
+  if(r==='admin') return true;
+  if(r==='cashier')
+    return ['orders','kitchen','closing','paid','cancel','modify','print']
+      .includes(action);
+  if(r==='kitchen') return ['kitchen','status','print'].includes(action);
+  return false;
+}
+/* ---- operation log 操作日志 (demo local; live server RPC) ---- */
+function logOperation(action,detail){
+  const entry={at:new Date().toISOString(),role:staffRole(),
+    action,detail:detail||{}};
+  const log=LS.get('qr_operation_log',[]);
+  log.unshift(entry); LS.set('qr_operation_log',log.slice(0,500));
+  return entry;
+}
+/* ---- offline queue 离线队列：orders + merchant actions ---- */
+function offlineQueue(){ return LS.get('qr_offline_queue',[]); }
+function queueOffline(entry){
+  const q=offlineQueue();
+  if(entry.kind==='order' &&
+     q.some(x=>x.kind==='order'&&x.order&&x.order.id===entry.order.id))
+    return q.length;
+  q.push(Object.assign({queued_at:new Date().toISOString()},entry));
+  LS.set('qr_offline_queue',q);
+  return q.length;
+}
+function isNetworkError(e){
+  const m=String((e&&e.message)||e||'');
+  return !navigator.onLine ||
+    /failed to fetch|network|load failed|timeout|timed out|fetch/i.test(m);
+}
+let offlineSyncing=false;
+async function syncOfflineQueue(){
+  if(offlineSyncing || !navigator.onLine) return 0;
+  const q=offlineQueue(); if(!q.length) return 0;
+  offlineSyncing=true; let done=0;
+  const remain=[];
+  for(const entry of q){
+    try{
+      if(entry.kind==='order'){
+        const saved=await DB.createOrder(entry.order);
+        rememberCustomerOrder(entry.order.table_no,saved.id);
+        done++;
+      }else if(entry.kind==='status'){
+        await DB.setOrderStatus(entry.id,entry.status); done++;
+      }else if(entry.kind==='paid'){
+        await DB.setPaid(entry.id,entry.paid); done++;
+      }else done++;
+    }catch(e){
+      if(/SOLD_OUT|TABLE_IN_USE|Order flow|Complete first/.test(
+           String(e.message||e))){ done++; /* stale, drop */ }
+      else remain.push(entry);
+    }
+  }
+  LS.set('qr_offline_queue',remain);
+  offlineSyncing=false;
+  if(done) toast('Offline queue synced 离线队列已同步 '+done+' 条');
+  return done;
+}
+window.addEventListener('online',()=>{ syncOfflineQueue(); });
+setInterval(()=>{ if(navigator.onLine) syncOfflineQueue(); },30000);
 
 /* ---- toppings 加料 ---- */
 function normalizeToppings(list){
@@ -1963,13 +2122,22 @@ async function readRpc(name,args){
   return {missing:false,data};
 }
 async function merchantLogin(pin){
-  if(!LIVE||!sb) return {ok:true,demo:true};
+  if(!LIVE||!sb){
+    if(pinHash(pin)===storedPinHash()){ setStaffRole('admin');
+      return {ok:true,demo:true,role:'admin'}; }
+    const pins=LS.get('qr_staff_pins',{});
+    for(const role of ['cashier','kitchen']){
+      if(pins[role] && pinHash(pin)===pins[role]){
+        setStaffRole(role); return {ok:true,demo:true,role}; }
+    }
+    return {ok:false,configured:true};
+  }
   const {data,error}=await sb.rpc('merchant_login',{p_pin:String(pin||'')});
   if(error){
     if(rpcMissing(error)) return {ok:true,legacy:true};
     throw error;
   }
-  if(data&&data.ok&&data.token){ setMerchantToken(data.token,data.expires_at); return data; }
+  if(data&&data.ok&&data.token){ setMerchantToken(data.token,data.expires_at); setStaffRole(data.role||'admin'); return data; }
   return data||{ok:false};
 }
 const DB = {
@@ -1983,7 +2151,7 @@ const DB = {
         if(x.image_url===undefined) x.image_url='';
         if(x.category_en===undefined) x.category_en=CAT_EN[x.category]||'';
         if(x.category_emoji===undefined) x.category_emoji='';
-        x.toppings=normalizeToppings(x.toppings); });
+        x.toppings=normalizeToppings(x.toppings); x.combo_components=comboComponents(x); });
       return sortMenuItems(m);
     }
     const {data,error} = await sb.from('menu_items').select('*')
@@ -2010,7 +2178,8 @@ const DB = {
       category_emoji:item.category_emoji||'',
       stock:(item.stock===undefined?null:item.stock),
       default_stock:(item.default_stock===undefined?null:item.default_stock),
-      toppings:normalizeToppings(item.toppings).map(t=>({id:t.id,name:t.name,name_en:t.name_en,price:t.price,available:t.available}))};
+      toppings:normalizeToppings(item.toppings).map(t=>({id:t.id,name:t.name,name_en:t.name_en,price:t.price,available:t.available})),
+      combo_components:comboComponents(item)};
     if(item.id && !String(item.id).startsWith('new-')) row.id=item.id;
     const rpc=await merchantRpc('merchant_upsert_menu_item',{p_item:row});
     if(!rpc.missing) return rpc.data;
@@ -2099,9 +2268,7 @@ const DB = {
       if(existing) return existing; /* idempotent retry 防重复下单 */
       /* demo: check stock, session guard, then decrement (like RPC tx) */
       const menu = LS.get('qr_menu',[]);
-      const want = {};
-      items.forEach(it=>{ if(it.menu_item_id)
-        want[it.menu_item_id]=(want[it.menu_item_id]||0)+Number(it.qty||0); });
+      const want = stockRequirements(items,menu);
       for(const id of Object.keys(want)){
         const m = menu.find(x=>String(x.id)===String(id));
         if(!m) continue;
@@ -2125,7 +2292,13 @@ const DB = {
     const {data,error} = await sb.rpc('place_order',{
       p_table_no:order.table_no,p_total:order.total,p_items:items,
       p_session_token:token,p_order_id:order.id});
-    if(error) throw error;
+    if(error){
+      if(!offlineSyncing && isNetworkError(error)){
+        queueOffline({kind:'order',order:Object.assign({},order,{items})});
+        throw new Error('OFFLINE_QUEUED');
+      }
+      throw error;
+    }
     const saved=Object.assign({},data,{items:order.items});
     delete saved.session_token;
     return saved;
@@ -2194,9 +2367,10 @@ const DB = {
       /* cancelling restores stock once; done/cooking never restore */
       if(status==='cancelled'){
         const menu = LS.get('qr_menu',[]);
-        (o.items||[]).forEach(it=>{
-          const m = menu.find(x=>String(x.id)===String(it.menu_item_id));
-          if(m && stockOf(m)!==null) m.stock = stockOf(m)+Number(it.qty||0);
+        const req=stockRequirements(o.items||[],menu);
+        Object.keys(req).forEach(mid=>{
+          const m = menu.find(x=>String(x.id)===String(mid));
+          if(m && stockOf(m)!==null) m.stock = stockOf(m)+req[mid];
         });
         LS.set('qr_menu',menu);
       }
@@ -2252,8 +2426,7 @@ const DB = {
       if(o.status!=='pending') return {ok:false,status:o.status};
       const menu=LS.get('qr_menu',[]);
       const priced=pricedOrderItems(clean,menu);
-      const agg=list=>{ const m={}; list.forEach(it=>{ if(it.menu_item_id)
-        m[it.menu_item_id]=(m[it.menu_item_id]||0)+Number(it.qty||0); }); return m; };
+      const agg=list=>stockRequirements(list,menu);
       const oldQty=agg(o.items||[]), newQty=agg(priced);
       for(const mid of Object.keys(newQty)){
         const dish=menu.find(x=>String(x.id)===String(mid));
@@ -2298,8 +2471,7 @@ const DB = {
         return {ok:false,status:o.status};
       const menu=LS.get('qr_menu',[]);
       const priced=pricedOrderItems(clean,menu);
-      const agg=list=>{ const m={}; list.forEach(it=>{ if(it.menu_item_id)
-        m[it.menu_item_id]=(m[it.menu_item_id]||0)+Number(it.qty||0); }); return m; };
+      const agg=list=>stockRequirements(list,menu);
       const oldQty=agg(o.items||[]), newQty=agg(priced);
       for(const mid of Object.keys(newQty)){
         const dish=menu.find(x=>String(x.id)===String(mid));
@@ -2343,9 +2515,10 @@ const DB = {
         return {ok:false,status:o.status,reason:'table_in_use'};
       if(o.status!=='pending') return {ok:false,status:o.status};
       const menu=LS.get('qr_menu',[]);
-      (o.items||[]).forEach(it=>{
-        const m = menu.find(x=>String(x.id)===String(it.menu_item_id));
-        if(m && stockOf(m)!==null) m.stock = stockOf(m)+Number(it.qty||0);
+      const req=stockRequirements(o.items||[],menu);
+      Object.keys(req).forEach(mid=>{
+        const m = menu.find(x=>String(x.id)===String(mid));
+        if(m && stockOf(m)!==null) m.stock = stockOf(m)+req[mid];
       });
       LS.set('qr_menu',menu);
       o.status='cancelled'; o.updated_at=new Date().toISOString();
@@ -2495,9 +2668,8 @@ const DB = {
       const o=orders.find(x=>String(x.id)===String(id));
       if(!o || o.status!==action.expectedStatus) throw undoError();
       if(action.expectedStatus==='cancelled'){
-        const menu=LS.get('qr_menu',[]), want={};
-        (o.items||[]).forEach(it=>{ if(it.menu_item_id)
-          want[it.menu_item_id]=(want[it.menu_item_id]||0)+Number(it.qty||0); });
+        const menu=LS.get('qr_menu',[]),
+          want=stockRequirements(o.items||[],menu);
         for(const mid of Object.keys(want)){
           const m=menu.find(x=>String(x.id)===String(mid));
           if(m && stockOf(m)!==null && stockOf(m)<want[mid])
@@ -2618,6 +2790,71 @@ const DB = {
     const {error}=await sb.from('shop_settings').upsert({key:'table_count',value:{count:tableCount}},{onConflict:'key'});
     if(error) throw new Error('Saved locally, cloud sync failed 已存本机，但云端同步失败：'+error.message);
     return tableCount;
+  },
+  /* Dashboard widget prefs: local first, cloud via shop_settings so every
+     merchant device shows the same cards. */
+  async getDashboardWidgets(){
+    if(!LIVE) return LS.get('qr_dashboard_widgets',null);
+    try{
+      const rpc=await merchantRpc('merchant_list_settings',{});
+      if(!rpc.missing && rpc.data && rpc.data.dashboard_widgets)
+        return rpc.data.dashboard_widgets;
+    }catch(e){}
+    return LS.get('qr_dashboard_widgets',null);
+  },
+  async saveDashboardWidgets(v){
+    LS.set('qr_dashboard_widgets',v);
+    if(!LIVE) return v;
+    const rpc=await merchantRpc('merchant_save_dashboard_settings',{p_value:v});
+    if(!rpc.missing) return v;
+    const {error}=await sb.from('shop_settings')
+      .upsert({key:'dashboard_widgets',value:v},{onConflict:'key'});
+    if(error) throw new Error('Saved locally, cloud sync failed 已存本机，但云端同步失败：'+error.message);
+    return v;
+  },
+  async getLowStockThreshold(){
+    if(!LIVE) return lowStockThreshold();
+    try{
+      const rpc=await readRpc('public_shop_settings',{});
+      if(!rpc.missing && rpc.data && rpc.data.low_stock_threshold!=null){
+        const v=rpc.data.low_stock_threshold;
+        const n=parseInt(v&&typeof v==='object'?v.threshold:v);
+        if(Number.isFinite(n)){ LS.set('qr_low_stock_threshold',n); return n; }
+      }
+    }catch(e){}
+    return lowStockThreshold();
+  },
+  async saveLowStockThreshold(n){
+    n=Math.min(999,Math.max(0,parseInt(n)||0));
+    LS.set('qr_low_stock_threshold',n);
+    logOperation('low_stock_threshold',{threshold:n});
+    if(!LIVE) return n;
+    const rpc=await merchantRpc('merchant_save_low_stock_threshold',
+      {p_threshold:n});
+    if(!rpc.missing) return n;
+    const {error}=await sb.from('shop_settings')
+      .upsert({key:'low_stock_threshold',value:{threshold:n}},{onConflict:'key'});
+    if(error) throw new Error('Saved locally, cloud sync failed 已存本机，但云端同步失败：'+error.message);
+    return n;
+  },
+  async setStaffPin(role,pin){
+    logOperation('set_staff_pin',{role});
+    if(!LIVE){
+      const pins=LS.get('qr_staff_pins',{});
+      if(pin) pins[role]=pinHash(pin); else delete pins[role];
+      LS.set('qr_staff_pins',pins); return true;
+    }
+    const rpc=await merchantRpc('merchant_set_staff_pin',
+      {p_role:role,p_pin:pin||''});
+    if(!rpc.missing) return rpc.data===true;
+    throw new Error('Run staff SQL first 请先运行员工角色 SQL');
+  },
+  async listOperationLog(limit){
+    if(!LIVE) return LS.get('qr_operation_log',[]).slice(0,limit||100);
+    const rpc=await merchantRpc('merchant_list_operation_log',
+      {p_limit:limit||100});
+    if(!rpc.missing) return rpc.data||[];
+    return LS.get('qr_operation_log',[]).slice(0,limit||100);
   },
   /* 本地备份：导出全部菜单/订单/结账/店铺设置（不含 PIN/密钥/密码） */
   async exportBackup(businessDate){
@@ -2853,7 +3090,7 @@ function pruneCart(){
     const c=cart[key];
     const m=menuCache.find(x=>String(x.id)===String(c.menu_item_id||key));
     if(!m || !m.available || !(Number(c.qty)>0)){ delete cart[key]; return; }
-    const st=stockOf(m);
+    const st=effectiveStock(m,menuCache);
     if(st!==null){
       const left=Math.max(0,st-(used[m.id]||0));
       c.qty=Math.min(Number(c.qty),left);
@@ -3093,7 +3330,7 @@ async function refillCartFromOrder(order){
       menuCache.find(m=>norm(m.name)===norm(it.name)&&norm(it.name));
     if(!dish||!dish.available){ skipped+=Number(it.qty||0); return; }
     let qty=Number(it.qty||0);
-    const st=stockOf(dish);
+    const st=effectiveStock(dish,menuCache);
     if(st!==null) qty=Math.min(qty,st);
     if(qty<=0){ skipped+=Number(it.qty||0); return; }
     if(qty<Number(it.qty||0)) skipped+=Number(it.qty||0)-qty;
@@ -3425,10 +3662,10 @@ function drawMenu(){
     html += '<div class="cat-title">'+catLabelHTML(cat)+'</div>';
     items.forEach(m=>{
       const q = cartDishQty(m.id); /* menu +/- = total portions 总份数，加料在购物车分配 */
-      const st = stockOf(m), soldOut = isSoldOut(m);
+      const st = effectiveStock(m,menuCache), soldOut = isSoldOut(m);
       const stockNote = soldOut
         ? '<span class="stock-note out">Sold out 售罄</span>'
-        : (st!==null && st<=LOW_STOCK
+        : (st!==null && st<=lowStockThreshold()
             ? '<span class="stock-note">Only '+st+' left 只剩'+st+'份</span>' : '');
       html += '<div class="dish'+(soldOut?' soldout':'')+(locked?' locked':'')+'">' +
         dishPicHTML(m,cat) +
@@ -3436,7 +3673,10 @@ function drawMenu(){
 
         '<div class="price">'+money(m.price)+
         (dishToppings(m).length?'<span class="top-badge">+'+dishToppings(m).length+
-          ' toppings 加料</span>':'')+'</div>'+stockNote+
+          ' toppings 加料</span>':'')+
+        (isCombo(m)?'<span class="top-badge">Set 套餐</span>':'')+'</div>'+
+        (isCombo(m)?'<div class="combo-note">'+esc(comboLabel(m,menuCache))+'</div>':'')+
+        stockNote+
         '</div>' +
         (!soldOut ? stepperHTML(m.id,q,locked)
           : '<span class="soldout-tag">Sold out 售罄</span>') +
@@ -3545,7 +3785,7 @@ function changeQty(id,delta){
   if(!item) return;
   const cur = existing || {menu_item_id:item.id,qty:0,remark:'',chips:[],toppings:[]};
   if(delta>0){
-    const st = stockOf(item);
+    const st = effectiveStock(item,menuCache);
     if(isSoldOut(item)){ toast('Sold out 售罄：'+(dishEn(item)||item.name)); return; }
     if(st!==null && cartDishQty(item.id)+delta>st){
       toast('Only '+st+' left 只剩'+st+'份：'+(dishEn(item)||item.name)); return; }
@@ -3566,7 +3806,7 @@ function setQty(id,qty){
   if(!item) return;
   if(isNaN(qty) || qty<0) qty=0;
   qty=Math.floor(qty);
-  const st=stockOf(item);
+  const st=effectiveStock(item,menuCache);
   if(qty>0 && isSoldOut(item)){ toast('Sold out 售罄：'+(dishEn(item)||item.name)); qty=0; }
   else if(st!==null && cartDishQty(item.id,id)+qty>st){
     qty=Math.max(0,st-cartDishQty(item.id,id));
@@ -3735,7 +3975,7 @@ async function submitOrderOnce(){
           const m = menuCache.find(x=>String(x.id)===String(cart[key].menu_item_id||key));
           if(!m || isSoldOut(m)) delete cart[key];
         });
-        menuCache.forEach(m=>{ const st=stockOf(m);
+        menuCache.forEach(m=>{ const st=effectiveStock(m,menuCache);
           if(st!==null){ let left=st;
             Object.keys(cart).filter(k=>String(cart[k].menu_item_id)===String(m.id))
               .forEach(k=>{ cart[k].qty=Math.min(cart[k].qty,Math.max(0,left));
@@ -3743,6 +3983,10 @@ async function submitOrderOnce(){
         drawMenu(); drawCartBar();
         if(document.getElementById('drawer').classList.contains('open')) drawDrawer();
       }catch(e2){}
+    }else if(msg.includes('OFFLINE_QUEUED')){
+      cart={}; cartRemarkChips=[]; cartRemarkText=''; saveCart();
+      closeDrawer(); drawMenu(); drawCartBar();
+      toast('Offline — order queued, will send when back online 离线已排队，恢复网络自动发送');
     }else toast(customerErrorText(e));
   }
 }
@@ -3930,7 +4174,7 @@ async function renderModifyOrder(orderId){
   const main=document.getElementById('modify-main');
   const total=()=>Object.values(edit).reduce((s,it)=>s+it.base_price*it.qty+allocTotalOf(it),0);
   const maxQty=m=>{
-    const old=originalQty[m.id]||0, st=stockOf(m);
+    const old=originalQty[m.id]||0, st=effectiveStock(m,menuCache);
     if(!m.available) return old;
     return st===null ? 999 : st+old;
   };
@@ -4084,7 +4328,7 @@ async function renderModifyOrder(orderId){
 
 /* ================= 小票打印（商家联 + 客户联） ================= */
 function receiptSettings(){
-  const d={width:80,autoPrint:false,autoPrintCopies:'both',address:'',phone:''};
+  const d={width:80,autoPrint:false,autoPrintCopies:'both',splitPrint:false,address:'',phone:''};
   try{ return Object.assign(d,JSON.parse(localStorage.getItem('qr_receipt')||'{}')); }
   catch(e){ return d; }
 }
@@ -4095,10 +4339,11 @@ function rcDishHTML(it){
   const en=dishEn(it);
   return en ? esc(en)+' <span class="rc-zh">'+esc(it.name)+'</span>' : esc(it.name);
 }
-function merchantReceiptHTML(o){
+function merchantReceiptHTML(o,groupLabel){
   const n=(o.items||[]).reduce((s,i)=>s+Number(i.qty||0),0);
   return '<div class="receipt">' +
-    '<div class="rc-center"><span class="rc-copy">MERCHANT COPY <span class="rc-zh">· 商家联</span></span></div>' +
+    '<div class="rc-center"><span class="rc-copy">MERCHANT COPY <span class="rc-zh">· 商家联</span>'+
+    (groupLabel?' · '+esc(groupLabel):'')+'</span></div>' +
     '<div class="rc-table">Table '+esc(o.table_no)+' <span class="rc-zh">'+esc(o.table_no)+'号桌</span></div>' +
     '<div class="rc-meta rc-center">Order No. <span class="rc-zh">单号</span> '+esc(shortOrderNo(o))+' · '+esc(fmtDateTime(o.created_at))+'</div>' +
     (o._isAddOn?'<div class="rc-center rc-round">ADD-ON <span class="rc-zh">加菜</span>'+
@@ -4183,6 +4428,25 @@ function tableBillReceiptHTML(orders,copy){
       : 'Pay at counter <span class="rc-zh">柜台付款</span>')+'</div>' +
     '<div class="rc-thanks">Thank you! <span class="rc-zh">谢谢光临，欢迎再来！</span></div></div>';
 }
+/* Kitchen split print 后厨分单：BBQ / Drinks / Other separate tickets */
+function itemPrintGroup(it){
+  const dish=menuCacheAll().find(m=>String(m.id)===String(it.menu_item_id));
+  const cat=String((dish&&(dish.category_en||dish.category))||'');
+  const zh=String((dish&&dish.category)||'');
+  if(/drink|beverage/i.test(cat)||zh.includes('饮')) return 'drinks';
+  if(/skewer|grill|bbq/i.test(cat)||zh.includes('烤')||zh.includes('串'))
+    return 'bbq';
+  return 'other';
+}
+const PRINT_GROUPS=[['bbq','BBQ 烧烤'],['drinks','DRINKS 饮品'],
+  ['other','OTHER 其他']];
+function merchantSplitReceiptHTMLs(o){
+  return PRINT_GROUPS.map(([g,label])=>{
+    const items=(o.items||[]).filter(it=>itemPrintGroup(it)===g);
+    if(!items.length) return '';
+    return merchantReceiptHTML(Object.assign({},o,{items}),label);
+  }).filter(Boolean);
+}
 function printReceiptParts(parts){
   if(!parts.length) return false;
   const st=receiptSettings();
@@ -4207,7 +4471,11 @@ function printReceipts(orders,copies){
   if(!list.length) return false;
   const parts=[];
   list.forEach(o=>{
-    if(copies!=='customer') parts.push(merchantReceiptHTML(o));
+    if(copies!=='customer'){
+      if(receiptSettings().splitPrint)
+        parts.push(...merchantSplitReceiptHTMLs(o));
+      else parts.push(merchantReceiptHTML(o));
+    }
     if(copies!=='merchant') parts.push(customerReceiptHTML(o));
   });
   return printReceiptParts(parts);
@@ -4729,15 +4997,17 @@ function promptAdminPin(title){
     const done=v=>{ mask.remove(); document.removeEventListener('keydown',onKey); resolve(v); };
     const submit=async()=>{
       const v=input.value.trim();
-      if(pinHash(v)!==storedPinHash() && !LIVE){
-        toast('Wrong PIN, try again PIN 不对，再试一次'); input.value=''; input.focus(); return;
-      }
       try{
         const r=await merchantLogin(v);
-        if(r&&r.configured&&!r.ok){
+        if(r&&r.ok && staffRole()!=='admin'){
+          toast('Admin PIN required 需要管理员密码');
+          input.value=''; input.focus(); return;
+        }
+        if(r&&!r.ok && !(r.legacy&&pinHash(v)===storedPinHash())){
           toast('Wrong PIN, try again PIN 不对，再试一次');
           input.value=''; input.focus(); return;
         }
+        if(r&&r.legacy) setStaffRole('admin');
       }catch(e){ toast('Login failed 登录失败：'+e.message); return; }
       done(true);
     };
@@ -4953,7 +5223,7 @@ function renderAdmin(){
       '<main class="no-cart"><div class="pin-wrap card">' +
       '<div class="dish-mono" style="font-size:40px;color:var(--brass)">7</div><h2>'+
       (kitchenMode?'Kitchen 后厨':'Merchant 商家后台')+'</h2>' +
-      '<p style="color:var(--mut)">Enter Admin PIN 请输入管理员密码<br>'+
+      '<p style="color:var(--mut)">Enter PIN 请输入密码（Admin 管理员 / Cashier 收银 / Kitchen 后厨）<br>'+
       'Default 1234 — change it in Settings 默认密码 1234，进去后在设置里改</p>' +
       '<input id="pin" type="password" inputmode="numeric" maxlength="8" placeholder="••••">' +
       '<button class="big-btn pin-go-btn" id="pin-go">Enter 进入后台</button>' +
@@ -4961,19 +5231,31 @@ function renderAdmin(){
       '</div></main>';
     const tryPin = async ()=>{
       const v = document.getElementById('pin').value.trim();
-      if(pinHash(v)!==storedPinHash()){
-        toast('Wrong PIN, try again PIN 不对，再试一次'); return;
-      }
       try{
         const r=await merchantLogin(v);
-        if(r&&r.configured&&!r.ok){
-          toast('Server PIN mismatch 服务器 PIN 不一致，请用设置里的 PIN 同步');
+        if(r&&r.ok){
+          if(staffRole()==='kitchen') setKitchenMode(true);
+          else if(kitchenMode && staffRole()==='cashier'){
+            toast('Cashier PIN cannot open kitchen lock 收银 PIN 不能开后厨锁');
+            return;
+          }
+          logOperation('login',{role:staffRole()});
+          sessionStorage.setItem('qr_admin_ok','1'); beep(); renderAdmin();
           return;
         }
-        if(r&&r.not_configured)
+        if(r&&r.not_configured && pinHash(v)===storedPinHash()){
+          setStaffRole('admin');
           toast('Server PIN not set 服务器 PIN 未设置（见 security_fix.sql）');
+          sessionStorage.setItem('qr_admin_ok','1'); beep(); renderAdmin();
+          return;
+        }
+        if(r&&r.legacy && pinHash(v)===storedPinHash()){
+          setStaffRole('admin');
+          sessionStorage.setItem('qr_admin_ok','1'); beep(); renderAdmin();
+          return;
+        }
+        toast('Wrong PIN, try again PIN 不对，再试一次'); return;
       }catch(e){ toast('Login failed 登录失败：'+e.message); return; }
-      sessionStorage.setItem('qr_admin_ok','1'); beep(); renderAdmin();
     };
     document.getElementById('pin-go').onclick = tryPin;
     document.getElementById('pin').onkeydown = e=>{ if(e.key==='Enter') tryPin(); };
@@ -5047,7 +5329,7 @@ function drawAdmin(){
   const main = document.getElementById('admin-main');
   if(!main) return;
   const pending = adminOrders.filter(o=>o.status==='pending').length;
-  const lowN = adminMenu.filter(m=>{const st=stockOf(m);return st!==null&&st<=LOW_STOCK;}).length;
+  const lowN = adminMenu.filter(m=>{const st=stockOf(m);return st!==null&&st<=lowStockThreshold();}).length;
   const kdsActive = adminOrders.filter(o=>['pending','cooking','served'].includes(o.status)).length;
   const unpaidDone = adminOrders.filter(o=>o.status==='done'&&!isPaid(o)).length;
   const tabs = [['orders','Orders 订单'+(kdsActive||unpaidDone
@@ -5055,12 +5337,24 @@ function drawAdmin(){
 ['kitchen','Kitchen 后厨'+(kdsActive?'（待做 '+kdsActive+'）':'')],
 ['menu','Menu 菜单管理'],['inventory','Inventory 库存'+(lowN?'（'+lowN+' 低）':'')],
 ['closing','Closing 结账'],['qr','QR 桌号二维码'],['settings','Settings 设置']];
-  if(kitchenMode) adminTab='kitchen';
+  if(kitchenMode || staffRole()==='kitchen') adminTab='kitchen';
+  const visibleTabs=tabs.filter(t=>roleCan(t[0]) ||
+    (staffRole()==='admin'));
+  if(!visibleTabs.some(t=>t[0]===adminTab))
+    adminTab=visibleTabs.length?visibleTabs[0][0]:'orders';
   let html = kitchenMode ? '' :
-    '<div class="admin-tabs no-print">' + tabs.map(t=>
+    '<div class="admin-tabs no-print">' +
+    '<span class="stock-badge ok" style="align-self:center">'+
+      ({admin:'Admin 管理员',cashier:'Cashier 收银',kitchen:'Kitchen 后厨'}[staffRole()]||staffRole())+
+    '</span>' + visibleTabs.map(t=>
     '<button class="cat'+(adminTab===t[0]?' on':'')+'" data-tab="'+t[0]+'">'+t[1]+'</button>').join('') +
     '<button class="cat" id="admin-refresh">刷新</button>' +
     '<button class="cat" id="admin-lock">锁定</button></div>';
+  if(offlineQueue().length)
+    html += '<div class="table-lock-banner" style="margin-bottom:12px" role="alert">'+
+      '<span><b>Offline queue 离线队列 '+offlineQueue().length+' 条</b><br>'+
+      '<span class="lock-note">Will sync when back online 恢复网络自动同步</span></span>'+
+      '<button class="mini-btn" id="offline-sync-now">Sync now 立即同步</button></div>';
   if(!kitchenMode && storedPinHash()===pinHash(DEFAULT_PIN))
     html += '<div class="table-lock-banner" style="margin-bottom:12px" role="alert">'+
       '<span><b>Default PIN 默认密码 1234</b><br>'+
@@ -5079,6 +5373,8 @@ function drawAdmin(){
     if(adminTab==='closing' && !closingUnlocked()) closingGateNeedsFocus=true;
     drawAdmin();
   });
+  const syncBtn=document.getElementById('offline-sync-now');
+  if(syncBtn) syncBtn.onclick=async()=>{ await syncOfflineQueue(); drawAdmin(); };
   const refreshBtn=document.getElementById('admin-refresh');
   if(refreshBtn) refreshBtn.onclick=()=>refreshAdmin(false);
   const lockBtn=document.getElementById('admin-lock');
@@ -5832,14 +6128,262 @@ async function loadClosing(force){
   closingLoading=false;
   if(adminTab==='closing') drawAdmin();
 }
-function adminClosingHTML(){
-  if(!closingDate) closingDate=mytDateStr();
-  if(!closingOrders && !closingLoading) setTimeout(()=>loadClosing(false),0);
-  const st=closingStats(closingOrders||[],closingDate);
-  const maxHour=Math.max(1,...st.byHour.map(b=>b.revenue));
+/* ================= Closing dashboard 结账仪表盘 =================
+   Merchant picks which cards show; prefs persist local + shop_settings.
+   Range: today (selected date) / last 7 days / calendar month. */
+const DASH_WIDGETS=[
+  ['revenue','Revenue','营业额'],['orders','Orders','订单'],
+  ['avgTicket','Avg ticket','客单价'],['perTable','Per table avg','每桌平均'],
+  ['turnover','Table turnover','翻台'],['duration','Table duration','用餐时长'],
+  ['cancelModify','Cancel / modify rate','取消/改单率'],
+  ['soldout','Sold out now','当前售罄'],
+  ['peakHour','Peak hours','高峰时段'],['devices','Devices per table','同桌设备'],
+  ['best','Best sellers','畅销'],['worst','Slow sellers','滞销'],
+  ['byTable','By table','各桌营业额'],['payment','Payment','付款'],
+  ['monthly','Monthly summary','月度汇总']];
+let dashRange=LS.get('qr_closing_range','today');
+if(!['today','week','month'].includes(dashRange)) dashRange='today';
+let dashWidgets=null, dashWidgetsLoaded=false, dashCustomizeOpen=false;
+let dashOrders=null, dashOrdersKey='', dashLoading=false, dashLoadedAt=0,
+    dashClosingRef=null;
+let dashMonthly=null, dashMonthlyKey='';
+function dashWidgetOn(id){
+  if(!dashWidgets) dashWidgets=LS.get('qr_dashboard_widgets',{})||{};
+  return dashWidgets[id]!==false;
+}
+async function loadDashWidgets(){
+  if(dashWidgetsLoaded) return;
+  dashWidgetsLoaded=true;
+  try{
+    const v=await DB.getDashboardWidgets();
+    if(v && typeof v==='object'){
+      dashWidgets=v; LS.set('qr_dashboard_widgets',v);
+      if(adminTab==='closing' && closingUnlocked()) drawAdmin();
+    }
+  }catch(e){}
+}
+function dashRangeDates(){
+  const end=closingDate||mytDateStr();
+  if(dashRange==='today') return {from:end,to:end,
+    label:end+' · Today 今日'};
+  const d=new Date(end+'T12:00:00+08:00');
+  if(dashRange==='week'){
+    const f=new Date(d.getTime()-6*86400000);
+    const from=mytDateStr(f);
+    return {from,to:end,label:from+' → '+end+' · Last week 近七天'};
+  }
+  const from=end.slice(0,8)+'01';
+  const last=new Date(Date.UTC(+end.slice(0,4),+end.slice(5,7),0))
+    .toISOString().slice(0,10);
+  return {from,to:last,label:end.slice(0,7)+' · This month 本月'};
+}
+async function loadDashboard(force){
+  if(!closingUnlocked() || dashLoading) return;
+  const r=dashRangeDates(), key=dashRange+':'+r.from+':'+r.to;
+  const fresh=Date.now()-dashLoadedAt<30000;
+  if(!force && dashOrders && dashOrdersKey===key && fresh &&
+     (dashRange!=='today' || dashClosingRef===closingOrders)) return;
+  dashLoading=true;
+  try{
+    if(dashRange==='today'){
+      if(!closingOrders) await loadClosing(false);
+      dashOrders=closingOrders||[];
+    }else{
+      dashOrders=await DB.listOrdersRange(r.from,r.to)||[];
+    }
+    dashOrdersKey=key; dashLoadedAt=Date.now();
+    dashClosingRef=closingOrders;
+    if(dashWidgetOn('monthly')){
+      const end=closingDate||mytDateStr();
+      const mk=end.slice(0,7);
+      if(force || dashMonthlyKey!==mk || !dashMonthly){
+        const start=new Date(Date.UTC(+end.slice(0,4),+end.slice(5,7)-6,1))
+          .toISOString().slice(0,10);
+        dashMonthly=await DB.listOrdersRange(start,end)||[];
+        dashMonthlyKey=mk;
+      }
+    }
+  }catch(e){ if(!dashOrders) dashOrders=[]; }
+  dashLoading=false;
+  if(adminTab==='closing' && closingUnlocked()) drawAdmin();
+}
+function dashboardStats(orders,menu){
+  const st=closingStats(orders||[],closingDate);
+  const done=(orders||[]).filter(o=>o.status==='done');
+  const tables=new Set(done.map(o=>String(o.table_no||'')));
+  /* Seatings: same table, orders >90 min apart = next party (approx). */
+  const byTableOrders={};
+  done.forEach(o=>{ const t=String(o.table_no||'');
+    (byTableOrders[t]=byTableOrders[t]||[]).push(o); });
+  let seatings=0, durTotal=0, durCount=0;
+  Object.values(byTableOrders).forEach(list=>{
+    const ts=list.map(o=>new Date(o.created_at).getTime())
+      .filter(t=>!isNaN(t)).sort((a,b)=>a-b);
+    if(!ts.length) return;
+    let start=ts[0], prev=ts[0];
+    for(let i=1;i<ts.length;i++){
+      if(ts[i]-prev>90*60000){ seatings++; durTotal+=(prev-start)/60000;
+        durCount++; start=ts[i]; }
+      prev=ts[i];
+    }
+    seatings++; durTotal+=(prev-start)/60000; durCount++;
+  });
+  const modified=(orders||[]).filter(o=>o.modified_at).length;
+  const pct=n=>st.totalOrders?Math.round(n/st.totalOrders*1000)/10:0;
+  const soldMap={};
+  st.topDishes.forEach(d=>{ soldMap[(d.name_en||d.name||'').toLowerCase()]=d; });
+  const worst=(menu||[]).map(m=>{
+    const d=soldMap[String(m.name_en||dishEn(m)||m.name||'').toLowerCase()] ||
+      soldMap[String(m.name||'').toLowerCase()];
+    return {name:m.name,name_en:m.name_en||dishEn(m),
+      qty:d?d.qty:0,revenue:d?d.revenue:0};
+  }).sort((a,b)=>a.qty-b.qty||a.revenue-b.revenue).slice(0,8);
+  const soldOut=(menu||[]).filter(m=>isSoldOut(m));
+  const lowStock=(menu||[]).filter(m=>{ const s=stockOf(m);
+    return s!==null && s>0 && s<=lowStockThreshold(); });
+  const peak=st.byHour.reduce((a,b)=>b.revenue>a.revenue?b:a,st.byHour[0]);
+  const monthMap={};
+  (dashMonthly||orders||[]).filter(o=>o.status==='done').forEach(o=>{
+    const m=mytDateStr(o.created_at).slice(0,7);
+    if(!monthMap[m]) monthMap[m]={month:m,orders:0,revenue:0};
+    monthMap[m].orders++;
+    monthMap[m].revenue=r2(monthMap[m].revenue+Number(o.total||0));
+  });
+  const monthly=Object.values(monthMap).sort((a,b)=>a.month<b.month?-1:1);
+  return Object.assign({},st,{
+    perTableAvg:tables.size?r2(st.revenue/tables.size):0,
+    tablesUsed:tables.size,seatings,
+    turnoverPerTable:tableCount?Math.round(seatings/tableCount*100)/100:0,
+    avgDurationMin:durCount?Math.round(durTotal/durCount):0,
+    modified,cancelRate:pct(st.cancelled),modifyRate:pct(modified),
+    worst,soldOut,lowStock,peak,monthly});
+}
+function dashBarRows(rows){
+  const max=Math.max(1,...rows.map(r=>r.value));
+  return rows.map(r=>'<div class="bar-row"><span class="bl">'+esc(r.label)+
+    '</span><span class="bar-track"><span class="bar-fill" style="width:'+
+    Math.max(2,Math.round(r.value/max*100))+'%"></span></span>'+
+    '<span class="bv">'+r.text+'</span></div>').join('');
+}
+function dashboardHTML(){
+  const _r=dashRangeDates();
+  const _key=dashRange+':'+_r.from+':'+_r.to;
+  const orders=(dashOrders&&dashOrdersKey===_key &&
+      (dashRange!=='today'||dashClosingRef===closingOrders))?dashOrders:
+    (dashRange==='today'?(closingOrders||[]):[]);
+  const st=dashboardStats(orders,adminMenu);
+  const r=dashRangeDates();
   const stat=(label,zh,val,sub,hero)=>'<div class="stat-card'+(hero?' hero':'')+'">' +
     '<div class="sl">'+label+' '+zh+'</div><div class="sv">'+val+'</div>' +
     (sub?'<div class="ss">'+sub+'</div>':'')+'</div>';
+  const kpis={
+    revenue:stat('Revenue','营业额（已完成）',money(st.revenue),
+      'All non-cancelled 未取消合计 '+money(st.revenueAll),true),
+    orders:stat('Orders','订单总数',st.totalOrders,
+      'Done 已完成 '+st.completed+' · Cancelled 已取消 '+st.cancelled+
+      ' · Open 进行中 '+st.active),
+    avgTicket:stat('Avg order','平均单价',money(st.avgOrder),
+      'per completed order 每完成单 · Items sold 售出件数 '+st.itemsSold),
+    perTable:stat('Per table','每桌平均消费',money(st.perTableAvg),
+      st.tablesUsed+' tables used 用过桌数 / '+tableCount+' tables 桌'),
+    turnover:stat('Turnover','翻台',st.seatings+' seatings 桌次',
+      '≈ '+st.turnoverPerTable+' per table 每桌 · gap >90min 算新一桌'),
+    duration:stat('Duration','平均用餐时长','≈ '+st.avgDurationMin+' min 分钟',
+      'first to last order 首单到末单（估算）'),
+    cancelModify:stat('Cancel / Modify','取消/改单率',
+      st.cancelRate+'% / '+st.modifyRate+'%',
+      'Cancelled 已取消 '+st.cancelled+' · Modified 已改单 '+st.modified),
+    soldout:stat('Sold out','当前售罄',st.soldOut.length+' dishes 道',
+      'Low stock 库存低 '+st.lowStock.length+' · approx now 当前估算')};
+  const maxHour=Math.max(1,...st.byHour.map(b=>b.revenue));
+  const cards={
+    peakHour:'<div class="card"><h3>Revenue by hour 每小时营业额</h3>'+
+      '<p class="dash-note">Peak 高峰 '+
+      String(st.peak.hour).padStart(2,'0')+':00 · '+money(st.peak.revenue)+
+      ' · '+st.peak.orders+' 单</p>'+
+      '<div class="hour-chart">'+st.byHour.map(b=>
+        '<div class="hour-bar'+(b.revenue?'':' zero')+'" title="'+
+        String(b.hour).padStart(2,'0')+':00 · '+money(b.revenue)+' · '+b.orders+' 单">' +
+        '<i style="height:'+Math.max(2,Math.round(b.revenue/maxHour*100))+'%"></i></div>'
+        ).join('')+'</div>' +
+      '<div class="hour-labels">'+st.byHour.map(b=>'<span>'+
+        (b.hour%3===0?String(b.hour).padStart(2,'0'):'')+'</span>').join('')+'</div></div>',
+    devices:'<div class="card"><h3>Devices per table 同桌设备</h3>'+
+      '<p class="dash-note">Max gap between first orders of different devices ' +
+      '同桌不同设备首单最大间隔 · <b>'+st.maxDeviceGapMin+' min 分钟</b></p>' +
+      (st.deviceGaps.length ? st.deviceGaps.map(g=>'<div class="rank-row"><span>Table '+
+        esc(g.table)+' <span class="name-zh">'+esc(g.table)+'号桌</span> '+
+        '<span style="color:var(--mut)">'+g.devices+' devices 台设备</span></span><b>'+
+        g.maxGapMin+' min</b></div>').join('')
+        : '<div class="dash-empty">No multi-device tables 暂无多设备桌</div>')+'</div>',
+    best:'<div class="card"><h3>Top dishes 热销排行</h3>'+
+      '<p class="dash-note">Revenue includes toppings 收入含加料</p>' +
+      (st.topDishes.length ? st.topDishes.map((d,i)=>'<div class="rank-row"><span>'+
+        '<span class="rn">'+(i+1)+'</span><b>'+dishNameHTML(d)+'</b> × '+d.qty+
+        '</span><b>'+money(d.revenue)+'</b></div>').join('')
+        : '<div class="dash-empty">No completed orders 暂无已完成订单</div>')+'</div>',
+    worst:'<div class="card"><h3>Slow sellers 滞销</h3>'+
+      '<p class="dash-note">Lowest qty sold in range 区间销量最低（含 0）</p>' +
+      (st.worst.length ? st.worst.map(d=>'<div class="rank-row"><span><b>'+
+        dishNameHTML(d)+'</b> × '+d.qty+'</span><b>'+money(d.revenue)+
+        '</b></div>').join('')
+        : '<div class="dash-empty">No menu 暂无菜单</div>')+'</div>',
+    byTable:'<div class="card"><h3>By table 各桌营业额</h3>' +
+      (st.byTable.length ? dashBarRows(st.byTable.map(t=>({
+        label:'Table '+t.table,value:t.revenue,
+        text:money(t.revenue)+' · '+t.orders+'单'})))
+        : '<div class="dash-empty">No completed orders 暂无已完成订单</div>')+'</div>',
+    payment:'<div class="card"><h3>Payment 付款</h3>' +
+      '<div class="rank-row"><span>Paid 已付款 <span style="color:var(--mut)">'+
+        st.paidOrders+' 单</span></span><b>'+money(st.paidAmount)+'</b></div>' +
+      '<div class="rank-row"><span>Unpaid 未付款 <span style="color:var(--mut)">'+
+        st.unpaidOrders+' 单</span></span><b>'+money(st.unpaidAmount)+'</b></div>' +
+      '<div class="dash-note" style="margin-top:9px">'+
+      'Counter payment is marked manually on each order card. 柜台付款在订单卡上手动标记。</div></div>',
+    monthly:'<div class="card"><h3>Monthly summary 月度汇总</h3>'+
+      '<p class="dash-note">Last 6 months, completed 近六个月已完成</p>' +
+      (st.monthly.length ? dashBarRows(st.monthly.map(m=>({
+        label:m.month,value:m.revenue,
+        text:money(m.revenue)+' · '+m.orders+'单'})))
+        : '<div class="dash-empty">No data 暂无数据</div>')+'</div>'};
+  let html='<div class="dash-bar no-print">'+
+    '<span class="dash-range" role="group" aria-label="Range 范围">'+
+    [['today','Today 今日'],['week','Week 近七天'],['month','Month 本月']]
+      .map(x=>'<button type="button" data-dash-range="'+x[0]+'"'+
+        (dashRange===x[0]?' class="on"':'')+'>'+x[1]+'</button>').join('')+
+    '</span><span class="dash-range-label">'+esc(r.label)+'</span>'+
+    '<button type="button" class="mini-btn dash-custom" id="dash-customize">'+
+    'Customize 显示设置</button></div>';
+  if(dashCustomizeOpen){
+    html+='<div class="dash-panel no-print"><h4>Show / hide cards 显示 / 隐藏卡片</h4>'+
+      '<p class="hint">Saved on this device and synced to other merchant devices '+
+      '保存在本机并同步到其他商家设备。</p><div class="dash-toggles">'+
+      DASH_WIDGETS.map(w=>'<label class="dash-toggle">'+
+        '<span class="switch"><input type="checkbox" data-dash-widget="'+w[0]+'"'+
+        (dashWidgetOn(w[0])?' checked':'')+'><i></i></span>'+
+        '<span>'+w[1]+' '+w[2]+'</span></label>').join('')+
+      '</div></div>';
+  }
+  if(st.unpaidOrders)
+    html+='<div class="table-lock-banner" role="alert" style="margin:12px 0"><b>'+
+      'Unpaid orders remain 还有未付款订单：'+st.unpaidOrders+' · '+
+      money(st.unpaidAmount)+'</b><span class="lock-note">'+
+      'Collect payment before closing 结账前先收款</span></div>';
+  const kpiIds=DASH_WIDGETS.map(w=>w[0]).filter(id=>kpis[id]&&dashWidgetOn(id));
+  if(kpiIds.length)
+    html+='<div class="stat-grid dash-kpis">'+
+      kpiIds.map(id=>kpis[id]).join('')+'</div>';
+  const cardIds=DASH_WIDGETS.map(w=>w[0]).filter(id=>cards[id]&&dashWidgetOn(id));
+  if(cardIds.length)
+    html+='<div class="dash-grid">'+cardIds.map(id=>cards[id]).join('')+'</div>';
+  if(!kpiIds.length && !cardIds.length)
+    html+='<div class="dash-empty">All cards hidden 全部卡片已隐藏 — '+
+      'tap Customize 显示设置 to show some 点显示设置打开。</div>';
+  return html;
+}
+function adminClosingHTML(){
+  if(!closingDate) closingDate=mytDateStr();
+  if(!closingOrders && !closingLoading) setTimeout(()=>loadClosing(false),0);
   let html='<div class="closing-head"><div>' +
     '<h3 style="margin:0 0 4px">Closing 结账统计</h3>' +
     '<div style="color:var(--mut);font-size:13px">Business day (MYT) 营业日 · '+
@@ -5867,59 +6411,9 @@ function adminClosingHTML(){
     '7pm-bbq-backup-'+esc(closingDate)+'.json (menu, orders, closing, settings; no passwords 菜单订单结账设置，不含密码)。</p></div>';
   if(closingLoading && !closingOrders)
     return html+'<div class="skel" style="height:150px;margin-top:16px"></div>';
-  html += '<div class="stat-grid">' +
-    stat('Revenue','营业额（已完成）',money(st.revenue),
-      'All non-cancelled 未取消合计 '+money(st.revenueAll),true) +
-    stat('Orders','订单总数',st.totalOrders,
-      'Done 已完成 '+st.completed+' · Cancelled 已取消 '+st.cancelled) +
-    stat('Open','进行中',st.active,
-      'Pending 待接单 '+st.pending+' · Cooking 制作中 '+st.cooking) +
-    stat('Avg order','平均单价',money(st.avgOrder),'per completed order 每完成单') +
-    stat('Items sold','售出件数',st.itemsSold,'completed orders 已完成订单') +
-    stat('Unpaid','未付款（已完成）',money(st.unpaidAmount),
-      st.unpaidOrders+' orders 单 · mark Paid on order card 在订单卡标记') +
-    '</div>';
-  html += '<div class="closing-cols">' +
-    '<div class="card"><h3>Payment 付款</h3>' +
-      '<div class="rank-row"><span>Paid 已付款 <span style="color:var(--mut)">'+
-        st.paidOrders+' 单</span></span><b>'+money(st.paidAmount)+'</b></div>' +
-      '<div class="rank-row"><span>Unpaid 未付款 <span style="color:var(--mut)">'+
-        st.unpaidOrders+' 单</span></span><b>'+money(st.unpaidAmount)+'</b></div>' +
-      '<div style="color:var(--mut);font-size:12.5px;margin-top:9px">'+
-      'Counter payment is marked manually on each order card. 柜台付款在订单卡上手动标记。</div></div>' +
-    (st.unpaidOrders?'<div class="table-lock-banner" role="alert" style="margin-bottom:12px"><b>Unpaid orders remain 还有未付款订单：'+st.unpaidOrders+' · '+money(st.unpaidAmount)+'</b><span class="lock-note">Collect payment before closing 结账前先收款</span></div>':'') +
-    '<div class="card"><h3>Top dishes 热销排行</h3><p style="color:var(--mut);font-size:12.5px;margin:4px 0 8px">Revenue includes toppings 收入含加料</p>' +
-      (st.topDishes.length ? st.topDishes.map((d,i)=>'<div class="rank-row"><span>'+
-        '<span class="rn">'+(i+1)+'</span><b>'+dishNameHTML(d)+'</b> × '+d.qty+
-        '</span><b>'+money(d.revenue)+'</b></div>').join('')
-        : '<div style="color:var(--mut)">No completed orders 暂无已完成订单</div>') +
-    '</div>' +
-    '<div class="card"><h3>Revenue by hour 每小时营业额</h3>' +
-      '<div class="hour-chart">'+st.byHour.map(b=>
-        '<div class="hour-bar'+(b.revenue?'':' zero')+'" title="'+
-        String(b.hour).padStart(2,'0')+':00 · '+money(b.revenue)+' · '+b.orders+' 单">' +
-        '<i style="height:'+Math.max(2,Math.round(b.revenue/maxHour*100))+'%"></i></div>'
-        ).join('')+'</div>' +
-      '<div class="hour-labels">'+st.byHour.map(b=>'<span>'+
-        (b.hour%3===0?String(b.hour).padStart(2,'0'):'')+'</span>').join('')+'</div>' +
-    '</div>' +
-    '<div class="card"><h3>Devices per table 同桌设备</h3>' +
-      '<p style="color:var(--mut);font-size:12.5px;margin:4px 0 8px">' +
-      'Max gap between first orders of different devices at one table ' +
-      '同桌不同设备首单最大间隔 · <b>'+st.maxDeviceGapMin+' min 分钟</b></p>' +
-      (st.deviceGaps.length ? st.deviceGaps.map(g=>'<div class="rank-row"><span>Table '+
-        esc(g.table)+' <span class="name-zh">'+esc(g.table)+'号桌</span> '+
-        '<span style="color:var(--mut)">'+g.devices+' devices 台设备</span></span><b>'+
-        g.maxGapMin+' min</b></div>').join('')
-        : '<div style="color:var(--mut)">No multi-device tables 暂无多设备桌</div>') +
-    '</div>' +
-    '<div class="card"><h3>By table 各桌营业额</h3>' +
-      (st.byTable.length ? st.byTable.map(t=>'<div class="rank-row"><span>Table '+
-        esc(t.table)+' <span class="name-zh">'+esc(t.table)+'号桌</span> '+
-        '<span style="color:var(--mut)">'+t.orders+' 单</span></span><b>'+
-        money(t.revenue)+'</b></div>').join('')
-        : '<div style="color:var(--mut)">No completed orders 暂无已完成订单</div>') +
-    '</div></div>';
+  loadDashWidgets();
+  loadDashboard(false);
+  html += dashboardHTML();
   return html;
 }
 function categoryTilesHTML(){
@@ -5985,6 +6479,42 @@ function bindToppingAdmin(){
     if(last) last.querySelector('[data-top-field="name_en"]').focus();
   };
 }
+let dishFormCombo=[];
+function comboAdminRowsHTML(){
+  if(!dishFormCombo.length)
+    return '<div style="color:var(--mut);font-size:13px">Not a set 不是套餐（加组成菜品后按套餐价卖，扣组成菜库存）</div>';
+  const opts=sel=>adminMenu.filter(m=>!isCombo(m)).map(m=>
+    '<option value="'+m.id+'"'+(String(m.id)===String(sel)?' selected':'')+'>'+
+    esc((dishEn(m)||m.name)+' '+m.name)+'</option>').join('');
+  return dishFormCombo.map((c,i)=>
+    '<div class="topping-admin-row" data-combo-row="'+i+'">' +
+    '<select data-combo-field="menu_item_id">'+opts(c.menu_item_id)+'</select>' +
+    '<input data-combo-field="qty" type="number" min="1" step="1" value="'+c.qty+'">' +
+    '<span style="font-size:12px">qty 份数</span>' +
+    '<button type="button" class="mini-btn danger" data-combo-remove="'+i+'">Remove 删除</button></div>').join('');
+}
+function collectDishFormCombo(){
+  document.querySelectorAll('[data-combo-row]').forEach(row=>{
+    const i=parseInt(row.dataset.comboRow), c=dishFormCombo[i]; if(!c) return;
+    c.menu_item_id=row.querySelector('[data-combo-field="menu_item_id"]').value;
+    c.qty=Math.max(1,parseInt(row.querySelector('[data-combo-field="qty"]').value)||1);
+  });
+  return comboComponents({combo_components:dishFormCombo});
+}
+function bindComboAdmin(){
+  const box=document.getElementById('m-combo'); if(!box) return;
+  const redraw=()=>{ box.innerHTML=comboAdminRowsHTML(); bindComboAdmin(); };
+  box.querySelectorAll('[data-combo-remove]').forEach(b=>b.onclick=()=>{
+    collectDishFormCombo();
+    dishFormCombo.splice(parseInt(b.dataset.comboRemove),1); redraw(); });
+  const add=document.getElementById('m-combo-add');
+  if(add) add.onclick=()=>{
+    collectDishFormCombo();
+    const first=adminMenu.find(m=>!isCombo(m));
+    if(!first){ toast('Add dishes first 先加普通菜品'); return; }
+    dishFormCombo.push({menu_item_id:first.id,qty:1}); redraw();
+  };
+}
 function adminMenuHTML(){
   const rows = adminMenu.map(m=>'<tr>' +
     '<td>'+adminThumbHTML(m)+'</td>' +
@@ -6040,6 +6570,10 @@ function adminMenuHTML(){
     '<div id="m-toppings">'+toppingAdminRowsHTML()+'</div>' +
     '<button type="button" class="mini-btn" id="m-topping-add" style="margin-top:10px">+ Add topping 添加加料</button>' +
     '<div style="color:var(--mut);font-size:12.5px;margin-top:7px">English name, Chinese name, price RM, available 英文名、中文名、价格、是否供应</div></div>' +
+    '<div class="field" style="grid-column:1/-1"><label>Set / combo 套餐组成（选填）</label>' +
+    '<div id="m-combo">'+comboAdminRowsHTML()+'</div>' +
+    '<button type="button" class="mini-btn" id="m-combo-add" style="margin-top:10px">+ Add component 添加组成菜品</button>' +
+    '<div style="color:var(--mut);font-size:12.5px;margin-top:7px">Bundle price = dish price above; stock deducts components. 套餐价=上方价格；下单扣组成菜库存，任一组成售罄套餐自动售罄。</div></div>' +
     '</div><button class="big-btn" id="m-save">Save dish 保存菜品</button>' +
     '<button class="ghost-btn" id="m-clear">Clear form 清空表单（新增）</button></div>' +
     '<div style="overflow-x:auto"><table class="menu-tbl"><tr><th></th><th>Dish 菜品</th><th>Price 价格</th><th>Stock 库存</th><th>Available 在售</th><th>Actions 操作</th></tr>'+
@@ -6052,8 +6586,35 @@ function stockAdjHTML(m){
     '<span class="n">'+st+'</span>'+
     '<button data-stock-inc="'+m.id+'" title="Plus 1 加1">+</button></span>';
 }
+let invSales7=null, invSalesLoading=false;
+async function loadInvSales(){
+  if(invSales7||invSalesLoading) return;
+  invSalesLoading=true;
+  try{
+    const to=mytDateStr();
+    const from=mytDateStr(new Date(Date.now()-6*86400000));
+    const orders=await DB.listOrdersRange(from,to)||[];
+    const sold={};
+    orders.filter(o=>o.status!=='cancelled').forEach(o=>
+      (o.items||[]).forEach(it=>{ if(it.menu_item_id)
+        sold[it.menu_item_id]=(sold[it.menu_item_id]||0)+Number(it.qty||0); }));
+    invSales7=sold;
+  }catch(e){ invSales7={}; }
+  invSalesLoading=false;
+  if(adminTab==='inventory') drawAdmin();
+}
+function restockSuggestion(m){
+  const st=stockOf(m); if(st===null||isCombo(m)) return null;
+  const sold7=(invSales7&&invSales7[m.id])||0;
+  const avgDay=sold7/7;
+  const target=Math.max(defaultStockOf(m)||0,Math.ceil(avgDay*2),
+    lowStockThreshold()+1);
+  return {sold7,avgDay:Math.round(avgDay*10)/10,target,
+    add:Math.max(0,target-st)};
+}
 function adminInventoryHTML(){
-  const low = adminMenu.filter(m=>{const st=stockOf(m);return st!==null&&st>0&&st<=LOW_STOCK;}).length;
+  loadInvSales();
+  const low = adminMenu.filter(m=>{const st=stockOf(m);return st!==null&&st>0&&st<=lowStockThreshold();}).length;
   const out = adminMenu.filter(m=>stockOf(m)===0).length;
   const unlim = adminMenu.filter(m=>stockOf(m)===null).length;
   const rows = adminMenu.map(m=>{
@@ -6063,6 +6624,13 @@ function adminInventoryHTML(){
       esc(m.category)+(ds!==null?' · Daily default 每日默认 '+ds:'')+'</span></td>' +
     '<td>'+stockBadgeHTML(m)+'</td>' +
     '<td>'+stockAdjHTML(m)+'</td>' +
+    '<td>'+(()=>{ const sg=restockSuggestion(m);
+      if(!sg) return '<span style="color:var(--mut);font-size:12.5px">—</span>';
+      return '<div style="font-size:12.5px;line-height:1.5">Sold 7d 近七天售 '+sg.sold7+
+        ' · ~'+sg.avgDay+'/day 天<br>Suggest 建议补 <b>'+sg.add+'</b> → '+sg.target+'</div>'+
+        (sg.add>0?'<button class="mini-btn" data-restock-suggest="'+m.id+
+          '" data-add="'+sg.add+'">Restock +'+sg.add+' 补货</button>':'');
+    })()+'</td>' +
     '<td><span class="stock-set"><input type="number" min="0" step="1" data-stock-input="'+m.id+'" '+
       'placeholder="'+(st===null?'∞':st)+'" value="'+(st===null?'':st)+'">' +
       '<button class="mini-btn" data-stock-set="'+m.id+'">Set 设置</button></span>'+
@@ -6075,6 +6643,9 @@ function adminInventoryHTML(){
     '<span class="stock-badge out">Sold out 售罄 · '+out+'</span>' +
     '<span class="stock-badge unlimited">Unlimited 不限量 · '+unlim+'</span></div>' +
     '<div class="inv-actions" style="margin-top:14px">' +
+    '<div class="field"><label>Low stock alert at 库存低于提醒</label>' +
+    '<input id="inv-low-stock" type="number" min="0" max="999" step="1" value="'+lowStockThreshold()+'"></div>' +
+    '<button class="mini-btn" id="inv-low-stock-save" style="padding:13px 20px">Save alert 保存提醒线</button>' +
     '<div class="field"><label>Restock all to 一键补满到</label>'+
     '<input id="inv-restock-qty" type="number" min="0" step="1" value="50"></div>' +
     '<button class="mini-btn" id="inv-restock" style="padding:13px 20px">Restock all 一键补满</button>' +
@@ -6083,7 +6654,7 @@ function adminInventoryHTML(){
     '(unlimited stays unlimited). Daily reset applies each dish\'s daily default. '+
     '一键补满只动有库存数的菜；今日重置按每道菜的每日默认库存。</p></div>' +
     '<div style="overflow-x:auto"><table class="menu-tbl inv-tbl"><tr><th></th><th>Dish 菜品</th>'+
-    '<th>Status 状态</th><th>Adjust 调整</th><th>Set stock 设置库存</th></tr>'+rows+'</table></div>';
+    '<th>Status 状态</th><th>Adjust 调整</th><th>Restock suggestion 补货建议</th><th>Set stock 设置库存</th></tr>'+rows+'</table></div>';
 }
 function adminQRHTML(){
   const base = location.origin + location.pathname;
@@ -6136,7 +6707,11 @@ function adminSettingsHTML(){
     '<div class="field"><label>Number of tables 桌子数量（1–50）</label>' +
     '<input id="s-table-count" type="number" min="1" max="50" step="1" value="'+tableCount+'"></div>' +
     '<p style="color:var(--mut);font-size:13px;line-height:1.6">Adding tables: increase this number, save, then print QR codes for the new tables only. Existing table QR codes stay valid — no need to reprint. 加桌：改大数字保存，再到 QR 页只打印新桌的码，老桌二维码不变不用重打。</p>' +
-    '<button class="big-btn" id="s-table-count-save">Save table count 保存桌数</button></div>' +
+    '<button class="big-btn" id="s-table-count-save">Save table count 保存桌数</button>' +
+    '<div class="field"><label>Low stock alert at 库存低于多少提醒</label>' +
+    '<input id="s-low-stock" type="number" min="0" max="999" step="1" value="'+lowStockThreshold()+'"></div>' +
+    '<p style="color:var(--mut);font-size:13px;line-height:1.6">Dishes at or below this show Low stock / Only X left. 库存≤此数显示库存低/只剩X份；0 份自动售罄。</p>' +
+    '<button class="big-btn" id="s-low-stock-save">Save low-stock alert 保存低库存提醒</button></div>' +
     '<div class="card"><h3 style="margin-top:0">Receipt printing 小票打印</h3>' +
     '<p style="color:var(--mut);line-height:1.6;font-size:14px">每单打两张：<b>商家联</b>（厨房看菜）+ <b>客户联</b>（给顾客）。' +
     '热敏打印机需先装成系统打印机，打印时在弹窗里选它。</p>' +
@@ -6154,6 +6729,9 @@ function adminSettingsHTML(){
     '<div class="field"><label>Auto-print copies 自动打印联次</label><select id="s-rc-auto-copies">' +
     '<option value="both"'+(rc.autoPrintCopies!=='merchant'?' selected':'')+'>商家联 + 客户联</option>' +
     '<option value="merchant"'+(rc.autoPrintCopies==='merchant'?' selected':'')+'>只商家联（后厨）</option></select></div>' +
+    '<div class="field"><label>Kitchen split print 后厨分单打印</label>' +
+    '<label class="switch"><input type="checkbox" id="s-rc-split"'+(rc.splitPrint?' checked':'')+'><i></i></label>' +
+    '<span style="font-size:13px;color:var(--mut);margin-left:10px">商家联按 BBQ 烧烤 / Drinks 饮品 / Other 其他分开打</span></div>' +
     '<button class="big-btn" id="s-rc-save">Save print settings 保存打印设置</button>' +
     '<button class="ghost-btn" id="s-rc-test">Print test receipt 打印测试小票（商家联+客户联）</button></div>' +
     '<div class="card"><h3 style="margin-top:0">Remark presets 备注选项</h3>' +
@@ -6205,6 +6783,18 @@ function adminSettingsHTML(){
     [1,2,3,4,5].map(n=>'<option value="'+n+'"'+(Number(al.vibRepeat)===n?' selected':'')+'>'+n+'</option>').join('') +
     '</select></div>' +
     '<button type="button" class="big-btn" id="s-alert-test">Test play 试听 + 震动</button></div>' +
+    '<div class="card"><h3 style="margin-top:0">Staff roles 员工角色</h3>' +
+    '<p style="color:var(--mut);line-height:1.6;font-size:14px">Admin 管理员：全部。Cashier 收银：订单/后厨/结账/收款，不能改菜单库存设置。Kitchen 后厨：只能看后厨屏接单完成。留空保存 = 删除该角色 PIN。</p>' +
+    '<div class="field"><label>Cashier PIN 收银密码（4–8 位数字）</label>' +
+    '<input id="s-cashier-pin" type="password" inputmode="numeric" maxlength="8" placeholder="••••"></div>' +
+    '<button class="big-btn" id="s-cashier-pin-save">Save cashier PIN 保存收银密码</button>' +
+    '<div class="field"><label>Kitchen PIN 后厨密码（4–8 位数字）</label>' +
+    '<input id="s-kitchen-pin" type="password" inputmode="numeric" maxlength="8" placeholder="••••"></div>' +
+    '<button class="big-btn" id="s-kitchen-pin-save">Save kitchen PIN 保存后厨密码</button></div>' +
+    '<div class="card"><h3 style="margin-top:0">Operation log 操作日志</h3>' +
+    '<p style="color:var(--mut);line-height:1.6;font-size:14px">Recent merchant actions with role. 最近商家操作及角色。</p>' +
+    '<div id="op-log-list"><div style="color:var(--mut)">Loading 加载中…</div></div>' +
+    '<button class="ghost-btn" id="op-log-refresh">Refresh log 刷新日志</button></div>' +
     '<div class="card"><h3 style="margin-top:0">Local backup 本地备份</h3>' +
     '<p style="color:var(--mut);line-height:1.6;font-size:14px">每天 <b>Close day 今日结账</b> 时自动下载备份文件 ' +
     '<b>7pm-bbq-backup-YYYY-MM-DD.json</b>（全部菜单含加料/库存/图片、全部订单、结账记录、店铺与小票设置；' +
@@ -6550,6 +7140,7 @@ function bindAdminTab(){
           '确认已收款？','Paid','已付款',false,'Cancel','取消')) return;
       }
       await DB.setPaid(id,paid,!paid);
+      logOperation('set_paid',{id,paid});
       [adminOrders,closingOrders||[]].forEach(list=>{
         const x=list.find(y=>String(y.id)===String(id));
         if(x){ x.paid=paid; x.paid_method=paid?'cash':''; }
@@ -6558,7 +7149,11 @@ function bindAdminTab(){
       showUndoToast((paid?'Paid 已付款':'Unpaid 未付款')+' · Table '+o.table_no+' 号桌',
         {kind:'paid',id,expectedPaid:paid,restorePaid:!paid});
     }catch(e){
-      toast('Paid mark failed 付款标记失败：'+e.message+
+      if(isNetworkError(e)){
+        queueOffline({kind:'paid',id,paid});
+        o.paid=paid; o.paid_method=paid?'cash':''; drawAdmin();
+        toast('Offline — queued 离线已排队，恢复网络自动同步');
+      }else toast('Paid mark failed 付款标记失败：'+e.message+
         (LIVE?'（请先运行结账 SQL 加 paid 列）':''));
     }finally{
       orderActionBusy.delete(String(id)); setOrderButtonsDisabled(id,false);
@@ -6669,8 +7264,29 @@ function bindAdminTab(){
     if(dateInp) dateInp.onchange=()=>{
       closingDate=dateInp.value||mytDateStr();
       closingOrders=null; closingSnapshot=null;
+      dashOrders=null; dashMonthly=null; dashLoadedAt=0;
       drawAdmin(); loadClosing(true);
     };
+    document.querySelectorAll('[data-dash-range]').forEach(b=>b.onclick=()=>{
+      dashRange=b.dataset.dashRange; LS.set('qr_closing_range',dashRange);
+      dashOrders=null; dashLoadedAt=0; drawAdmin(); loadDashboard(true);
+    });
+    const dashCustomBtn=document.getElementById('dash-customize');
+    if(dashCustomBtn) dashCustomBtn.onclick=()=>{
+      dashCustomizeOpen=!dashCustomizeOpen; drawAdmin();
+    };
+    document.querySelectorAll('[data-dash-widget]').forEach(inp=>{
+      inp.onchange=async()=>{
+        if(!dashWidgets) dashWidgets=LS.get('qr_dashboard_widgets',{})||{};
+        dashWidgets[inp.dataset.dashWidget]=inp.checked;
+        LS.set('qr_dashboard_widgets',dashWidgets);
+        drawAdmin();
+        try{ await DB.saveDashboardWidgets(dashWidgets); }
+        catch(e){ toast(e.message); }
+        if(inp.dataset.dashWidget==='monthly' && inp.checked)
+          loadDashboard(true);
+      };
+    });
     const csvBtn=document.getElementById('closing-csv');
     if(csvBtn) csvBtn.onclick=()=>{
       const csv=closingCSV(closingOrders||[]);
@@ -6735,6 +7351,21 @@ function bindAdminTab(){
     };
   }
   if(adminTab==='inventory'){
+    const invLowSave=document.getElementById('inv-low-stock-save');
+    if(invLowSave) invLowSave.onclick=async()=>{
+      try{ const n=await DB.saveLowStockThreshold(
+          document.getElementById('inv-low-stock').value);
+        toast('Low-stock alert saved 低库存提醒已保存：≤'+n); drawAdmin(); }
+      catch(e){ toast(e.message); }
+    };
+    main.querySelectorAll('[data-restock-suggest]').forEach(b=>b.onclick=async()=>{
+      const add=parseInt(b.dataset.add)||0;
+      try{ await DB.adjustStock(b.dataset.restockSuggest,add);
+        logOperation('restock_suggest',{id:b.dataset.restockSuggest,add});
+        toast('Restocked +'+add+' 已补货 +'+add); }
+      catch(e){ toast('补货失败：'+e.message); }
+      refreshAdmin(false);
+    });
     document.getElementById('inv-restock').onclick=async()=>{
       const qty=parseInt(document.getElementById('inv-restock-qty').value);
       if(isNaN(qty)||qty<0){ toast('请输入补满数量'); return; }
@@ -6764,6 +7395,7 @@ function bindAdminTab(){
       if(next==='cancelled' &&
          !await confirmMerchantAction(o,'Cancel order?','确认取消订单？','Cancel','取消订单',true)) return;
       await DB.setOrderStatus(id,next);
+      logOperation('order_status',{id,status:next});
       [adminOrders,closingOrders||[]].forEach(list=>{
         const x=list.find(y=>String(y.id)===String(id));
         if(x){ x.status=next; if(next==='cooking'&&!x.accepted_at) x.accepted_at=new Date().toISOString(); }
@@ -6774,7 +7406,13 @@ function bindAdminTab(){
       showUndoToast(label+' · Table '+o.table_no+' 号桌',
         {kind:'status',id,expectedStatus:next,restoreStatus:prev});
       refreshAdmin(false);
-    }catch(e){ toast('操作失败：'+e.message); }
+    }catch(e){
+      if(isNetworkError(e)){
+        queueOffline({kind:'status',id,status:next});
+        o.status=next; drawAdmin();
+        toast('Offline — queued 离线已排队，恢复网络自动同步');
+      }else toast('操作失败：'+e.message);
+    }
     finally{
       orderActionBusy.delete(String(id)); setOrderButtonsDisabled(id,false);
     }
@@ -6782,7 +7420,7 @@ function bindAdminTab(){
   if(adminTab==='menu'){
     bindDishImageField();
     bindCategoryPicker();
-    bindToppingAdmin();
+    bindToppingAdmin(); bindComboAdmin();
     main.querySelectorAll('[data-avail]').forEach(cb=>cb.onchange=async()=>{
       const m = adminMenu.find(x=>String(x.id)===String(cb.dataset.avail));
       if(!m) return;
@@ -6817,6 +7455,9 @@ function bindAdminTab(){
       dishFormToppings=normalizeToppings(m.toppings);
       const topBox=document.getElementById('m-toppings');
       if(topBox){ topBox.innerHTML=toppingAdminRowsHTML(); bindToppingAdmin(); }
+      dishFormCombo=comboComponents(m);
+      const comboBox=document.getElementById('m-combo');
+      if(comboBox){ comboBox.innerHTML=comboAdminRowsHTML(); bindComboAdmin(); }
       window.scrollTo({top:0,behavior:'auto'});
       toast('Editing 正在编辑：'+m.name);
     });
@@ -6841,6 +7482,9 @@ function bindAdminTab(){
       setDishFormImage(''); dishFormToppings=[];
       const topBox=document.getElementById('m-toppings');
       if(topBox){ topBox.innerHTML=toppingAdminRowsHTML(); bindToppingAdmin(); }
+      dishFormCombo=[];
+      const comboBox=document.getElementById('m-combo');
+      if(comboBox){ comboBox.innerHTML=comboAdminRowsHTML(); bindComboAdmin(); }
     };
     document.getElementById('m-save').onclick=async()=>{
       if(dishImageUploading){ toast('图片上传中，请稍等'); return; }
@@ -6857,9 +7501,11 @@ function bindAdminTab(){
         image_url:dishFormImageUrl,
         description:document.getElementById('m-desc').value.trim(),
         sort_order:parseInt(document.getElementById('m-sort').value)||0,
-        stock:parseStockInput(document.getElementById('m-stock').value),
+        stock:collectDishFormCombo().length?null:
+          parseStockInput(document.getElementById('m-stock').value),
         default_stock:parseStockInput(document.getElementById('m-default-stock').value),
-        available:old?old.available:true,toppings:collectDishFormToppings()};
+        available:old?old.available:true,toppings:collectDishFormToppings(),
+        combo_components:collectDishFormCombo()};
       try{ await DB.saveMenuItem(item); dishFormImageUrl=''; toast('已保存：'+name); }
       catch(e){ toast('保存失败：'+e.message); }
       if(document.activeElement) document.activeElement.blur();
@@ -6988,6 +7634,7 @@ function bindAdminTab(){
         width:parseInt(document.getElementById('s-rc-width').value)||80,
         autoPrint:document.getElementById('s-rc-auto').checked,
         autoPrintCopies:document.getElementById('s-rc-auto-copies').value,
+        splitPrint:document.getElementById('s-rc-split').checked,
         address:document.getElementById('s-rc-address').value.trim(),
         phone:document.getElementById('s-rc-phone').value.trim()});
       toast('打印设置已保存');
@@ -6997,6 +7644,7 @@ function bindAdminTab(){
         width:parseInt(document.getElementById('s-rc-width').value)||80,
         autoPrint:document.getElementById('s-rc-auto').checked,
         autoPrintCopies:document.getElementById('s-rc-auto-copies').value,
+        splitPrint:document.getElementById('s-rc-split').checked,
         address:document.getElementById('s-rc-address').value.trim(),
         phone:document.getElementById('s-rc-phone').value.trim()});
       printOrderReceipt({id:'test-'+uid(),table_no:'5',total:17.30,status:'pending',
@@ -7004,6 +7652,42 @@ function bindAdminTab(){
         items:[{name:'羊肉串',name_en:'Lamb Skewers',price:5.90,qty:2,remark:'少辣'},
                {name:'牛肉串',name_en:'Beef Skewers',price:5.50,qty:1,remark:''}]});
     };
+    const lowStockSave=document.getElementById('s-low-stock-save');
+    if(lowStockSave) lowStockSave.onclick=async()=>{
+      try{ const n=await DB.saveLowStockThreshold(
+          document.getElementById('s-low-stock').value);
+        toast('Low-stock alert saved 低库存提醒已保存：≤'+n); drawAdmin(); }
+      catch(e){ toast(e.message); }
+    };
+    const staffPinBind=(btnId,inputId,role,label)=>{
+      const btn=document.getElementById(btnId); if(!btn) return;
+      btn.onclick=async()=>{
+        const pin=document.getElementById(inputId).value.trim();
+        if(pin && !/^\d{4,8}$/.test(pin)){
+          toast('PIN must be 4–8 digits PIN 需 4–8 位数字'); return; }
+        try{ await DB.setStaffPin(role,pin);
+          document.getElementById(inputId).value='';
+          toast(pin?label+' PIN saved 已保存':label+' PIN removed 已删除'); }
+        catch(e){ toast(e.message); }
+      };
+    };
+    staffPinBind('s-cashier-pin-save','s-cashier-pin','cashier','Cashier 收银');
+    staffPinBind('s-kitchen-pin-save','s-kitchen-pin','kitchen','Kitchen 后厨');
+    const loadOpLog=async()=>{
+      const box=document.getElementById('op-log-list'); if(!box) return;
+      try{
+        const rows=await DB.listOperationLog(50);
+        box.innerHTML=rows.length?rows.map(r=>
+          '<div class="rank-row"><span><b>'+esc(r.action)+'</b> '+
+          '<span style="color:var(--mut)">'+esc(r.role||'')+' · '+
+          esc(fmtMYT(r.at||r.created_at))+'</span></span><span>'+
+          esc(JSON.stringify(r.detail||{}).slice(0,60))+'</span></div>').join('')
+          :'<div style="color:var(--mut)">No log yet 暂无日志</div>';
+      }catch(e){ box.innerHTML='<div style="color:var(--mut)">'+
+        esc(e.message)+'</div>'; }
+    };
+    const opLogRefresh=document.getElementById('op-log-refresh');
+    if(opLogRefresh){ opLogRefresh.onclick=loadOpLog; loadOpLog(); }
     const closingTimeoutSel=document.getElementById('s-closing-timeout');
     if(closingTimeoutSel) closingTimeoutSel.onchange=()=>{
       const warn=document.getElementById('s-closing-timeout-warn');
