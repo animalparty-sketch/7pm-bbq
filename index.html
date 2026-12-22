@@ -694,6 +694,7 @@ letter-spacing:9px;padding:14px;border:1.5px solid #d8c9ab;border-radius:13px;ba
 .bar-fill{height:100%;background:linear-gradient(90deg,#9a7a3f,var(--gold));border-radius:999px;min-width:2px}
 .dash-empty{color:var(--mut);font-size:14px;padding:8px 0}
 .recon-panel{border:2px solid #9a7a3f;background:linear-gradient(180deg,#fffaf0,var(--card))}
+#dash-recon{border:1.5px solid #9a7a3f;background:#1d1712;color:#e8d9b8;font-weight:850}
 .recon-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:10px 0}
 .recon-cell{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
 .recon-cell .rl{font-size:12px;color:var(--mut);font-weight:700;letter-spacing:.6px}
@@ -6346,6 +6347,20 @@ function suspiciousAlertHTML(){
     '<button type="button" class="mini-btn" data-suspicious-dismiss="'+
     esc(a.sig)+'">Dismiss 知道了</button></div>').join('');
 }
+let adminHeaderRO=null;
+function syncAdminHeaderH(){
+  const hdr=document.querySelector('header.top');
+  const app=document.getElementById('app');
+  if(!hdr||!app) return;
+  app.style.setProperty('--admin-header-h',hdr.offsetHeight+'px');
+  if(window.ResizeObserver && hdr._adminHObserved!==true){
+    hdr._adminHObserved=true;
+    if(adminHeaderRO) adminHeaderRO.disconnect();
+    adminHeaderRO=new ResizeObserver(()=>syncAdminHeaderH());
+    adminHeaderRO.observe(hdr);
+  }
+}
+window.addEventListener('resize',()=>syncAdminHeaderH(),{passive:true});
 function ensureBackToTop(){
   let btn=document.getElementById('back-to-top');
   if(!btn){
@@ -6355,8 +6370,9 @@ function ensureBackToTop(){
     btn.setAttribute('aria-label','Back to top 回到顶部');
     btn.onclick=()=>window.scrollTo({top:0,behavior:'smooth'});
     document.body.appendChild(btn);
-    const onScroll=()=>btn.classList.toggle('show',
-      window.scrollY>500 && !!document.getElementById('admin-main'));
+    const onScroll=()=>{ syncAdminHeaderH();
+      btn.classList.toggle('show',
+      window.scrollY>500 && !!document.getElementById('admin-main')); };
     window.addEventListener('scroll',onScroll,{passive:true});
     btn._onScroll=onScroll;
   }
@@ -6366,9 +6382,8 @@ function drawAdmin(){
   const main = document.getElementById('admin-main');
   if(!main) return;
   ensureBackToTop();
-  const hdr=document.querySelector('header.top');
-  if(hdr) document.getElementById('app').style
-    .setProperty('--admin-header-h',hdr.offsetHeight+'px');
+  syncAdminHeaderH();
+  requestAnimationFrame(()=>syncAdminHeaderH());
   const pending = adminOrders.filter(o=>o.status==='pending').length;
   const lowN = adminMenu.filter(m=>{const st=stockOf(m);return st!==null&&st<=lowStockThreshold();}).length;
   const kdsActive = adminOrders.filter(o=>['pending','cooking','served'].includes(o.status)).length;
@@ -8561,6 +8576,11 @@ function bindAdminTab(){
         dashWidgets._order=RECON_WIDGETS.concat(
           DASH_WIDGETS.map(w=>w[0]).filter(id=>!RECON_WIDGETS.includes(id))); }
       drawAdmin(); await saveDashWidgets();
+      const panel=document.getElementById('recon-panel');
+      if(panel){ syncAdminHeaderH();
+        const y=panel.getBoundingClientRect().top+window.scrollY-
+          ((document.querySelector('header.top')||{}).offsetHeight||100)-8;
+        window.scrollTo({top:Math.max(0,y),behavior:'smooth'}); }
     };
     ['cash','transfer','refund','note'].forEach(k=>{
       const el=document.getElementById('recon-'+k);
@@ -9220,7 +9240,8 @@ boot();
      (location.protocol === 'https:' || location.hostname === 'localhost' ||
       location.hostname === '127.0.0.1')){
     window.addEventListener('load', ()=>{
-      navigator.serviceWorker.register('sw.js').catch(()=>{});
+      navigator.serviceWorker.register('sw.js')
+        .then(reg=>reg.update()).catch(()=>{});
     });
   }
 })();
