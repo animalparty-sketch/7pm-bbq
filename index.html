@@ -1179,6 +1179,16 @@ table.menu-tbl:not(.inv-tbl) td:nth-child(4){overflow:hidden}
   table.menu-tbl:not(.inv-tbl) td:nth-child(6){width:17%}
 }
 button:disabled{cursor:not-allowed!important}
+
+.pay-row{flex-direction:column;align-items:stretch;gap:10px}
+.pay-btn{width:100%;padding:17px 10px;border-radius:14px;font-size:17px;font-weight:900;background:#1d1712;color:#f0d9a0;border:1px solid #1d1712}
+.pay-btn.on{background:#fff;color:var(--ink);border:2px solid #c9b896}
+.pay-print-btn{width:100%;padding:17px 10px;border-radius:14px;font-size:17px;font-weight:900;background:#fff;color:var(--ink);border:2px solid #c9b896}
+.table-card-actions{flex-direction:column;align-items:stretch}
+.table-bill-btn,.table-paid-btn{width:100%;padding:17px 10px;border-radius:14px;font-size:17px;font-weight:900}
+.table-bill-btn{background:#fff;border:2px solid #c9b896;color:var(--ink)}
+.table-paid-btn{background:#1d1712;border:1px solid #1d1712;color:#f0d9a0}
+.finished-actions{flex-direction:column;align-items:stretch}
 </style>
 </head>
 <body>
@@ -4466,6 +4476,7 @@ function printReceiptParts(parts){
   setTimeout(cleanup,1500); /* afterprint 不触发的浏览器兜底 */
   return true;
 }
+const printedBillIds=new Set();
 function printReceipts(orders,copies){
   const list=(Array.isArray(orders)?orders:[orders]).filter(Boolean);
   if(!list.length) return false;
@@ -4478,7 +4489,7 @@ function printReceipts(orders,copies){
     }
     if(copies!=='merchant') parts.push(customerReceiptHTML(o));
   });
-  return printReceiptParts(parts);
+  const ok=printReceiptParts(parts); if(ok) list.forEach(o=>printedBillIds.add(String(o.id))); return ok;
 }
 function printOrderReceipt(o){ return printReceipts([o],'both'); }
 function printTableBill(orders,copies){
@@ -4492,7 +4503,7 @@ function printTableBill(orders,copies){
   if(mode!=='merchant'){
     const h=tableBillReceiptHTML(orders,'customer'); if(h) parts.push(h);
   }
-  return parts.length ? printReceiptParts(parts) : false;
+  const ok=parts.length ? printReceiptParts(parts) : false; if(ok) orders.forEach(o=>printedBillIds.add(String(o.id))); return ok;
 }
 
 
@@ -5075,6 +5086,34 @@ function confirmMerchantAction(o,titleEn,titleZh,goEn,goZh,danger,backEn,backZh)
     mask.querySelector('#confirm-back').focus();
   });
 }
+function confirmPrintedBill(o,orders,printFn){
+  const list=orders||[o];
+  if(list.every(x=>printedBillIds.has(String(x.id))))
+    return confirmMerchantAction(o,'Confirm payment received?','确认已收款？','Paid','已付款',false,'Cancel','取消');
+  return new Promise(resolve=>{
+    document.querySelectorAll('.confirm-mask').forEach(el=>el.remove());
+    const mask=document.createElement('div'); mask.className='confirm-mask'; mask.id='merchant-confirm';
+    mask.innerHTML='<div class="confirm-box"><h3>Bill printed? 已打印账单？</h3>'+
+      '<div class="confirm-meta">Table '+esc(o.table_no)+' · '+esc(o.table_no)+' 号桌<br><b>'+money(o.total)+'</b></div>'+
+      '<div class="confirm-actions" style="flex-direction:column;align-items:stretch">'+
+      '<button type="button" class="confirm-back" id="confirm-print-first" style="width:100%;padding:15px">Print first 先打印账单</button>'+
+      '<button type="button" class="confirm-go" id="confirm-go" style="width:100%;padding:15px">Already printed, mark paid 已打印，标记已付款</button>'+
+      '<button type="button" class="confirm-back" id="confirm-back" style="width:100%;padding:15px">Cancel 取消</button></div></div>';
+    document.body.appendChild(mask);
+    const done=v=>{mask.remove();document.removeEventListener('keydown',onKey);resolve(v);};
+    const onKey=e=>{if(e.key==='Escape')done(false);};
+    document.addEventListener('keydown',onKey);
+    mask.addEventListener('click',e=>{if(e.target===mask)done(false);});
+    mask.querySelector('#confirm-back').onclick=()=>done(false);
+    mask.querySelector('#confirm-go').onclick=()=>done(true);
+    mask.querySelector('#confirm-print-first').onclick=async()=>{
+      mask.remove(); document.removeEventListener('keydown',onKey);
+      if(printFn && !printFn()) toast('打印被浏览器拦截，请再点一次');
+      resolve(await confirmMerchantAction(o,'Confirm payment received?','确认已收款？','Paid','已付款',false,'Cancel','取消'));
+    };
+  });
+}
+
 function confirmDialog(title,body,goLabel,danger){
   return new Promise(resolve=>{
     document.querySelectorAll('.confirm-mask').forEach(el=>el.remove());
@@ -5547,12 +5586,12 @@ function orderCardHTML(o,opts){
      '<div class="sum-row grand"><span>'+(merged?'Round total 本轮合计':'Total 合计')+
     '</span><span>'+money(o.total)+'</span></div>' +
     (!merged && o.status==='done'
-      ? '<div class="pay-row no-print"><button type="button" class="pay-btn'+
+      ? '<div class="pay-row no-print"><button type="button" class="pay-print-btn" data-print="'+o.id+'">Print bill 打印账单</button><button type="button" class="pay-btn'+
         (isPaid(o)?' on':'')+'" data-paid-toggle="'+(!isPaid(o))+'" data-id="'+o.id+
         '" aria-pressed="'+isPaid(o)+'">'+
-        (isPaid(o)?'Mark unpaid 设为未付款':'Print bill & pay 打印账单并付款')+'</button></div>' : '') +
+        (isPaid(o)?'Mark unpaid 设为未付款':'Mark paid 标记已付款')+'</button></div>' : '') +
     '<div class="oc-actions no-print">'+nextBtn+
-      '<button class="btn-print" data-print="'+o.id+'">Print 打印小票</button>' +
+      (o.status==='done'?'':'<button class="btn-print" data-print="'+o.id+'">Print 打印小票</button>') +
       (!merged && isOpenTableOrder(o)
         ? tableSessionActionsHTML(o.table_no,o._tableUnpaidTotal||o.total) : '') +
       '</div>' +
@@ -5587,7 +5626,7 @@ function tableCardHTML(rounds){
       '<button type="button" class="table-bill-btn" data-table-bill="'+esc(sessionId)+
         '">Print table bill 打印本桌账单</button>' +
       '<button type="button" class="table-paid-btn" data-table-paid="'+esc(sessionId)+
-        '"'+(canPay?'':' disabled')+'>Print bill & pay 打印账单并付款</button>' +
+        '"'+(canPay?'':' disabled')+'>Mark paid 标记已付款</button>' +
       (!allDone?'<span class="table-paid-note">Complete all rounds first 先完成全部轮次</span>':'') +
       tableSessionActionsHTML(first.table_no,unpaid) +
     '</div></section>';
@@ -5712,7 +5751,7 @@ function finishedOrderRowHTML(o){
     (o.status==='done'
       ? '<button type="button" class="table-paid-btn" data-paid-toggle="'+(!isPaid(o))+
         '" data-id="'+esc(o.id)+'">'+
-        (isPaid(o)?'Mark unpaid 设为未付款':'Print bill & pay 打印账单并付款')+'</button>' : '')+
+        (isPaid(o)?'Mark unpaid 设为未付款':'Mark paid 标记已付款')+'</button>' : '')+
     '</div></div></div>';
 }
 function adminFinishedHTML(finished){
@@ -7074,13 +7113,7 @@ function bindAdminTab(){
     ids.forEach(id=>orderActionBusy.add(id)); b.disabled=true;
     const paidIds=[];
     try{
-      /* checkout: print customer+merchant bill FIRST, then confirm payment */
-      if(!printTableBill(rounds))
-        toast('打印被浏览器拦截，请再点一次');
-      if(!await confirmMerchantAction(
-        {table_no:rounds[0].table_no,total},
-        'Confirm payment received?','确认已收款？','Paid','已付款',false,
-        'Cancel','取消')) return;
+      if(!await confirmPrintedBill({table_no:rounds[0].table_no,total},unpaid,()=>printTableBill(rounds))) return;
       for(const o of unpaid){
         await DB.setPaid(o.id,true,false); paidIds.push(String(o.id));
       }
@@ -7132,12 +7165,7 @@ function bindAdminTab(){
     orderActionBusy.add(String(id)); setOrderButtonsDisabled(id,true);
     try{
       if(paid){
-        /* checkout: print bill first, then confirm payment received */
-        if(!printReceipts([o],receiptSettings().autoPrintCopies==='merchant'
-            ? 'merchant' : 'both'))
-          toast('打印被浏览器拦截，请再点一次');
-        if(!await confirmMerchantAction(o,'Confirm payment received?',
-          '确认已收款？','Paid','已付款',false,'Cancel','取消')) return;
+        if(!await confirmPrintedBill(o,[o],()=>printOrderReceipt(o))) return;
       }
       await DB.setPaid(id,paid,!paid);
       logOperation('set_paid',{id,paid});
