@@ -1013,12 +1013,12 @@ border:1.5px solid var(--line);background:#fff;color:var(--ink);min-height:86px}
 .table-tile .tt-meta{font-size:12px;color:var(--mut);margin-top:5px;line-height:1.5;
 font-variant-numeric:tabular-nums}
 .table-tile.empty{background:#f1ede6;color:#8a7f6d;border-color:#e0d8c8}
-.table-tile.pending{background:#fff3d2;border-color:#dfb95f;color:#654600;
+.table-tile.pending{background:#fde3e0;border:2px solid #d93a2b;color:#8f1d12;
 animation:tile-pulse 1.6s ease-in-out infinite}
-.table-tile.cooking{background:#fbf0d3;border-color:var(--gold);color:#6d5310}
-.table-tile.unpaid{background:#e5f3ea;border-color:#8fc3a3;color:#1f5c3a}
+.table-tile.cooking{background:#ffe8d1;border:2px solid #e07b1f;color:#8a4a08}
+.table-tile.unpaid{background:#dff2e4;border:2px solid #1e9e57;color:#145c33}
 .table-tile.paid{background:#efece6;border-color:#ddd5c6;color:#8a7f6d;opacity:.75}
-.table-tile.occupied{background:#fffdf9;border-color:var(--gold);color:#6d5310}
+.table-tile.occupied{background:#e3ecfd;border:2px solid #4a7dd9;color:#234a8a}
 @keyframes tile-pulse{0%,100%{box-shadow:0 0 0 0 rgba(223,185,95,.0)}
 50%{box-shadow:0 0 0 5px rgba(223,185,95,.45)}}
 .order-filters{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
@@ -7303,6 +7303,37 @@ function tableOverviewState(table,open){
     unpaidDone:mine.filter(o=>o.status==='done'&&!isPaid(o)).length};
   return {table,state,label,rounds,unpaid,oldest,counts};
 }
+function takeawayQueueHTML(list){
+  const rows=list.slice().sort((a,b)=>
+    (a.pickup_seq||9999)-(b.pickup_seq||9999) ||
+    new Date(a.created_at)-new Date(b.created_at));
+  const chip=o=>{
+    const m={pending:['#d93a2b','#fff'],confirmed:isPaid(o)?['#4a7dd9','#fff']:['#e07b1f','#fff'],
+      cooking:['#e07b1f','#fff'],served:['#e07b1f','#fff'],done:['#178a52','#fff']}[o.status]||['#888','#fff'];
+    return '<span style="background:'+m[0]+';color:'+m[1]+
+      ';border-radius:99px;padding:3px 10px;font-weight:900;font-size:13px;white-space:nowrap">'+
+      esc(takeawayStateLabel(o))+'</span>'; };
+  const next=o=>{
+    const b=(a,l)=>'<button class="btn-accept" data-tw-action="'+a+'" data-id="'+o.id+
+      '" style="min-height:40px;padding:6px 12px;white-space:nowrap">'+l+'</button>';
+    return o.status==='pending'?b('confirm','确认订单')
+      :o.status==='confirmed'&&!isPaid(o)?b('pay','收款')
+      :o.status==='confirmed'?b('start','开始制作')
+      :['cooking','served'].includes(o.status)?b('ready','可取餐')
+      :o.status==='done'?b('deliver','确认交付'):''; };
+  return '<div class="card" style="padding:10px 12px;margin-bottom:12px;overflow-x:auto">'+
+    '<div style="font-weight:900;font-size:16px;margin-bottom:8px">🥡 外带排队 Takeaway queue（'+rows.length+'）</div>'+
+    '<table style="width:100%;border-collapse:collapse;min-width:520px"><tbody>'+
+    rows.map(o=>'<tr style="border-top:1px solid var(--line)">'+
+      '<td style="font-size:30px;font-weight:900;padding:8px 10px 8px 2px;white-space:nowrap">'+
+        esc(takeawayNo(o)||'—')+'</td>'+
+      '<td style="padding:8px 6px">'+chip(o)+'</td>'+
+      '<td style="padding:8px 6px;white-space:nowrap;font-weight:800">⏱ '+
+        elapsedText(Math.max(0,Date.now()-new Date(o.created_at).getTime()))+'</td>'+
+      '<td style="padding:8px 6px;white-space:nowrap;font-weight:900">'+money(o.total)+'</td>'+
+      '<td style="padding:8px 2px;text-align:right">'+next(o)+'</td></tr>').join('')+
+    '</tbody></table></div>';
+}
 function adminTableOverviewHTML(open){
   open=open.filter(o=>!isTakeawayOrder(o));
   const extra=[...new Set(open.map(o=>String(o.table_no)))]
@@ -7656,7 +7687,7 @@ function adminOrdersHTML(){
   if(twShown.length && !adminTableFilter)
     html += '<h3 style="margin:14px 0 8px">🥡 Takeaway 外带（'+twShown.length+
       '）· 确认→付款→制作→完成→交付，付款后才进厨房</h3><div class="board" data-takeaway-board>'+
-      twShown.map(o=>orderCardHTML(o)).join('')+'</div>';
+      takeawayQueueHTML(twShown)+twShown.map(o=>orderCardHTML(o)).join('')+'</div>';
   html += shownUnits.length ? '<div class="board" data-order-board>'+shownUnits.map(unit=>
       unit.rounds.length>1 ? tableCardHTML(unit.rounds) : orderCardHTML(unit.rounds[0])
     ).join('')+'</div>'
