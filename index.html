@@ -7305,40 +7305,54 @@ function tableOverviewState(table,open){
 }
 function takeawayQueueHTML(list){
   const payTime=o=>new Date(o.accepted_at||o.updated_at||o.created_at).getTime();
-  const left=list.filter(o=>o.status==='pending'||(o.status==='confirmed'&&!isPaid(o)))
+  const serving=list.filter(o=>o.status==='done')
+    .sort((a,b)=>payTime(a)-payTime(b));
+  const preparing=list.filter(o=>isPaid(o)&&
+      ['confirmed','cooking','served'].includes(o.status))
+    .sort((a,b)=>payTime(a)-payTime(b));
+  const waiting=list.filter(o=>o.status==='pending'||
+      (o.status==='confirmed'&&!isPaid(o)))
     .sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
-  const right=list.filter(o=>o.status==='done'||
-      (isPaid(o)&&['confirmed','cooking','served'].includes(o.status)))
-    .sort((a,b)=>(a.status==='done'?1:0)-(b.status==='done'?1:0)||payTime(a)-payTime(b));
-  const card=o=>{
-    const waitMs=Date.now()-new Date(o.created_at).getTime();
-    const bg=o.status==='pending'?'#3A1D1F':o.status==='done'?'#1C2E24':
-      (o.status==='confirmed'&&!isPaid(o))?'#332E17':'#33251A';
-    const bar=o.status==='pending'?'#E5484D':o.status==='done'?'#2FA84F':
-      (o.status==='confirmed'&&!isPaid(o))?'#D9A400':'#E8930C';
-    const waitCol=waitMs>=20*60000?'#E5484D':waitMs>=10*60000?'#E8930C':'inherit';
+  const num=o=>'<button type="button" data-queue-jump="'+o.id+'" '+
+    'style="background:none;border:0;color:#fff;font-size:56px;font-weight:900;'+
+    'line-height:1.15;padding:6px 10px;cursor:pointer;min-width:120px">'+
+    esc(takeawayNo(o)||'—')+'</button>';
+  const panel=(title,rows,bg)=>'<div style="background:'+bg+';border-radius:18px;'+
+    'padding:16px;color:#fff;min-height:150px">'+
+    '<div style="font-weight:900;font-size:22px;text-align:center;margin-bottom:10px">'+title+
+    '（'+rows.length+'）</div>'+
+    (rows.length?'<div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center">'+
+      rows.map(num).join('')+'</div>'
+      :'<div style="text-align:center;font-weight:800;opacity:.75;padding:18px">暂无</div>')+'</div>';
+  const waitCard=o=>{
     const b=(a,l)=>'<button class="btn-accept" data-tw-action="'+a+'" data-id="'+o.id+
       '" style="min-height:44px;padding:8px 14px;font-size:16px;font-weight:900;width:100%">'+l+'</button>';
-    const next=o.status==='pending'?b('confirm','确认订单')
-      :o.status==='confirmed'&&!isPaid(o)?b('pay','收款')
-      :o.status==='confirmed'?b('start','开始制作')
-      :['cooking','served'].includes(o.status)?b('ready','可取餐')
-      :o.status==='done'?b('deliver','确认交付'):'';
-    return '<div style="background:'+bg+';border-radius:16px;padding:14px;'+
-      'box-shadow:inset 5px 0 0 '+bar+';color:#fff">'+
-      '<div style="font-size:44px;font-weight:900;line-height:1.05">'+esc(takeawayNo(o)||'—')+'</div>'+
-      '<div style="font-weight:900;font-size:17px;margin:6px 0">'+esc(takeawayStateLabel(o))+'</div>'+
-      '<div style="font-weight:800;font-size:16px">'+money(o.total)+
-      ' · <span style="color:'+waitCol+'">⏱ '+elapsedText(Math.max(0,waitMs))+'</span></div>'+
-      '<div style="margin-top:10px">'+next+'</div></div>';
+    return '<div style="background:'+(o.status==='pending'?'#3A1D1F':'#332E17')+
+      ';border-radius:16px;padding:14px;color:#fff;box-shadow:inset 5px 0 0 '+
+      (o.status==='pending'?'#E5484D':'#D9A400')+'">'+
+      '<button type="button" data-queue-jump="'+o.id+'" style="background:none;border:0;'+
+      'color:#fff;font-size:44px;font-weight:900;padding:0;cursor:pointer">'+
+      esc(takeawayNo(o)||'—')+'</button>'+
+      '<div style="font-weight:900;font-size:17px;margin:6px 0">'+esc(takeawayStateLabel(o))+
+      ' · '+money(o.total)+'</div><div>'+
+      (o.status==='pending'?b('confirm','确认订单'):b('pay','收款'))+'</div></div>';
   };
-  const col=(title,rows)=>'<div><div style="font-weight:900;font-size:18px;margin:4px 0 10px">'+
-    title+'（'+rows.length+'）</div>'+
-    (rows.length?'<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px">'+
-      rows.map(card).join('')+'</div>'
-      :'<div style="color:var(--mut);font-weight:800;padding:12px">暂无</div>')+'</div>';
-  return '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin-bottom:14px">'+
-    col('待确认 / 待付款',left)+col('已付款制作 / 可取餐',right)+'</div>';
+  return '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin-bottom:14px">'+
+    panel('Now Serving 可取餐',serving,'#1E7A3C')+
+    panel('Now Preparing 制作中',preparing,'#1455A8')+'</div>'+
+    '<div style="font-weight:900;font-size:18px;margin:4px 0 10px">待确认 / 待付款（'+waiting.length+'）</div>'+
+    (waiting.length?'<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;margin-bottom:14px">'+
+      waiting.map(waitCard).join('')+'</div>':'');
+}
+if(!window.__queueJumpBound){ window.__queueJumpBound=true;
+  document.addEventListener('click',e=>{
+    const b=e.target.closest('[data-queue-jump]'); if(!b) return;
+    const card=document.querySelector('[data-order-card="'+b.dataset.queueJump+'"]');
+    if(!card){ toast('订单详情在下方列表 订单已更新，正在刷新'); refreshAdmin(false); return; }
+    card.scrollIntoView({behavior:'smooth',block:'center'});
+    const old=card.style.outline; card.style.outline='4px solid #FFD60A';
+    setTimeout(()=>{card.style.outline=old;},2200);
+  });
 }
 function boardMode(){ const m=LS.get('qr_board_mode','both');
   return ['both','tables','takeaway'].includes(m)?m:'both'; }
