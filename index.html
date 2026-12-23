@@ -9850,22 +9850,70 @@ function twStatusLabel(o){
     done:'可取餐 Ready for pickup',
     cancelled:'已取消 Cancelled'}[o.status]||o.status;
 }
+function twWithTimeout(promise,ms,label){
+  return Promise.race([promise,new Promise((_,reject)=>
+    setTimeout(()=>reject(new Error(label||'TIMEOUT')),ms))]);
+}
+function twCachedMenu(){
+  try{
+    const c=LS.get('qr_takeaway_menu_cache',null);
+    if(c&&Array.isArray(c.items)&&c.items.length) return c;
+  }catch(e){}
+  return null;
+}
+function twStoreMenuCache(menu){
+  try{ LS.set('qr_takeaway_menu_cache',
+    {at:Date.now(),items:(menu||[]).filter(m=>m.available)}); }
+  catch(e){ /* storage full: cache is best-effort */ }
+}
 async function renderTakeaway(){
   clearInterval(twPoll);
   const app=document.getElementById('app'); app.className='';
   document.title='7PM BBQ Takeaway · 七点烧烤外带';
-  app.innerHTML='<main class="no-cart"><div class="card">Loading menu… 加载菜单…</div></div>';
-  try{
-    const [menu]=await Promise.all([DB.getMenu(),twLoadOpen()]);
-    twMenu=menuCache=menu;
-  }catch(e){
-    app.innerHTML='<main class="no-cart"><div class="card">Menu failed to load 菜单加载失败：'+
-      esc(e.message||e)+'</div></main>';
-    return;
-  }
   const saved=LS.get('qr_takeaway_last',null);
   if(saved && saved.id && saved.token) return twShowStatus(saved);
-  twDrawMenu();
+  const cached=twCachedMenu();
+  if(cached){
+    /* Weak network: show last menu immediately, refresh behind. */
+    twMenu=menuCache=cached.items;
+    twDrawMenu();
+  }else{
+    app.innerHTML=
+      '<header class="top"><h1>🥡 Takeaway 外带</h1>'+
+      '<div class="sub"><span class="pill">Pickup 到店自取</span></div></header>'+
+      '<main><div class="skel" style="height:46px;margin-top:14px"></div>'+
+      '<div class="skel" style="height:102px"></div>'+
+      '<div class="skel" style="height:102px"></div>'+
+      '<div class="skel" style="height:102px"></div>'+
+      '<div style="text-align:center;color:var(--mut);font-weight:700">'+
+      'Loading menu… 加载菜单…</div></main>';
+  }
+  /* Open/closed switch must not block first paint. */
+  twWithTimeout(twLoadOpen(),5000,'OPEN_TIMEOUT')
+    .then(()=>{ if(twMenu.length) twDrawMenu(); })
+    .catch(()=>{});
+  try{
+    const menu=await twWithTimeout(DB.getMenu(),8000,'MENU_TIMEOUT');
+    twMenu=menuCache=(menu||[]).filter(m=>m.available);
+    twStoreMenuCache(twMenu);
+    twDrawMenu();
+  }catch(e){
+    if(cached){
+      toast('Menu refresh failed, showing saved menu 菜单刷新失败，先显示上次菜单');
+      return;
+    }
+    const slow=String(e&&e.message||e).includes('MENU_TIMEOUT');
+    app.innerHTML='<main class="no-cart"><div class="card" style="text-align:center">'+
+      '<div style="font-size:40px">🥡</div>'+
+      '<h3>'+(slow?'Network is slow 网络有点慢':'Menu failed to load 菜单加载失败')+'</h3>'+
+      '<div style="color:var(--mut)">'+(slow
+        ? 'Loading timed out after 8 seconds. Please retry. 加载超过 8 秒，请重试。'
+        : esc(e.message||e))+'</div>'+
+      '<button type="button" class="big-btn" id="tw-retry">Retry 重试</button>'+
+      '</div></main>';
+    const rb=document.getElementById('tw-retry');
+    if(rb) rb.onclick=()=>renderTakeaway();
+  }
 }
 function twDrawMenu(){
   const app=document.getElementById('app');
