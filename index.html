@@ -4547,7 +4547,7 @@ async function renderCustomer(){
 }
 function categories(){
   const cats = [];
-  sortMenuItems(menuCache).forEach(m=>{
+  sortMenuItems(menuCache.filter(m=>m.available)).forEach(m=>{
     if(!cats.includes(m.category)) cats.push(m.category); });
   return cats;
 }
@@ -4605,7 +4605,7 @@ function drawMenu(){
     '</div>';
   const showCats = curCat==='全部' ? cats : [curCat];
   showCats.forEach(cat=>{
-    const items = sortMenuItems(menuCache.filter(m=>String(m.category||'').trim()===cat));
+    const items = sortMenuItems(menuCache.filter(m=>m.available&&String(m.category||'').trim()===cat));
     if(!items.length) return;
     html += '<div class="cat-title">'+catLabelHTML(cat)+'</div>';
     items.forEach(m=>{
@@ -8162,7 +8162,7 @@ function adminMenuHTML(){
     '<td>'+stockBadgeHTML(m)+'<br>'+stockAdjHTML(m)+'</td>' +
     '<td><label class="switch"><input type="checkbox" data-avail="'+m.id+'"'+
       (m.available?' checked':'')+'><i></i></label><br>'+
-       '<div class="avail-label" style="font-size:12px;color:var(--mut)">'+(m.available?'Available 在售':'Sold out 售罄')+'</span></td>' +
+       '<div class="avail-label" style="font-size:12px;color:var(--mut)">'+(m.available?'Shown 显示':'Hidden 隐藏')+'</span></td>' +
     '<td class="menu-actions"><button class="mini-btn" data-edit="'+m.id+'">Edit 编辑</button>' +
     '<button class="mini-btn danger" data-del="'+m.id+'">Delete 删除</button></td></tr>').join('');
   return '<div class="card"><h3 style="margin-top:0">Add / Edit dish 新增 / 编辑菜品</h3>' +
@@ -9239,9 +9239,9 @@ function bindAdminTab(){
       const prev=m.available;
       m.available=cb.checked;
       const label=cb.closest('td')&&cb.closest('td').querySelector('.avail-label');
-      if(label) label.textContent=cb.checked?'Available 在售':'Sold out 售罄';
+      if(label) label.textContent=cb.checked?'Shown 显示':'Hidden 隐藏';
       try{ await DB.saveMenuItem(Object.assign({},m,{available:cb.checked}));
-        toast((dishEn(m)||m.name)+(cb.checked?' listed 已上架':' sold out 已设为售罄')); }
+        toast((dishEn(m)||m.name)+(cb.checked?' shown 已显示':' hidden 已隐藏')); }
       catch(e){
         m.available=prev; cb.checked=prev;
         if(label) label.textContent=prev?'Available 在售':'Sold out 售罄';
