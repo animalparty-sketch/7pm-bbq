@@ -6565,7 +6565,7 @@ let dishFormImageUrl = '', dishImageUploading = false;
 let dishFormToppings = [];
 let dishFormCategory = '烤串', dishFormCategoryEn = 'Skewers',
     dishFormCategoryEmoji = 'skewers', newCatEmoji = 'seafood';
-let knownOrderIds = null, adminPoll = null, audioCtx = null, kdsTimer = null;
+let knownOrderIds = null, knownOrderStatus = null, adminPoll = null, audioCtx = null, kdsTimer = null;
 let closingDate = null, closingOrders = null, closingSnapshot = null,
     closingLoading = false, showFinishedAfterClose = false;
 
@@ -6773,8 +6773,9 @@ function playRingOnce(cfg){
   }catch(e){}
   return new Promise(res=>setTimeout(res,preset.notes.length*preset.gap*1000+120));
 }
-async function beep(){
+async function beep(kind){
   const cfg=alertSettings();
+  if(kind==='done'){ cfg.preset='chime'; cfg.repeat=1; }
   if(cfg.vibrate && navigator.vibrate){
     const pattern=vibratePatternFor(cfg);
     window.__lastVibratePattern=pattern;
@@ -6862,7 +6863,8 @@ async function refreshAdmin(first,force){
         const addOns=fresh.filter(o=>o._isAddOn);
         toast(addOns.length
           ? 'Add-on 加菜！'+addOns.map(o=>o.table_no+'号桌 · 本桌未付 '+money(o._tableUnpaidTotal)).join('、')
-          : '新订单！'+fresh.map(o=>o.table_no+'号桌').join('、'));
+          : '新订单！'+fresh.map(o=>o.order_type==='takeaway'
+              ? '外带 '+(o.pickup_no||'') : o.table_no+'号桌').join('、'));
         fresh.forEach(o=>o._flash=true);
         if(receiptSettings().autoPrint){
           const ok=printReceipts(fresh,receiptSettings().autoPrintCopies==='merchant'?'merchant':'both');
@@ -6870,6 +6872,15 @@ async function refreshAdmin(first,force){
         }
       }
     }
+    if(knownOrderStatus && !first){
+      const doneFresh=orders.filter(o=>o.status==='done' &&
+        knownOrderStatus.get(o.id) && knownOrderStatus.get(o.id)!=='done');
+      if(doneFresh.length){ beep('done');
+        toast('完成制作！'+doneFresh.map(o=>o.order_type==='takeaway'
+          ? '外带 '+(o.pickup_no||'')+' 可取餐' : o.table_no+'号桌可上菜').join('、'));
+      }
+    }
+    knownOrderStatus = new Map(orders.map(o=>[o.id,o.status]));
     knownOrderIds = ids;
     adminOrders = orders; adminMenu = menu; adminTableSessions = sessions || [];
     adminDeviceBlocks = blocks || [];
