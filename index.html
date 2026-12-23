@@ -9973,7 +9973,7 @@ function twErrorText(e){
   if(m.includes('TAKEAWAY_NAME')||m.includes('TAKEAWAY_PHONE')||
      m.includes('TAKEAWAY_PICKUP_TIME'))
     return 'Ordering is being updated, please retry in a moment 系统更新中，请稍后重试';
-  if(m.includes('TAKEAWAY_ADDON_CLOSED')) return 'Order already ready/cancelled — please place a new order 订单已可取餐/取消，请下新单';
+  if(m.includes('TAKEAWAY_ADDON_CLOSED')) return 'Merchant already confirmed — please place a new order 商家已确认，如需加餐请重新下单（新号码）';
   if(m.includes('TAKEAWAY_ADDON_LIMIT')) return 'Add-on limit reached 已达加餐次数上限，请下新单或联系店家';
   if(m.includes('TAKEAWAY_ADDON_QTY')) return 'Too many add-on items 加餐数量过多';
   if(m.includes('RATE_LIMIT_TAKEAWAY')) return 'Too many orders — max 2 per 10 minutes. 下单太频繁，10 分钟最多 2 单，请稍后再试';
@@ -10081,7 +10081,7 @@ function twDemoAddon(items){
   const orders=LS.get('qr_orders',[]);
   const o=orders.find(x=>String(x.id)===String(twAddon.id));
   if(!o || o._tw_token!==twAddon.token) throw new Error('TAKEAWAY_NOT_YOURS');
-  if(!['pending','cooking'].includes(o.status))
+  if(o.status!=='pending' || isPaid(o))
     throw new Error('TAKEAWAY_ADDON_CLOSED');
   if((o.addon_count||0)>=3) throw new Error('TAKEAWAY_ADDON_LIMIT');
   const menu=LS.get('qr_menu',[]);
@@ -10170,8 +10170,10 @@ async function twShowStatus(saved,known){
           '<span>'+money(it.price*it.qty)+'</span></div>').join('')+'</div>'+
         '<div class="sum-row grand"><span>Total 合计（到店付）</span><span>'+money(order.total)+'</span></div>'+
         '<p style="color:var(--mut);font-size:13px">Keep this page; status refreshes automatically. 请保留此页，状态会自动更新。</p>'+
-        (['pending','cooking'].includes(order.status)&&!isPaid(order)
+        (order.status==='pending'&&!isPaid(order)
           ? '<button type="button" class="big-btn" id="tw-addon">➕ Add items 加餐（同号码）</button>'
+          : ['cooking','served'].includes(order.status)
+          ? '<p style="color:var(--mut);font-weight:700">Merchant confirmed — to add items, please place a new order. 商家已确认，如需加餐请重新下单（新号码）。</p>'
           : '') +
         '<button type="button" class="ghost-btn" id="tw-new">New takeaway order 再下一单</button>'+
         '</div></main>';
