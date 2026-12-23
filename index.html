@@ -7312,11 +7312,11 @@ function orderCardHTML(o,opts){
         ? tableSessionActionsHTML(o.table_no,o._tableUnpaidTotal||o.total) : '') +
       '</div>' +
     (tw
-      ? (['pending','confirmed','cooking'].includes(o.status)
+      ? (['pending','confirmed','cooking','done','delivered'].includes(o.status)
           ? '<div class="oc-cancel-row no-print">'+
-            ((!isPaid(o)||o.status==='cooking')?'<button type="button" class="btn-modify" data-merchant-modify="'+o.id+
+            ((!isPaid(o)&&o.status!=='cooking')?'<button type="button" class="btn-modify" data-merchant-modify="'+o.id+
               '">Modify 修改订单</button>':'')+
-            (o.status==='cooking'?'':'<button class="btn-cancel" data-tw-action="cancel" data-id="'+o.id+'">'+
+            ('<button class="btn-cancel" data-tw-action="cancel" data-id="'+o.id+'">'+
             (o.status==='pending'?'Reject 拒绝接单'
              :isPaid(o)?'Refund & cancel 退款取消':'Cancel order 取消订单')+
             '</button>')+'</div>' : '')
