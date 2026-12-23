@@ -7757,8 +7757,9 @@ function adminOrdersHTML(mode){
     (adminOrderFilter==='unpaid'&&o.status==='done'&&!isPaid(o)));
   if(mode==='takeaway' && twShown.length && !adminTableFilter)
     html += '<h3 style="margin:14px 0 8px">🥡 Takeaway 外带（'+twShown.length+
-      '）· 确认→付款→制作→完成→交付，付款后才进厨房</h3><div class="board" data-takeaway-board>'+
-      takeawayQueueHTML(twShown)+
+      '）· 确认→付款→制作→完成→交付，付款后才进厨房</h3>'+
+      '<div style="width:100%">'+takeawayQueueHTML(twShown)+'</div>'+
+      '<div class="board" data-takeaway-board style="width:100%">'+
       twShown.map(o=>orderCardHTML(o)).join('')+'</div>';
   html += mode==='takeaway' ? '' : shownUnits.length ? '<div class="board" data-order-board>'+shownUnits.map(unit=>
       unit.rounds.length>1 ? tableCardHTML(unit.rounds) : orderCardHTML(unit.rounds[0])
