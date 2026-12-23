@@ -7341,6 +7341,10 @@ function takeawayQueueHTML(list){
       '<td style="padding:8px 2px;text-align:right">'+next(o)+'</td></tr>'; }).join('')+
     '</tbody></table></div>';
 }
+function boardMode(){ const m=LS.get('qr_board_mode','both');
+  return ['both','tables','takeaway'].includes(m)?m:'both'; }
+function boardBadge(n){ return n>0
+  ? ' <span style="background:#E5484D;color:#fff;border-radius:99px;padding:1px 9px;font-weight:900">'+n+'</span>' : ''; }
 function adminTableOverviewHTML(open){
   open=open.filter(o=>!isTakeawayOrder(o));
   const extra=[...new Set(open.map(o=>String(o.table_no)))]
@@ -7376,8 +7380,16 @@ function adminTableOverviewHTML(open){
   const filters=[['all','All 全部'],['takeaway','🥡 Takeaway 外带'],
     ['pending','Pending 待接单'],
     ['cooking','Cooking 制作中'],['unpaid','Done unpaid 完成未付']];
-  return '<div class="merchant-order-dock no-print" data-order-dock>'+
-    '<div class="table-overview"><div class="table-tiles">'+tiles+'</div></div>'+
+  const mode=boardMode();
+  const modes=[['tables','只看桌况'],['takeaway','只看外带'],['both','都显示']];
+  const switcher='<div class="order-filters" role="group" aria-label="Board mode 显示模式">'+
+    modes.map(([k,label])=>'<button type="button" data-board-mode="'+k+'"'+
+      (mode===k?' class="on" aria-pressed="true"':' aria-pressed="false"')+'>'+label+'</button>').join('')+'</div>';
+  const tablesPart = mode==='takeaway'
+    ? '<div style="font-weight:900;padding:6px 2px">桌况 Tables'+boardBadge(cnt.pending)+
+      ' <span style="color:var(--mut);font-weight:700">待接单 '+cnt.pending+'</span></div>'
+    : '<div class="table-overview"><div class="table-tiles">'+tiles+'</div></div>';
+  return '<div class="merchant-order-dock no-print" data-order-dock>'+switcher+tablesPart+
     '<div class="order-filters" role="group" aria-label="Filter 筛选">'+
     filters.map(([k,label])=>'<button type="button" data-order-filter="'+k+'"'+
       (adminOrderFilter===k&&!adminTableFilter?' class="on" aria-pressed="true"':' aria-pressed="false"')+
@@ -7694,7 +7706,13 @@ function adminOrdersHTML(){
   if(twShown.length && !adminTableFilter)
     html += '<h3 style="margin:14px 0 8px">🥡 Takeaway 外带（'+twShown.length+
       '）· 确认→付款→制作→完成→交付，付款后才进厨房</h3><div class="board" data-takeaway-board>'+
-      takeawayQueueHTML(twShown)+twShown.map(o=>orderCardHTML(o)).join('')+'</div>';
+      (boardMode()==='tables'
+        ? '<div style="font-weight:900;padding:6px 2px">🥡 外带排队'+
+          boardBadge(twShown.filter(o=>o.status==='pending').length)+
+          ' <span style="color:var(--mut);font-weight:700">待确认 '+
+          twShown.filter(o=>o.status==='pending').length+' · 进行中 '+twShown.length+'</span></div>'
+        : takeawayQueueHTML(twShown))+
+      twShown.map(o=>orderCardHTML(o)).join('')+'</div>';
   html += shownUnits.length ? '<div class="board" data-order-board>'+shownUnits.map(unit=>
       unit.rounds.length>1 ? tableCardHTML(unit.rounds) : orderCardHTML(unit.rounds[0])
     ).join('')+'</div>'
@@ -8978,6 +8996,8 @@ function bindAdminTab(){
   const main = document.getElementById('admin-main');
   main.querySelectorAll('[data-merchant-modify]').forEach(b=>b.onclick=()=>
     openMerchantModify(b.dataset.merchantModify));
+  main.querySelectorAll('[data-board-mode]').forEach(b=>b.onclick=()=>{
+    LS.set('qr_board_mode',b.dataset.boardMode); drawAdmin(); });
   main.querySelectorAll('[data-order-filter]').forEach(b=>b.onclick=()=>{
     adminOrderFilter=b.dataset.orderFilter; adminTableFilter=null; drawAdmin(); });
   main.querySelectorAll('[data-clear-table-filter]').forEach(b=>b.onclick=()=>{
