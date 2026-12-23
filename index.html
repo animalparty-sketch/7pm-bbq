@@ -4631,8 +4631,10 @@ function drawMenu(){
         '</div>';
     });
   });
+  const oldCats=main.querySelector('.cats'), oldScroll=oldCats?oldCats.scrollLeft:0;
   main.innerHTML = html || '<div class="empty"><span class="big">7</span>No dishes 暂无菜品</div>';
-  main.querySelectorAll('[data-cat]').forEach(b=>b.onclick=()=>{curCat=b.dataset.cat;drawMenu();});
+  const catsEl=main.querySelector('.cats'); if(catsEl){catsEl.scrollLeft=oldScroll; const on=catsEl.querySelector('.cat.on'); if(on) catsEl.scrollLeft=Math.max(0,on.offsetLeft-catsEl.clientWidth/2+on.clientWidth/2);}
+  main.querySelectorAll('button.cat[data-cat]').forEach(b=>b.onclick=()=>{curCat=b.dataset.cat;drawMenu();window.scrollTo(0,0);});
   const histBtn=document.getElementById('customer-history');
   if(histBtn) histBtn.onclick=openCustomerHistory;
   bindSteppers(main);
