@@ -10203,6 +10203,40 @@ function twStoreMenuCache(menu){
     {at:Date.now(),items:(menu||[]).filter(m=>m.available)}); }
   catch(e){ /* storage full: cache is best-effort */ }
 }
+function twMyOrders(){
+  let list=LS.get('qr_takeaway_orders',null);
+  if(!Array.isArray(list)){
+    const legacy=LS.get('qr_takeaway_last',null);
+    list=(legacy&&legacy.id&&legacy.token)?[legacy]:[];
+    LS.set('qr_takeaway_orders',list);
+  }
+  return list.filter(x=>x&&x.id&&x.token);
+}
+function twRememberOrder(saved,order){
+  const list=twMyOrders().filter(x=>String(x.id)!==String(saved.id));
+  list.unshift(Object.assign({},saved,
+    order?{pickup_no:order.pickup_no||saved.pickup_no||'',
+      status:order.status||saved.status||''}:{}));
+  LS.set('qr_takeaway_orders',list.slice(0,20));
+  LS.set('qr_takeaway_last',list[0]);
+}
+function twMyOrdersHTML(currentId){
+  const list=twMyOrders();
+  if(list.length<2 && !currentId) return '';
+  if(!list.length) return '';
+  return '<div class="card" style="margin:12px 0"><b>My orders 我的订单（'+list.length+'）</b>'+
+    list.map(x=>'<button type="button" class="ghost-btn" data-tw-my="'+esc(x.id)+
+      '" style="display:flex;justify-content:space-between;width:100%;margin-top:8px'+
+      (String(x.id)===String(currentId)?';outline:3px solid #178a52':'')+'">'+
+      '<span style="font-size:22px;font-weight:900">'+esc(x.pickup_no||'外带单')+'</span>'+
+      '<span>'+esc(x.status||'查看状态')+'</span></button>').join('')+'</div>';
+}
+function twBindMyOrders(){
+  document.querySelectorAll('[data-tw-my]').forEach(b=>b.onclick=()=>{
+    const saved=twMyOrders().find(x=>String(x.id)===b.dataset.twMy);
+    if(saved){ clearInterval(twPoll); twShowStatus(saved); }
+  });
+}
 async function renderTakeaway(){
   orderingMode='takeaway';
   clearInterval(twPoll);
@@ -10274,6 +10308,11 @@ function twDrawMenu(){
     document.getElementById('drawer-mask').onclick=closeDrawer;
   }
   drawMenu();
+  const cm=document.getElementById('cust-main');
+  if(cm && twMyOrders().length){
+    cm.insertAdjacentHTML('afterbegin',twMyOrdersHTML(null));
+    twBindMyOrders();
+  }
   drawCartBar();
   const d=document.getElementById('drawer');
   if(d&&d.classList.contains('open')) drawDrawer();
@@ -10331,7 +10370,7 @@ async function twSubmit(){
       if(error) throw error;
       order=data;
     }
-    LS.set('qr_takeaway_last',{id:order.id,token:pending.token});
+    twRememberOrder({id:order.id,token:pending.token},order);
     try{ localStorage.removeItem('qr_takeaway_pending'); }catch(e){}
     cart={}; cartRemarkChips=[]; cartRemarkText=''; saveCart();
     closeDrawer();
@@ -10499,9 +10538,10 @@ async function twShowStatus(saved,known){
           : ['cooking','served'].includes(order.status)
           ? '<p style="color:var(--mut);font-weight:700">Merchant confirmed — to add items, please place a new order. 商家已确认，如需加餐请重新下单（新号码）。</p>'
           : '') +
-        '<button type="button" class="ghost-btn" id="tw-new">New takeaway order 再下一单</button>'+
+        '<button type="button" class="ghost-btn" id="tw-new">New takeaway order 再下一单</button>'+twMyOrdersHTML(saved.id)+
         '</div></main>';
     }
+    twBindMyOrders();
     const ab=document.getElementById('tw-addon');
     if(ab) ab.onclick=()=>{
       clearInterval(twPoll);
@@ -10513,13 +10553,12 @@ async function twShowStatus(saved,known){
     const nb=document.getElementById('tw-new');
     if(nb) nb.onclick=()=>{
       clearInterval(twPoll);
-      try{ localStorage.removeItem('qr_takeaway_last'); }catch(e){}
       twDrawMenu();
     };
   };
   draw();
   const refresh=async()=>{
-    try{ const o=await twFetchStatus(saved); if(o){ order=o; draw(); } else if(order){ draw(); } }
+    try{ const o=await twFetchStatus(saved); if(o){ order=o; twRememberOrder(saved,o); draw(); } else if(order){ draw(); } }
     catch(e){}
   };
   if(!known) await refresh();
