@@ -1033,6 +1033,7 @@ border-radius:999px;padding:9px 16px;font-weight:800;font-size:14px;cursor:point
 .table-tile{min-height:80px;padding:9px}.table-tile .tt-no{font-size:17px}}
 @media(prefers-reduced-motion:reduce){.table-tile.pending{animation:none}}
 /* compact merchant orders: 14 tables one-screen sticky dock 满桌紧凑 */
+[data-order-card]{scroll-margin-top:calc(var(--admin-header-h,100px) + 300px)}
 .merchant-order-dock{position:sticky;top:var(--admin-header-h,100px);z-index:25;
 margin:0 -6px 10px;padding:8px 6px 7px;background:rgba(253,246,234,.96);
 backdrop-filter:blur(8px);border-bottom:1px solid var(--line);
@@ -7318,7 +7319,7 @@ function takeawayQueueHTML(list){
     'line-height:1.15;padding:6px 10px;cursor:pointer;min-width:120px">'+
     esc(takeawayNo(o)||'—')+'</button>';
   const panel=(title,rows,bg)=>'<div style="background:'+bg+';border-radius:18px;'+
-    'padding:16px;color:#fff;min-height:150px">'+
+    'padding:16px;color:#fff;min-height:110px">'+
     '<div style="font-weight:900;font-size:22px;text-align:center;margin-bottom:10px">'+title+
     '（'+rows.length+'）</div>'+
     (rows.length?'<div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center">'+
@@ -7337,9 +7338,11 @@ function takeawayQueueHTML(list){
       ' · '+money(o.total)+'</div><div>'+
       (o.status==='pending'?b('confirm','确认订单'):b('pay','收款'))+'</div></div>';
   };
-  return '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin-bottom:14px">'+
+  return '<div class="queue-sticky" style="position:sticky;top:calc(var(--admin-header-h,100px) + 118px);'+
+    'z-index:24;max-height:42dvh;overflow:auto;background:var(--bg,#fff);padding:6px 0;margin-bottom:10px">'+
+    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px">'+
     panel('Now Serving 可取餐',serving,'#1E7A3C')+
-    panel('Now Preparing 制作中',preparing,'#1455A8')+'</div>'+
+    panel('Now Preparing 制作中',preparing,'#1455A8')+'</div></div>'+
     '<div style="font-weight:900;font-size:18px;margin:4px 0 10px">待确认 / 待付款（'+waiting.length+'）</div>'+
     (waiting.length?'<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;margin-bottom:14px">'+
       waiting.map(waitCard).join('')+'</div>':'');
