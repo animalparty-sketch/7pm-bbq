@@ -1318,7 +1318,7 @@ const CUR = CFG.currency || 'RM';
 const orderCountText = n => n+' order'+(Number(n)===1?'':'s')+' 单';
 const money = n => CUR + (Math.round(Number(n||0)*100)/100).toFixed(2);
 const r2price = n => Math.round((Number(n)||0)*100)/100;
-const esc = s => String(s==null?'':s).replace(/[&<>"']/g,
+const esc = s => String(s==null||s==='null'||s==='undefined'?'':s).replace(/[&<>"']/g,
   c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() :
   'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{
@@ -1730,7 +1730,7 @@ const REMARK_EN = {'少辣':'Less spicy','不要辣':'No spicy','不要香菜':'
  '少糖':'Less sugar','少冰':'Less ice','不要葱':'No spring onion','打包':'Takeaway',
  '少甜':'Less sweet','去冰':'No ice'};
 function dishEn(x){ if(!x) return '';
-  if(typeof x==='string') return NAME_EN[x]||'';
+  if(typeof x==='string') return NAME_EN[x]||x;
   return x.name_en || NAME_EN[x.name] || x.name || ''; }
 /* English primary + Chinese secondary (HTML, escaped) */
 function dishNameHTML(x){
@@ -2736,6 +2736,23 @@ async function merchantLogin(pin){
   }
   if(data&&data.ok&&data.token){ setMerchantToken(data.token,data.expires_at); setStaffRole(data.role||'admin'); return data; }
   return data||{ok:false};
+}
+let pinLockTimer=null;
+function pinLockToast(r){
+  const text=pinLockText(r);
+  if(!text) return false;
+  toast(text);
+  clearInterval(pinLockTimer);
+  if(r.locked_until){
+    pinLockTimer=setInterval(()=>{
+      const left=Date.parse(r.locked_until)-Date.now();
+      if(left<=0){ clearInterval(pinLockTimer);
+        toast('Unlocked — you can try again. 已解锁，可以重新输入 PIN'); return; }
+      const t=document.getElementById('toast');
+      if(t){ t.textContent=langTransformText(pinLockText(r)); t.classList.add('show'); }
+    },1000);
+  }
+  return true;
 }
 function pinLockText(r){
   if(!r||!r.locked) return null;
@@ -4737,7 +4754,7 @@ function drawMenu(){
   if(!main) return;
   const locked=tableOrderingBlocked();
   const cats = categories();
-  if(!menuCache.length){ main.innerHTML='<div class="empty">Menu loading failed. 菜单加载失败，请重试。<br><button class="mini-btn" onclick="location.reload()">Retry 重试</button></div>'; return; }
+  if(!menuCache.length){ main.innerHTML='<div class="empty">Menu loading failed. 菜单加载失败，正在自动重试…<br><button class="mini-btn" onclick="location.reload()">Retry 重试</button></div>'; if(!window.__menuAutoRetry){window.__menuAutoRetry=true;setTimeout(()=>{if(!menuCache.length)location.reload();},2500);} return; }
   let html = (orderingMode==='dinein'&&customerHistory(tableNo).length
     ? '<button type="button" class="mini-btn customer-history-btn" id="customer-history">Order history 历史订单 · Reorder 再来一单</button>' : '') +
     '<div class="cats">' +
@@ -5871,6 +5888,28 @@ function merchantSplitReceiptHTMLs(o){
     return merchantReceiptHTML(Object.assign({},o,{items}),label);
   }).filter(Boolean);
 }
+function printViaFrame(html,widthMm){
+  /* Hidden iframe: print dialog/printer hang cannot freeze
+     the merchant page; parent timers keep running. */
+  const f=document.createElement('iframe');
+  f.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0';
+  document.body.appendChild(f);
+  const cleanup=()=>{ try{f.remove();}catch(e){} };
+  setTimeout(cleanup,60000);
+  try{
+    const d=f.contentWindow.document;
+    d.open();
+    d.write('<!doctype html><html><head><meta charset="utf-8"><style>'+
+      '@page{size:'+widthMm+'mm auto;margin:2mm}body{font-family:monospace;'+
+      'width:'+widthMm+'mm;margin:0;color:#000}</style></head><body>'+
+      html+'</body></html>');
+    d.close();
+    setTimeout(()=>{ try{ f.contentWindow.focus(); f.contentWindow.print();
+      toast('Print sent 已发送打印，如无反应请检查打印机后重试'); }
+      catch(e){ toast('Print failed 打印失败，请检查打印机后重试'); cleanup(); } },300);
+  }catch(e){ toast('Print failed 打印失败，请检查打印机后重试'); cleanup(); return false; }
+  return true;
+}
 function printReceiptParts(parts){
   if(!parts.length) return false;
   const st=receiptSettings();
@@ -5882,13 +5921,7 @@ function printReceiptParts(parts){
   if(!pageStyle){ pageStyle=document.createElement('style'); pageStyle.id='receipt-page-style';
     document.head.appendChild(pageStyle); }
   pageStyle.textContent='@media print{@page{size:'+st.width+'mm auto;margin:2mm}}';
-  document.body.classList.add('printing-receipt');
-  const cleanup=()=>{ document.body.classList.remove('printing-receipt'); };
-  window.addEventListener('afterprint',cleanup,{once:true});
-  try{ window.print(); }
-  catch(e){ cleanup(); return false; }
-  setTimeout(cleanup,1500); /* afterprint 不触发的浏览器兜底 */
-  return true;
+  return printViaFrame(area.innerHTML,st.width);
 }
 const printedBillIds=new Set();
 function printQueue(){ const v=LS.get('qr_print_queue',[]);
@@ -6160,12 +6193,7 @@ function printReceiptHTML(html){
   if(!pageStyle){ pageStyle=document.createElement('style'); pageStyle.id='receipt-page-style';
     document.head.appendChild(pageStyle); }
   pageStyle.textContent='@media print{@page{size:'+stg.width+'mm auto;margin:2mm}}';
-  document.body.classList.add('printing-receipt');
-  const cleanup=()=>document.body.classList.remove('printing-receipt');
-  window.addEventListener('afterprint',cleanup,{once:true});
-  try{ window.print(); }catch(e){ cleanup(); return false; }
-  setTimeout(cleanup,1500);
-  return true;
+  return printViaFrame(area.innerHTML,stg.width);
 }
 function printClosingReceipt(st){ return printReceiptHTML(closingReceiptHTML(st)); }
 
@@ -6503,7 +6531,7 @@ function promptAdminPin(title){
           input.value=''; input.focus(); return;
         }
         if(r&&!r.ok && !(r.legacy&&pinHash(v)===storedPinHash())){
-          toast(pinLockText(r)||'Wrong PIN, try again PIN 不对，再试一次');
+          if(!pinLockToast(r)) toast('Wrong PIN, try again PIN 不对，再试一次');
           input.value=''; input.focus(); return;
         }
         if(r&&r.legacy) setStaffRole('admin');
@@ -6783,7 +6811,7 @@ function renderAdmin(){
           sessionStorage.setItem('qr_admin_ok','1'); beep(); renderAdmin();
           return;
         }
-        toast(pinLockText(r)||'Wrong PIN, try again PIN 不对，再试一次'); return;
+        if(!pinLockToast(r)) toast('Wrong PIN, try again PIN 不对，再试一次'); return;
       }catch(e){ toast('Login failed 登录失败：'+e.message); return; }
     };
     document.getElementById('pin-go').onclick = tryPin;
@@ -7306,46 +7334,40 @@ function tableOverviewState(table,open){
 }
 function takeawayQueueHTML(list){
   const payTime=o=>new Date(o.accepted_at||o.updated_at||o.created_at).getTime();
-  const serving=list.filter(o=>o.status==='done')
-    .sort((a,b)=>payTime(a)-payTime(b));
-  const preparing=list.filter(o=>isPaid(o)&&
-      ['confirmed','cooking','served'].includes(o.status))
-    .sort((a,b)=>payTime(a)-payTime(b));
-  const waiting=list.filter(o=>o.status==='pending'||
-      (o.status==='confirmed'&&!isPaid(o)))
-    .sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
-  const num=o=>'<button type="button" data-queue-jump="'+o.id+'" '+
-    'style="background:none;border:0;color:#fff;font-size:56px;font-weight:900;'+
-    'line-height:1.15;padding:6px 10px;cursor:pointer;min-width:120px">'+
-    esc(takeawayNo(o)||'—')+'</button>';
-  const panel=(title,rows,bg)=>'<div style="background:'+bg+';border-radius:18px;'+
-    'padding:16px;color:#fff;min-height:110px">'+
-    '<div style="font-weight:900;font-size:22px;text-align:center;margin-bottom:10px">'+title+
-    '（'+rows.length+'）</div>'+
-    (rows.length?'<div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center">'+
-      rows.map(num).join('')+'</div>'
-      :'<div style="text-align:center;font-weight:800;opacity:.75;padding:18px">暂无</div>')+'</div>';
-  const waitCard=o=>{
+  const grp=o=>o.status==='done'?1:
+    (isPaid(o)&&['confirmed','cooking','served'].includes(o.status))?0:
+    o.status==='confirmed'?2:3;
+  const rows=list.slice().sort((a,b)=>grp(a)-grp(b)||
+    (grp(a)===0?payTime(a)-payTime(b)
+      :new Date(a.created_at)-new Date(b.created_at)));
+  const card=o=>{
+    const waitMs=Math.max(0,Date.now()-new Date(o.created_at).getTime());
+    const bg=o.status==='pending'?'#3A1D1F':o.status==='done'?'#1C2E24':
+      (o.status==='confirmed'&&!isPaid(o))?'#332E17':'#33251A';
+    const bar=o.status==='pending'?'#E5484D':o.status==='done'?'#2FA84F':
+      (o.status==='confirmed'&&!isPaid(o))?'#D9A400':'#E8930C';
     const b=(a,l)=>'<button class="btn-accept" data-tw-action="'+a+'" data-id="'+o.id+
-      '" style="min-height:44px;padding:8px 14px;font-size:16px;font-weight:900;width:100%">'+l+'</button>';
-    return '<div style="background:'+(o.status==='pending'?'#3A1D1F':'#332E17')+
-      ';border-radius:16px;padding:14px;color:#fff;box-shadow:inset 5px 0 0 '+
-      (o.status==='pending'?'#E5484D':'#D9A400')+'">'+
+      '" style="min-height:44px;font-size:16px;font-weight:900;width:100%">'+l+'</button>';
+    const next=o.status==='pending'?b('confirm','确认订单')
+      :o.status==='confirmed'&&!isPaid(o)?b('pay','收款')
+      :o.status==='confirmed'?b('start','开始制作')
+      :['cooking','served'].includes(o.status)?b('ready','可取餐')
+      :o.status==='done'?b('deliver','确认交付'):'';
+    return '<div style="background:'+bg+';border-radius:16px;padding:14px;color:#fff;'+
+      'box-shadow:inset 5px 0 0 '+bar+'">'+
       '<button type="button" data-queue-jump="'+o.id+'" style="background:none;border:0;'+
-      'color:#fff;font-size:44px;font-weight:900;padding:0;cursor:pointer">'+
+      'color:#fff;font-size:46px;font-weight:900;padding:0;cursor:pointer;line-height:1.05">'+
       esc(takeawayNo(o)||'—')+'</button>'+
-      '<div style="font-weight:900;font-size:17px;margin:6px 0">'+esc(takeawayStateLabel(o))+
-      ' · '+money(o.total)+'</div><div>'+
-      (o.status==='pending'?b('confirm','确认订单'):b('pay','收款'))+'</div></div>';
+      '<div style="font-weight:900;font-size:17px;margin:6px 0">'+esc(takeawayStateLabel(o))+'</div>'+
+      '<div style="font-weight:800;font-size:16px">'+money(o.total)+' · ⏱ '+elapsedText(waitMs)+'</div>'+
+      '<div style="margin-top:10px">'+next+'</div></div>';
   };
-  return '<div class="queue-sticky" style="position:sticky;top:calc(var(--admin-header-h,100px) + 118px);'+
-    'z-index:24;max-height:42dvh;overflow:auto;background:var(--bg,#fff);padding:6px 0;margin-bottom:10px">'+
-    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px">'+
-    panel('Now Serving 可取餐',serving,'#1E7A3C')+
-    panel('Now Preparing 制作中',preparing,'#1455A8')+'</div></div>'+
-    '<div style="font-weight:900;font-size:18px;margin:4px 0 10px">待确认 / 待付款（'+waiting.length+'）</div>'+
-    (waiting.length?'<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;margin-bottom:14px">'+
-      waiting.map(waitCard).join('')+'</div>':'');
+  if(!rows.length) return '';
+  return '<div class="queue-sticky" style="position:sticky;'+
+    'top:calc(var(--admin-header-h,100px) + 118px);z-index:24;max-height:46dvh;'+
+    'overflow:auto;background:var(--bg,#fff);padding:6px 0;margin-bottom:12px">'+
+    '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px">'+
+    rows.map(card).join('')+'</div></div>';
 }
 if(!window.__queueJumpBound){ window.__queueJumpBound=true;
   document.addEventListener('click',e=>{
@@ -9600,6 +9622,7 @@ function bindAdminTab(){
     }
     finally{
       orderActionBusy.delete(String(id)); setOrderButtonsDisabled(id,false);
+      document.querySelectorAll('[data-tw-action][data-id="'+id+'"]').forEach(b=>{b.disabled=false;});
     }
   });
   main.querySelectorAll('[data-status]').forEach(b=>b.onclick=async()=>{
@@ -10214,7 +10237,7 @@ function twMyOrders(){
 }
 function twRememberOrder(saved,order){
   const list=twMyOrders().filter(x=>String(x.id)!==String(saved.id));
-  list.unshift(Object.assign({},saved,
+  list.unshift(Object.assign({at:Date.now()},saved,
     order?{pickup_no:order.pickup_no||saved.pickup_no||'',
       status:order.status||saved.status||''}:{}));
   LS.set('qr_takeaway_orders',list.slice(0,20));
@@ -10338,6 +10361,9 @@ function twErrorText(e){
 async function twSubmit(){
   if(twSubmitting || !cartCount()) return;
   if(twAddon) return twSubmitAddon();
+  const recentMine=twMyOrders().filter(x=>x.at&&Date.now()-x.at<10*60000&&
+    x.status!=='cancelled').length;
+  if(recentMine>=2){ toast(twErrorText(new Error('RATE_LIMIT_TAKEAWAY'))); return; }
   const remark=cartOrderRemark();
   const name='', phone='', pickup=new Date();
   /* One pending submission identity per cart checkout: double-tap /
