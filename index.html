@@ -1013,12 +1013,12 @@ border:1.5px solid var(--line);background:#fff;color:var(--ink);min-height:86px}
 .table-tile .tt-meta{font-size:12px;color:var(--mut);margin-top:5px;line-height:1.5;
 font-variant-numeric:tabular-nums}
 .table-tile.empty{background:#f1ede6;color:#8a7f6d;border-color:#e0d8c8}
-.table-tile.pending{background:#fde3e0;border:2px solid #d93a2b;color:#8f1d12;
+.table-tile.pending{background:#3A1D1F;border-color:#E5484D;color:#ffd9db;box-shadow:inset 4px 0 0 #E5484D;
 animation:tile-pulse 1.6s ease-in-out infinite}
-.table-tile.cooking{background:#ffe8d1;border:2px solid #e07b1f;color:#8a4a08}
-.table-tile.unpaid{background:#dff2e4;border:2px solid #1e9e57;color:#145c33}
+.table-tile.cooking{background:#33251A;border-color:#E8930C;color:#ffe3c2;box-shadow:inset 4px 0 0 #E8930C}
+.table-tile.unpaid{background:#1C2E24;border-color:#2FA84F;color:#cdeed8;box-shadow:inset 4px 0 0 #2FA84F}
 .table-tile.paid{background:#efece6;border-color:#ddd5c6;color:#8a7f6d;opacity:.75}
-.table-tile.occupied{background:#e3ecfd;border:2px solid #4a7dd9;color:#234a8a}
+.table-tile.occupied{background:#332E17;border-color:#D9A400;color:#f5e6b8;box-shadow:inset 4px 0 0 #D9A400}
 @keyframes tile-pulse{0%,100%{box-shadow:0 0 0 0 rgba(223,185,95,.0)}
 50%{box-shadow:0 0 0 5px rgba(223,185,95,.45)}}
 .order-filters{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
@@ -7304,12 +7304,13 @@ function tableOverviewState(table,open){
   return {table,state,label,rounds,unpaid,oldest,counts};
 }
 function takeawayQueueHTML(list){
-  const rows=list.slice().sort((a,b)=>
-    (a.pickup_seq||9999)-(b.pickup_seq||9999) ||
-    new Date(a.created_at)-new Date(b.created_at));
+  const grp=o=>o.status==='pending'?0:o.status==='done'?1:
+    (o.status==='confirmed'&&!isPaid(o))?2:3;
+  const rows=list.slice().sort((a,b)=>grp(a)-grp(b) ||
+    new Date(a.created_at)-new Date(b.created_at)); /* 久等优先 */
   const chip=o=>{
-    const m={pending:['#d93a2b','#fff'],confirmed:isPaid(o)?['#4a7dd9','#fff']:['#e07b1f','#fff'],
-      cooking:['#e07b1f','#fff'],served:['#e07b1f','#fff'],done:['#178a52','#fff']}[o.status]||['#888','#fff'];
+    const m={pending:['#E5484D','#fff'],confirmed:isPaid(o)?['#E8930C','#fff']:['#D9A400','#1c130e'],
+      cooking:['#E8930C','#fff'],served:['#E8930C','#fff'],done:['#2FA84F','#fff']}[o.status]||['#888','#fff'];
     return '<span style="background:'+m[0]+';color:'+m[1]+
       ';border-radius:99px;padding:3px 10px;font-weight:900;font-size:13px;white-space:nowrap">'+
       esc(takeawayStateLabel(o))+'</span>'; };
@@ -7324,14 +7325,20 @@ function takeawayQueueHTML(list){
   return '<div class="card" style="padding:10px 12px;margin-bottom:12px;overflow-x:auto">'+
     '<div style="font-weight:900;font-size:16px;margin-bottom:8px">🥡 外带排队 Takeaway queue（'+rows.length+'）</div>'+
     '<table style="width:100%;border-collapse:collapse;min-width:520px"><tbody>'+
-    rows.map(o=>'<tr style="border-top:1px solid var(--line)">'+
+    rows.map(o=>{ const waitMs=Date.now()-new Date(o.created_at).getTime();
+      const bg=o.status==='pending'?'#3A1D1F':o.status==='done'?'#1C2E24':
+        (o.status==='confirmed'&&!isPaid(o))?'#332E17':'#33251A';
+      const bar=o.status==='pending'?'#E5484D':o.status==='done'?'#2FA84F':
+        (o.status==='confirmed'&&!isPaid(o))?'#D9A400':'#E8930C';
+      const waitCol=waitMs>=20*60000?'#E5484D':waitMs>=10*60000?'#E8930C':'inherit';
+      return '<tr style="height:72px;background:'+bg+';box-shadow:inset 4px 0 0 '+bar+'">'+
       '<td style="font-size:30px;font-weight:900;padding:8px 10px 8px 2px;white-space:nowrap">'+
         esc(takeawayNo(o)||'—')+'</td>'+
       '<td style="padding:8px 6px">'+chip(o)+'</td>'+
-      '<td style="padding:8px 6px;white-space:nowrap;font-weight:800">⏱ '+
+      '<td style="padding:8px 6px;white-space:nowrap;font-weight:900;color:'+waitCol+'">⏱ '+
         elapsedText(Math.max(0,Date.now()-new Date(o.created_at).getTime()))+'</td>'+
       '<td style="padding:8px 6px;white-space:nowrap;font-weight:900">'+money(o.total)+'</td>'+
-      '<td style="padding:8px 2px;text-align:right">'+next(o)+'</td></tr>').join('')+
+      '<td style="padding:8px 2px;text-align:right">'+next(o)+'</td></tr>'; }).join('')+
     '</tbody></table></div>';
 }
 function adminTableOverviewHTML(open){
