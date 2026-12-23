@@ -1363,6 +1363,15 @@ function langTransformText(orig){
     if(cut>0 && /[A-Za-z]{2,}/.test(orig.slice(0,cut)))
       orig=orig.slice(0,cut+1);
   }
+  if(uiLang==='zh' && hasCJK){
+    /* "English sentence. 中文句子。": drop the English sentence
+       whole, else its numbers/punctuation survive as fragments
+       ("; .请保留此页", "2 10 .下单太频繁"). */
+    const zhCut=orig.search(/[.!?;]\s*(?=[\u3400-\u9fff])/);
+    if(zhCut>0 && /[A-Za-z]{2,}/.test(orig.slice(0,zhCut)) &&
+       !/[\u3400-\u9fff]/.test(orig.slice(0,zhCut)))
+      orig=orig.slice(zhCut+1).replace(/^\s+/,'');
+  }
   /* protect URLs: language stripping + slash cleanup must not
      mangle https://... into https: / ... */
   const urls=[];
@@ -10299,9 +10308,16 @@ async function twShowStatus(saved,known){
           ? '<div>'+esc(takeawayContactText(order))+'</div>' : '')+
         '<div>Pickup 取餐：<b>'+esc(takeawayPickupText(order))+'</b></div>'+
         (order.customer_remark?'<div>Remark 备注：'+esc(order.customer_remark)+'</div>':'')+
-        '<div style="text-align:left;margin-top:14px">'+(order.items||[]).map(it=>
-          '<div class="order-line"><span><b>'+dishNameHTML(it)+'</b> × '+it.qty+'</span>'+
-          '<span>'+money(it.price*it.qty)+'</span></div>').join('')+'</div>'+
+        orderFlowHTML(order)+
+        '<div style="text-align:left;margin-top:14px">'+(order.items||[]).map(it=>{
+          const addon=it.remark==='';
+          return '<div class="order-line"'+(addon
+            ? ' style="background:#fff3cd;border:1px solid #e6a817;border-radius:10px;padding:6px 8px"'
+            : '')+'><span>'+(addon
+            ? '<b style="color:#8a5a00">➕ Add-on 加餐</b> ' : '')+
+            '<b>'+dishNameHTML(it)+'</b> × '+it.qty+'</span>'+
+            '<span>'+money(it.price*it.qty)+'</span></div>';
+        }).join('')+'</div>'+
         '<div class="sum-row grand"><span>Total 合计（到店付）</span><span>'+money(order.total)+'</span></div>'+
         '<p style="color:var(--mut);font-size:13px">Keep this page; status refreshes automatically. 请保留此页，状态会自动更新。</p>'+
         (order.status==='pending'&&!isPaid(order)
