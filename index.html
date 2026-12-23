@@ -2246,7 +2246,7 @@ const LS = {
   get(k,d){ try{ const v=JSON.parse(localStorage.getItem(k)); return v==null?d:v; }catch(e){ return d; } },
   set(k,v){ localStorage.setItem(k,JSON.stringify(v)); }
 };
-const ORDER_COLUMNS='id,table_no,total,status,paid,paid_method,modified_at,accepted_at,created_at,updated_at,device_hash,order_type,customer_name,customer_phone,pickup_time,customer_remark,pickup_no,addon_count';
+const ORDER_COLUMNS='id,table_no,total,status,paid,paid_method,modified_at,accepted_at,created_at,updated_at,device_hash,order_type,customer_name,customer_phone,pickup_time,customer_remark,pickup_no,addon_count,prev_items';
 /* Demo-only fingerprint; live device_hash is server SHA-256 prefix. */
 function deviceHashOf(token){ let h1=0x811c9dc5,h2=0x01000193; const t=String(token||'');
   for(let i=0;i<t.length;i++){ h1=Math.imul(h1^t.charCodeAt(i),0x01000193)>>>0;
@@ -7289,9 +7289,15 @@ function orderCardHTML(o,opts){
       '<div class="order-line"'+(tw&&String(it.remark||'').includes('加餐')
         ?' style="background:#fff3d6;border:2px solid #f0a51c;border-radius:10px;padding:6px 8px"':'')+
       '><span>'+(tw&&String(it.remark||'').includes('加餐')?'➕ <b>加餐</b> ':'')+
-      '<b>'+dishNameHTML(it)+'</b> × '+it.qty+
+      '<b>'+dishNameHTML(it)+'</b> × '+
+      (()=>{ const prev=(o.prev_items||[]).find(p=>String(p.menu_item_id)===String(it.menu_item_id));
+        if(!prev) return (o.prev_items&&o.prev_items.length?'新增 × ':'')+it.qty;
+        return prev.qty!==it.qty
+          ? '<s style="color:#c0392b">x'+prev.qty+'</s>→x'+it.qty : it.qty; })()+
       (it.remark?' <span class="r">'+esc(it.remark)+'</span>':'')+
       '</span><span>'+money(it.price*it.qty)+'</span></div>'+toppingsHTML(it,o.items)).join('') + '</div>' +
+     ((o.prev_items||[]).filter(p=>!(o.items||[]).some(it=>String(it.menu_item_id)===String(p.menu_item_id)))
+       .map(p=>'<div class="order-line" style="color:#c0392b"><span><s>'+esc(p.name||'')+'</s> 已删除</span><span>x'+p.qty+'→x0</span></div>').join('')) +
      '<div class="sum-row grand"><span>'+(merged?'Round total 本轮合计':'Total 合计')+
     '</span><span>'+money(o.total)+'</span></div>' +
     (!merged && !tw && o.status==='done'
@@ -10321,7 +10327,8 @@ function twRememberOrder(saved,order){
   LS.set('qr_takeaway_last',list[0]);
 }
 function twMyOrdersHTML(currentId){
-  const list=twMyOrders();
+  const list=twMyOrders().filter(x=>
+    !['delivered','cancelled'].includes(x.status||''));
   if(list.length<2 && !currentId) return '';
   if(!list.length) return '';
   return '<div class="card" style="margin:12px 0"><b>My orders 我的订单（'+list.length+'）</b>'+
