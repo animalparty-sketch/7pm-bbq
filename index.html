@@ -7304,47 +7304,41 @@ function tableOverviewState(table,open){
   return {table,state,label,rounds,unpaid,oldest,counts};
 }
 function takeawayQueueHTML(list){
-  /* Fair queue: paid/cooking first by payment/accept time,
-     ready next, unpaid/pending behind (never block paid). */
-  const grp=o=>o.status==='done'?1:
-    (isPaid(o)&&['confirmed','cooking','served'].includes(o.status))?0:
-    o.status==='confirmed'?2:3;
   const payTime=o=>new Date(o.accepted_at||o.updated_at||o.created_at).getTime();
-  const rows=list.slice().sort((a,b)=>grp(a)-grp(b) ||
-    (grp(a)===0?payTime(a)-payTime(b)
-      :new Date(a.created_at)-new Date(b.created_at)));
-  const chip=o=>{
-    const m={pending:['#E5484D','#fff'],confirmed:isPaid(o)?['#E8930C','#fff']:['#D9A400','#1c130e'],
-      cooking:['#E8930C','#fff'],served:['#E8930C','#fff'],done:['#2FA84F','#fff']}[o.status]||['#888','#fff'];
-    return '<span style="background:'+m[0]+';color:'+m[1]+
-      ';border-radius:99px;padding:5px 14px;font-weight:900;font-size:16px;white-space:nowrap">'+
-      esc(takeawayStateLabel(o))+'</span>'; };
-  const next=o=>{
+  const left=list.filter(o=>o.status==='pending'||(o.status==='confirmed'&&!isPaid(o)))
+    .sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
+  const right=list.filter(o=>o.status==='done'||
+      (isPaid(o)&&['confirmed','cooking','served'].includes(o.status)))
+    .sort((a,b)=>(a.status==='done'?1:0)-(b.status==='done'?1:0)||payTime(a)-payTime(b));
+  const card=o=>{
+    const waitMs=Date.now()-new Date(o.created_at).getTime();
+    const bg=o.status==='pending'?'#3A1D1F':o.status==='done'?'#1C2E24':
+      (o.status==='confirmed'&&!isPaid(o))?'#332E17':'#33251A';
+    const bar=o.status==='pending'?'#E5484D':o.status==='done'?'#2FA84F':
+      (o.status==='confirmed'&&!isPaid(o))?'#D9A400':'#E8930C';
+    const waitCol=waitMs>=20*60000?'#E5484D':waitMs>=10*60000?'#E8930C':'inherit';
     const b=(a,l)=>'<button class="btn-accept" data-tw-action="'+a+'" data-id="'+o.id+
-      '" style="min-height:40px;padding:6px 12px;white-space:nowrap">'+l+'</button>';
-    return o.status==='pending'?b('confirm','确认订单')
+      '" style="min-height:44px;padding:8px 14px;font-size:16px;font-weight:900;width:100%">'+l+'</button>';
+    const next=o.status==='pending'?b('confirm','确认订单')
       :o.status==='confirmed'&&!isPaid(o)?b('pay','收款')
       :o.status==='confirmed'?b('start','开始制作')
       :['cooking','served'].includes(o.status)?b('ready','可取餐')
-      :o.status==='done'?b('deliver','确认交付'):''; };
-  return '<div class="card" style="padding:10px 12px;margin-bottom:12px;overflow-x:auto">'+
-    '<div style="font-weight:900;font-size:16px;margin-bottom:8px">🥡 外带排队 Takeaway queue（'+rows.length+'）</div>'+
-    '<table style="width:100%;border-collapse:collapse"><tbody>'+
-    rows.map(o=>{ const waitMs=Date.now()-new Date(o.created_at).getTime();
-      const bg=o.status==='pending'?'#3A1D1F':o.status==='done'?'#1C2E24':
-        (o.status==='confirmed'&&!isPaid(o))?'#332E17':'#33251A';
-      const bar=o.status==='pending'?'#E5484D':o.status==='done'?'#2FA84F':
-        (o.status==='confirmed'&&!isPaid(o))?'#D9A400':'#E8930C';
-      const waitCol=waitMs>=20*60000?'#E5484D':waitMs>=10*60000?'#E8930C':'inherit';
-      return '<tr style="height:88px;background:'+bg+';box-shadow:inset 5px 0 0 '+bar+'">'+
-      '<td style="font-size:42px;font-weight:900;padding:10px 12px 10px 4px;white-space:nowrap">'+
-        esc(takeawayNo(o)||'—')+'</td>'+
-      '<td style="padding:8px 6px">'+chip(o)+'</td>'+
-      '<td style="padding:8px 6px;white-space:nowrap;font-weight:900;color:'+waitCol+'">⏱ '+
-        elapsedText(Math.max(0,Date.now()-new Date(o.created_at).getTime()))+'</td>'+
-      '<td style="padding:8px 6px;white-space:nowrap;font-weight:900">'+money(o.total)+'</td>'+
-      '<td style="padding:8px 2px;text-align:right">'+next(o)+'</td></tr>'; }).join('')+
-    '</tbody></table></div>';
+      :o.status==='done'?b('deliver','确认交付'):'';
+    return '<div style="background:'+bg+';border-radius:16px;padding:14px;'+
+      'box-shadow:inset 5px 0 0 '+bar+';color:#fff">'+
+      '<div style="font-size:44px;font-weight:900;line-height:1.05">'+esc(takeawayNo(o)||'—')+'</div>'+
+      '<div style="font-weight:900;font-size:17px;margin:6px 0">'+esc(takeawayStateLabel(o))+'</div>'+
+      '<div style="font-weight:800;font-size:16px">'+money(o.total)+
+      ' · <span style="color:'+waitCol+'">⏱ '+elapsedText(Math.max(0,waitMs))+'</span></div>'+
+      '<div style="margin-top:10px">'+next+'</div></div>';
+  };
+  const col=(title,rows)=>'<div><div style="font-weight:900;font-size:18px;margin:4px 0 10px">'+
+    title+'（'+rows.length+'）</div>'+
+    (rows.length?'<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px">'+
+      rows.map(card).join('')+'</div>'
+      :'<div style="color:var(--mut);font-weight:800;padding:12px">暂无</div>')+'</div>';
+  return '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin-bottom:14px">'+
+    col('待确认 / 待付款',left)+col('已付款制作 / 可取餐',right)+'</div>';
 }
 function boardMode(){ const m=LS.get('qr_board_mode','both');
   return ['both','tables','takeaway'].includes(m)?m:'both'; }
