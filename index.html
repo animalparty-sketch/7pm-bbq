@@ -7596,7 +7596,8 @@ function adminOrdersHTML(){
   });
   units.sort((a,b)=>new Date(a.firstOpen.created_at)-new Date(b.firstOpen.created_at));
   const finished = adminOrders
-    .filter(o=>['done','delivered','cancelled'].includes(o.status) && !displayed.has(String(o.id)))
+    .filter(o=>['done','delivered','cancelled'].includes(o.status) &&
+      !isOpenTableOrder(o) && !displayed.has(String(o.id)))
     .sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
   let html = '<h3 style="margin:2px 0 8px;font-size:16px">In progress 进行中（'+activeCount+'）'+
     (unpaidDoneCount?' · Done unpaid 已完成未付款（'+unpaidDoneCount+'）':'')+
@@ -9451,7 +9452,20 @@ function bindAdminTab(){
       logOperation('takeaway_transition',{id,action});
       toast('Updated 已更新 · '+(o.pickup_no||''));
       refreshAdmin(false);
-    }catch(e){ toast('操作失败：'+e.message); }
+    }catch(e){
+      const cur=findAdminOrder(id)||o;
+      const why=cur.status==='delivered'
+        ? 'Already delivered 已交付，无需重复确认'
+        : action==='deliver'&&cur.status!=='done'
+        ? 'Not ready yet 还没完成可取餐，不能交付（当前：'+takeawayStateLabel(cur)+'）'
+        : action==='deliver'&&!isPaid(cur)
+        ? 'Unpaid 未付款，不能交付，请先收款'
+        : /MERCHANT_AUTH/.test(e.message||'')
+        ? 'No permission 当前账号无此操作权限（收款/取消需管理员或收银）'
+        : e.message;
+      toast('操作失败：'+why);
+      refreshAdmin(false);
+    }
     finally{
       orderActionBusy.delete(String(id)); setOrderButtonsDisabled(id,false);
     }
