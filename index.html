@@ -4762,7 +4762,7 @@ function drawMenu(){
   const locked=tableOrderingBlocked();
   const cats = categories();
   if(!menuCache.length){ main.innerHTML='<div class="empty">Menu loading failed. 菜单加载失败，正在自动重试…<br><button class="mini-btn" onclick="location.reload()">Retry 重试</button></div>'; if(!window.__menuAutoRetry){window.__menuAutoRetry=true;setTimeout(()=>{if(!menuCache.length)location.reload();},2500);} return; }
-  let html = (orderingMode==='dinein'&&customerHistory(tableNo).length
+  let html = '<button type="button" class="mini-btn" id="my-orders-btn" style="position:sticky;top:8px;z-index:5;border-radius:99px;font-weight:900">🧾 My orders 我的订单</button>' + (orderingMode==='dinein'&&customerHistory(tableNo).length
     ? '<button type="button" class="mini-btn customer-history-btn" id="customer-history">Order history 历史订单 · Reorder 再来一单</button>' : '') +
     '<div class="cats">' +
     ['全部'].concat(cats).map(c=>
@@ -4801,7 +4801,7 @@ function drawMenu(){
   main.innerHTML = html || '<div class="empty"><span class="big">7</span>No dishes 暂无菜品</div>';
   const catsEl=main.querySelector('.cats'); if(catsEl){catsEl.scrollLeft=oldScroll; const on=catsEl.querySelector('.cat.on'); if(on) catsEl.scrollLeft=Math.max(0,on.offsetLeft-catsEl.clientWidth/2+on.clientWidth/2);}
   main.querySelectorAll('button.cat[data-cat]').forEach(b=>b.onclick=()=>{curCat=b.dataset.cat;drawMenu();window.scrollTo(0,0);});
-  const histBtn=document.getElementById('customer-history');
+  const moBtn=document.getElementById('my-orders-btn');if(moBtn)moBtn.onclick=()=>{const el=document.getElementById('my-orders-list');if(el)el.scrollIntoView({behavior:'smooth'});else toast('No orders yet 暂无订单')};const histBtn=document.getElementById('customer-history');
   if(histBtn) histBtn.onclick=openCustomerHistory;
   bindSteppers(main);
   main.querySelectorAll('[data-dish-photo]').forEach(b=>b.onclick=()=>{
@@ -7800,8 +7800,7 @@ function openReturnItems(orderId){
     }catch(e){ _sb.disabled=false; toast('Return failed 退货失败：'+e.message); }
   };
 }
-document.addEventListener('click',e=>{
-  const b=e.target.closest && e.target.closest('[data-return-items]');
+document.addEventListener('click',async e=>{const ub=e.target.closest&&e.target.closest('#merchant-unlock-reset');if(ub){const t=prompt('Table no. to unlock 解锁桌号 (1-14)');if(t){try{await merchantRpc('staff_unlock_device',{p_table_no:parseInt(t)});toast('Unlocked 已解锁 Table '+t);refreshAdmin(false)}catch(err){toast('Unlock failed 解锁失败：'+err.message)}}return}const b=e.target.closest && e.target.closest('[data-return-items]');
   if(b) openReturnItems(b.dataset.returnItems);
   const u=e.target.closest && e.target.closest('[data-undo-return]');
   if(u) merchantRpc('merchant_undo_return',{p_order_id:u.dataset.undoReturn})
@@ -7830,9 +7829,13 @@ function adminOverviewHTML(){
   const twOpen=openAll.filter(isTakeawayOrder);
   const dinePending=open.filter(o=>o.status==='pending').length;
   const twPending=twOpen.filter(o=>o.status==='pending'||(o.status==='confirmed'&&!isPaid(o))).length;
+  const twDone=twOpen.filter(o=>o.status==='done').length;
+  const cooking=openAll.filter(o=>o.status==='cooking').length;
   return '<div style="display:flex;gap:14px;flex-wrap:wrap;font-weight:900;font-size:17px;margin:4px 0 12px">'+
     '<span>堂食待接单'+boardBadge(dinePending)+'</span>'+
-    '<span>外带待确认/待付款'+boardBadge(twPending)+'</span></div>'+
+    '<span>外带待确认/待付款'+boardBadge(twPending)+'</span>'+
+    '<span>可取餐'+boardBadge(twDone)+'</span><span>制作中'+boardBadge(cooking)+'</span>'+
+    '<button type="button" class="mini-btn" id="merchant-unlock-reset" style="margin-left:auto;height:44px;border-radius:99px">🔓 解锁/重置设备锁</button></div>'+
     adminTableOverviewHTML(open)+
     '<h3 style="margin:16px 0 8px">🥡 外带排队（'+twOpen.length+'）</h3>'+
     (twOpen.length?takeawayQueueHTML(twOpen,'var(--admin-header-h,100px)')
@@ -8529,7 +8532,7 @@ function adminClosingHTML(){
   if(!closingDate) closingDate=mytDateStr();
   if(!closingOrders && !closingLoading) setTimeout(()=>loadClosing(false),0);
   let html='<div class="closing-head"><div>' +
-    '<h3 style="margin:0 0 4px">Closing 结账统计</h3>' +
+    '<h3 style="margin:0 0 4px">Closing 结账统计</h3>' + (()=>{const orders=closingOrders||[];const due=orders.filter(o=>o.status!=='cancelled').reduce((a,o)=>a+Number(o.total||0),0);const got=orders.filter(o=>o.status!=='cancelled'&&o.paid).reduce((a,o)=>a+Number(o.total||0),0);const diff=got-due;const refund=orders.reduce((a,o)=>a+(o.return_items||[]).filter(r=>r.paid).reduce((x,r)=>x+Number(r.amount||0),0)+(o.refund_ledger||[]).reduce((x,r)=>x+Number(r.amount||0),0),0);const unpaid=orders.filter(o=>o.status!=='cancelled'&&!o.paid).length;const undel=orders.filter(o=>o.order_type==='takeaway'&&o.status==='done').length;const col=diff===0?'#2FA84F':(diff<0?'#E5484D':'#C9A227');const label=diff===0?'平账 Balanced':(diff<0?'少收 Short':'多收 Over');return '<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:end;margin:8px 0"><span>应收 Due <b style="font-size:24px;color:#C9A227">'+money(due)+'</b></span><span>实收 Received <b style="font-size:24px;color:#C9A227">'+money(got)+'</b></span><span style="font-size:32px;font-weight:900;color:'+col+'">'+label+' '+money(diff)+'</span></div>'+((unpaid||undel)?'<div style="background:#3A1D1F;color:#ffd9db;border-radius:10px;padding:8px 12px;font-weight:900;margin:6px 0">⚠ 未付 '+unpaid+' 单 · 未交付 '+undel+' 单（不计入实收）</div>':'<div style="color:#2FA84F;font-weight:900">✓ 无未付/未交付</div>')+'<div style="color:'+(refund?'#7C5CD6':'#888')+';font-weight:900">退款 Refunds -'+money(refund)+'</div>'})() +
     '<div style="color:var(--mut);font-size:13px">Business day (MYT) 营业日 · '+
       esc(closingDate)+
       (closingSnapshot?' &nbsp;<span class="closed-badge">Closed 已结账</span>':'')+
