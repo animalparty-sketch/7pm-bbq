@@ -3872,11 +3872,13 @@ let menuCache = [], cart = {}, curCat = '全部', tableNo = '', lastOrderId = nu
 let cartOwnerTable=''; /* in-memory cart belongs to exactly one table */
 let cartRemarkChips=[], cartRemarkText='';
 let tableFromQR = false, submittingOrder = false;
-function cartStorageKey(){ return 'qr_cart_'+(tableNo||'x'); }
+let orderingMode='dinein'; /* 'dinein' | 'takeaway': shared cart, different submit target */
+function cartStorageKey(){ return orderingMode==='takeaway'?'qr_cart_takeaway':'qr_cart_'+(tableNo||'x'); }
 function saveCart(){
   /* never write one table's in-memory cart under another table's key
      (table switch / status page / thank-you page in between) */
-  if(String(cartOwnerTable)!==String(tableNo||'')) return;
+  const owner=orderingMode==='takeaway'?'takeaway':String(tableNo||'');
+  if(String(cartOwnerTable)!==owner) return;
   try{ LS.set(cartStorageKey(),{saved_at:Date.now(),cart,cartRemarkChips,cartRemarkText}); }catch(e){}
 }
 function clearAllCarts(){
@@ -3885,7 +3887,7 @@ function clearAllCarts(){
     .forEach(k=>localStorage.removeItem(k)); }catch(e){}
 }
 function restoreCart(){
-  cartOwnerTable=String(tableNo||'');
+  cartOwnerTable=orderingMode==='takeaway'?'takeaway':String(tableNo||'');
   const v=LS.get(cartStorageKey(),{});
   /* 购物车只保留 2 小时，防下一桌客人看到旧购物车 */
   const fresh=v && v.cart && Date.now()-Number(v.saved_at||0)<2*60*60*1000;
@@ -3964,12 +3966,17 @@ function idleBannerHTML(){
     '<span class="rescan-scan-cta">Scan now 点击扫码 ›</span></div>';
 }
 function orderingBlockedToast(){
+  if(orderingMode==='takeaway'){
+    toast('Takeaway is closed now 外带暂未开放'); return;
+  }
   if(tableIdleLocked()){
     toast('Idle too long, please rescan table QR 闲置太久，请重新扫桌上二维码');
     if(typeof openQrScanner==='function') openQrScanner();
   }else toast('Table in use 本桌使用中，请找店员');
 }
 function tableOrderingBlocked(table){
+  if(orderingMode==='takeaway')
+    return typeof twOpen!=='undefined' && !twOpen;
   const t=table===undefined?tableNo:table;
   if(tableIdleLocked()) return true;
   if(tableDeviceBlocked(t)) return true;
@@ -4515,6 +4522,7 @@ async function refreshActiveOrderPill(){
   }
 }
 async function renderCustomer(){
+  orderingMode='dinein';
   stopActiveOrderTimers(); activeOrderOrders=[];
   clearInterval(tableLockPoll); tableLockPoll=null;
   const app = document.getElementById('app');
@@ -4617,7 +4625,7 @@ function drawMenu(){
   if(!main) return;
   const locked=tableOrderingBlocked();
   const cats = categories();
-  let html = (customerHistory(tableNo).length
+  let html = (orderingMode==='dinein'&&customerHistory(tableNo).length
     ? '<button type="button" class="mini-btn customer-history-btn" id="customer-history">Order history 历史订单 · Reorder 再来一单</button>' : '') +
     '<div class="cats">' +
     ['全部'].concat(cats).map(c=>
@@ -4824,7 +4832,7 @@ function drawCartBar(){
   const locked=tableOrderingBlocked() && !tableDeviceBlocked() && !tableSessionEnded() && !tableIdleLocked();
   bar.innerHTML = '<div class="total">'+n+' · <b>'+money(cartTotal())+'</b></div>' +
     '<button class="go" id="open-cart"'+(locked?' disabled':'')+'>'+
-    (tableIdleLocked()?'Idle — rescan 闲置请重扫':tableDeviceBlocked()?'Device blocked 本机暂时不能下单':tableSessionEnded()?'Session ended 本桌已结束':locked?'Table in use 本桌使用中':'Order 下单')+'</button>';
+    (orderingMode==='takeaway'?(locked?'Takeaway closed 外带暂未开放':'Order 下单'):tableIdleLocked()?'Idle — rescan 闲置请重扫':tableDeviceBlocked()?'Device blocked 本机暂时不能下单':tableSessionEnded()?'Session ended 本桌已结束':locked?'Table in use 本桌使用中':'Order 下单')+'</button>';
   document.getElementById('open-cart').onclick = openDrawer;
 }
 function openDrawer(){
@@ -4856,11 +4864,16 @@ function drawDrawer(){
       '</div>';
   });
   html += orderRemarkHTML(cartRemarkChips,cartRemarkText,'data-order-chip','data-order-remark') +
-    (tableFromQR && tableNo
+    (orderingMode==='takeaway'
+      ? '<div class="field"><label>Takeaway 外带</label><div class="locked-table" aria-readonly="true">Pickup 到店自取 · No name/phone needed 免填姓名电话</div></div>'
+      : tableFromQR && tableNo
       ? '<div class="field"><label>Table 桌号</label><div class="locked-table" aria-readonly="true">'+esc(tableNo)+'</div></div>'
       : '<div class="table-lock-banner" role="button" tabindex="0" data-rescan-scan="1"><b>Scan table QR 请扫桌上二维码</b><span class="rescan-scan-cta">Scan now 点击扫码 ›</span></div>') +
     '<div class="sum-row grand"><span>Total 合计</span><span>'+money(cartTotal())+'</span></div>' +
-    (tableIdleLocked()
+    (orderingMode==='takeaway'
+      ? (tableOrderingBlocked()
+          ? '<div class="table-lock-banner" style="margin-top:12px"><b>Takeaway closed 外带暂未开放</b></div>' : '')
+      : tableIdleLocked()
       ? '<div style="margin-top:12px">'+idleBannerHTML()+'</div>'
       : tableDeviceBlocked()
       ? '<div style="margin-top:12px">'+deviceBlockedBannerHTML()+'</div>'
@@ -4871,7 +4884,11 @@ function drawDrawer(){
         '<span class="lock-note">Ask tablemates or staff 请找同桌或店员</span></div>' : '') +
     '<button class="big-btn" id="submit-order"'+
     ((tableOrderingBlocked()&&!tableDeviceBlocked()&&!tableSessionEnded()&&!tableIdleLocked())?' disabled':'')+'>'+
-    ((tableIdleLocked()||tableDeviceBlocked()||tableSessionEnded()||!(tableFromQR&&tableNo))
+    (orderingMode==='takeaway'
+      ? (tableOrderingBlocked()?'Takeaway closed 外带暂未开放'
+         :(typeof twAddon!=='undefined'&&twAddon?'Add to order 追加到原单':'Place takeaway order 提交外带订单')+
+          ' · '+money(cartTotal()))
+      : (tableIdleLocked()||tableDeviceBlocked()||tableSessionEnded()||!(tableFromQR&&tableNo))
       ?'Rescan QR to order 扫码点餐 · '+money(cartTotal())
       :tableOrderingBlocked()?'Table in use 本桌使用中':'Order 下单 · '+money(cartTotal()))+'</button>';
   d.innerHTML = html;
@@ -4888,7 +4905,8 @@ function drawDrawer(){
   d.querySelectorAll('[data-order-remark]').forEach(inp=>inp.oninput=()=>{
     cartRemarkText=inp.value.slice(0,200); saveCart();
   });
-  document.getElementById('submit-order').onclick = submitOrder;
+  document.getElementById('submit-order').onclick =
+    orderingMode==='takeaway' ? twSubmit : submitOrder;
   saveCart();
 }
 async function submitOrder(){
@@ -9811,7 +9829,7 @@ function takeawayPickupText(o){
   if(!o || !o.pickup_time) return '';
   return fmtMYT(o.pickup_time).slice(0,16);
 }
-let twMenu=[], twCart=[], twOpen=true, twPoll=null, twSubmitting=false, twAddon=null, twCat='全部';
+let twMenu=[], twOpen=true, twPoll=null, twSubmitting=false, twAddon=null;
 function twToken(){
   const a=new Uint8Array(24);
   (window.crypto||{}).getRandomValues
@@ -9837,18 +9855,23 @@ async function twLoadOpen(){
   }catch(e){}
   return twOpen;
 }
-function twLineKey(it){
-  return it.menu_item_id+'|'+normalizeToppings(it.toppings)
-    .filter(t=>t.qty>0).map(t=>t.id+'x'+t.qty).sort().join(',');
-}
-function twCartTotal(){
-  return Math.round(twCart.reduce((s,it)=>s+it.price*it.qty,0)*100)/100;
-}
 function twStatusLabel(o){
   return {pending:'待确认 Pending confirmation',
     cooking:'制作中 Cooking',served:'制作中 Cooking',
     done:'可取餐 Ready for pickup',
     cancelled:'已取消 Cancelled'}[o.status]||o.status;
+}
+function twShellHTML(mainInner){
+  return '<header class="top"><h1>🥡 Takeaway 外带</h1>'+
+    '<div class="sub"><span class="pill">Pickup 到店自取</span>'+
+    '<span>Order online, collect with your number 下单后凭取餐号到店取餐</span></div></header>'+
+    (twAddon?'<div class="banner"><b>加餐 Add-on to '+esc(twAddon.pickup_no||'')+
+      '</b> — same pickup number, no new order. 追加到原单，号码不变。</div>':'')+
+    (twOpen?'':'<div class="banner">Takeaway is currently closed 外带暂停接单，请稍后再试或联系店家。</div>')+
+    '<main id="cust-main">'+mainInner+'</main>'+
+    '<div id="cartbar" style="display:none"></div>'+
+    '<div class="drawer-mask" id="drawer-mask"></div>'+
+    '<div class="drawer" id="drawer"></div>';
 }
 function twWithTimeout(promise,ms,label){
   return Promise.race([promise,new Promise((_,reject)=>
@@ -9870,7 +9893,9 @@ function twStoreMenuCache(menu){
   catch(e){ /* storage full: cache is best-effort */ }
 }
 async function renderTakeaway(){
+  orderingMode='takeaway';
   clearInterval(twPoll);
+  restoreCart();
   const app=document.getElementById('app'); app.className='';
   document.title='7PM BBQ Takeaway · 七点烧烤外带';
   const saved=LS.get('qr_takeaway_last',null);
@@ -9933,85 +9958,14 @@ async function renderTakeaway(){
 function twDrawMenu(){
   const app=document.getElementById('app');
   app.classList.remove('wide');
-  const cats=[...new Set(twMenu.map(m=>String(m.category||'其他')))];
-  const showCats=twCat==='全部'?cats:[twCat];
-  let dishes='';
-  showCats.forEach(cat=>{
-    const items=twMenu.filter(m=>String(m.category||'其他')===cat);
-    if(!items.length) return;
-    dishes+='<div class="cat-title">'+catLabelHTML(cat)+'</div>'+
-      items.map(m=>{
-        const soldOut=m.stock!==null&&m.stock!==undefined&&Number(m.stock)<=0;
-        return '<div class="dish'+(soldOut?' soldout':'')+'">'+
-          dishPicHTML(m,cat)+
-          '<div class="info"><div class="name">'+dishNameHTML(m)+'</div>'+
-          '<div class="price">'+money(m.price)+
-          (dishToppings(m).length?'<span class="top-badge">+'+
-            dishToppings(m).length+' toppings 加料</span>':'')+
-          '</div></div>'+
-          (soldOut
-            ? '<span class="soldout-tag">Sold out 售罄</span>'
-            : '<span class="stepper"><button type="button" class="plus" '+
-              'data-tw-add="'+esc(m.id)+'" aria-label="Add 加入">+</button></span>')+
-          '</div>';
-      }).join('');
-  });
-  app.innerHTML=
-    '<header class="top"><h1>🥡 Takeaway 外带</h1>'+
-    '<div class="sub"><span class="pill">Pickup 到店自取</span>'+
-    '<span>Order online, collect with your number 下单后凭取餐号到店取餐</span></div></header>'+
-    '<main>'+
-    (twAddon?'<div class="banner"><b>加餐 Add-on to '+esc(twAddon.pickup_no||'')+
-      '</b> — same pickup number, no new order. 追加到原单，号码不变。</div>':'')+
-    (twOpen?'':'<div class="banner">Takeaway is currently closed 外带暂停接单，请稍后再试或联系店家。</div>')+
-    '<div class="cats">'+['全部'].concat(cats).map(c=>
-      '<button type="button" class="cat'+(c===twCat?' on':'')+
-      '" data-tw-cat="'+esc(c)+'">'+catLabelHTML(c)+'</button>').join('')+'</div>'+
-    (dishes||'<div class="card">No dishes available 暂无可点菜品</div>')+
-    '<div class="card" id="tw-cart-card"><h3 style="margin-top:0">Cart 购物车</h3>'+
-    (twCart.length
-      ? twCart.map((it,idx)=>
-          '<div class="order-line"><span><b>'+dishNameHTML(it)+'</b> × '+it.qty+
-          (it.toppings&&it.toppings.some(t=>t.qty>0)
-            ? '<br><span class="r">'+it.toppings.filter(t=>t.qty>0)
-                .map(t=>esc(t.name_en||t.name)+'×'+t.qty).join('、')+'</span>'
-            : '')+
-          '</span><span>'+money(twLineTotal(it))+
-          ' <button type="button" class="mini-btn" data-tw-remove="'+idx+
-          '">✕</button></span></div>').join('')+
-        '<div class="sum-row grand"><span>Total 合计</span><span>'+
-        money(twCartTotal())+'</span></div>'
-      : '<div>Cart is empty 购物车是空的</div>')+
-    (twAddon?''
-      :'<div class="field"><label>Remark 备注 (optional 可选)</label><input id="tw-remark" maxlength="200"></div>')+
-    '<button type="button" class="big-btn" id="tw-submit"'+
-    (twCart.length&&twOpen?'':' disabled')+'>'+
-    (twAddon?'Add to order 追加到原单':'Place takeaway order 提交外带订单')+
-    ' · '+money(twCartTotal())+'</button>'+
-    '</div></main>';
-  app.querySelectorAll('[data-tw-cat]').forEach(b=>b.onclick=()=>{
-    twCat=b.dataset.twCat; twDrawMenu();
-  });
-  app.querySelectorAll('[data-tw-add]').forEach(b=>b.onclick=()=>{
-    const dish=twMenu.find(m=>String(m.id)===String(b.dataset.twAdd));
-    if(!dish) return;
-    twCart.push({menu_item_id:dish.id,name:dish.name,name_en:dish.name_en,
-      price:dish.price,qty:1,toppings:dishToppings(dish).map(t=>
-        Object.assign({},t,{qty:0}))});
-    toast('Added 已加入 '+dishNameText(dish));
-    twDrawMenu();
-    const card=document.getElementById('tw-cart-card');
-    if(card) card.scrollIntoView({behavior:'smooth',block:'nearest'});
-  });
-  app.querySelectorAll('[data-tw-remove]').forEach(b=>b.onclick=()=>{
-    twCart.splice(Number(b.dataset.twRemove),1); twDrawMenu();
-  });
-  const submit=document.getElementById('tw-submit');
-  if(submit) submit.onclick=twSubmit;
-}
-function twLineTotal(it){
-  return Math.round((Number(it.price)+
-    toppingUnitTotal(normalizeToppings(it.toppings)))*it.qty*100)/100;
+  if(!document.getElementById('cust-main')){
+    app.innerHTML=twShellHTML('');
+    document.getElementById('drawer-mask').onclick=closeDrawer;
+  }
+  drawMenu();
+  drawCartBar();
+  const d=document.getElementById('drawer');
+  if(d&&d.classList.contains('open')) drawDrawer();
 }
 function twErrorText(e){
   const m=String((e&&e.message)||e||'');
@@ -10031,10 +9985,9 @@ function twErrorText(e){
   return 'Order failed, please retry 下单失败，请重试';
 }
 async function twSubmit(){
-  if(twSubmitting || !twCart.length) return;
+  if(twSubmitting || !cartCount()) return;
   if(twAddon) return twSubmitAddon();
-  const remarkEl=document.getElementById('tw-remark');
-  const remark=remarkEl?remarkEl.value.trim().slice(0,200):'';
+  const remark=cartOrderRemark();
   const name='', phone='', pickup=new Date();
   /* One pending submission identity per cart checkout: double-tap /
      retry replays the same order id + token instead of duplicating. */
@@ -10043,11 +9996,9 @@ async function twSubmit(){
     pending={id:twUuid(),token:twToken()};
     LS.set('qr_takeaway_pending',pending);
   }
-  const items=twCart.map(it=>({menu_item_id:it.menu_item_id,name:it.name,
-    name_en:it.name_en,price:it.price,qty:it.qty,remark:'',
-    toppings:normalizeToppings(it.toppings).filter(t=>t.qty>0)}));
+  const items=checkoutItems();
   twSubmitting=true;
-  const btn=document.getElementById('tw-submit');
+  const btn=document.getElementById('submit-order');
   if(btn){ btn.disabled=true; btn.textContent='Submitting… 提交中…'; }
   try{
     let order;
@@ -10065,7 +10016,8 @@ async function twSubmit(){
     }
     LS.set('qr_takeaway_last',{id:order.id,token:pending.token});
     try{ localStorage.removeItem('qr_takeaway_pending'); }catch(e){}
-    twCart=[];
+    cart={}; cartRemarkChips=[]; cartRemarkText=''; saveCart();
+    closeDrawer();
     twShowStatus({id:order.id,token:pending.token},order);
   }catch(e){
     toast(twErrorText(e));
@@ -10104,9 +10056,7 @@ document.addEventListener('click',e=>{
   if(o) printTakeawayAddonReceipt(o);
 });
 async function twSubmitAddon(){
-  const items=twCart.map(it=>({menu_item_id:it.menu_item_id,name:it.name,
-    name_en:it.name_en,price:it.price,qty:it.qty,remark:'',
-    toppings:normalizeToppings(it.toppings).filter(t=>t.qty>0)}));
+  const items=checkoutItems();
   twSubmitting=true;
   try{
     let order;
@@ -10120,7 +10070,7 @@ async function twSubmitAddon(){
       order=data;
     }
     const saved={id:twAddon.id,token:twAddon.token};
-    twAddon=null; twCart=[];
+    twAddon=null; cart={}; cartRemarkChips=[]; cartRemarkText=''; saveCart(); closeDrawer();
     toast('Added 已加餐 · '+(order.pickup_no||''));
     twShowStatus(saved,order);
   }catch(e){
@@ -10231,7 +10181,7 @@ async function twShowStatus(saved,known){
       clearInterval(twPoll);
       twAddon={id:saved.id,token:saved.token,
         pickup_no:order?order.pickup_no:''};
-      twCart=[];
+      cart={}; cartRemarkChips=[]; cartRemarkText=''; saveCart();
       twDrawMenu();
     };
     const nb=document.getElementById('tw-new');
