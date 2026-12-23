@@ -9857,7 +9857,10 @@ function twWithTimeout(promise,ms,label){
 function twCachedMenu(){
   try{
     const c=LS.get('qr_takeaway_menu_cache',null);
-    if(c&&Array.isArray(c.items)&&c.items.length) return c;
+    if(c&&Array.isArray(c.items)&&c.items.length&&
+       c.items.every(m=>m&&m.id&&m.name&&isFinite(Number(m.price))))
+      return c;
+    if(c) try{ localStorage.removeItem('qr_takeaway_menu_cache'); }catch(e){}
   }catch(e){}
   return null;
 }
@@ -9873,11 +9876,19 @@ async function renderTakeaway(){
   const saved=LS.get('qr_takeaway_last',null);
   if(saved && saved.id && saved.token) return twShowStatus(saved);
   const cached=twCachedMenu();
+  let showedCache=false;
   if(cached){
     /* Weak network: show last menu immediately, refresh behind. */
-    twMenu=menuCache=cached.items;
-    twDrawMenu();
-  }else{
+    try{
+      twMenu=menuCache=cached.items;
+      twDrawMenu();
+      showedCache=true;
+    }catch(e){
+      try{ localStorage.removeItem('qr_takeaway_menu_cache'); }catch(_){}
+      twMenu=menuCache=[];
+    }
+  }
+  if(!showedCache){
     app.innerHTML=
       '<header class="top"><h1>🥡 Takeaway 外带</h1>'+
       '<div class="sub"><span class="pill">Pickup 到店自取</span></div></header>'+
@@ -9893,22 +9904,26 @@ async function renderTakeaway(){
     .then(()=>{ if(twMenu.length) twDrawMenu(); })
     .catch(()=>{});
   try{
+    if(LIVE&&!sb)
+      await twWithTimeout(initBackend(),8000,'BACKEND_TIMEOUT');
     const menu=await twWithTimeout(DB.getMenu(),8000,'MENU_TIMEOUT');
     twMenu=menuCache=(menu||[]).filter(m=>m.available);
     twStoreMenuCache(twMenu);
     twDrawMenu();
   }catch(e){
-    if(cached){
+    if(showedCache){
       toast('Menu refresh failed, showing saved menu 菜单刷新失败，先显示上次菜单');
       return;
     }
-    const slow=String(e&&e.message||e).includes('MENU_TIMEOUT');
+    const raw=String(e&&e.message||e);
+    const slow=raw.includes('MENU_TIMEOUT')||raw.includes('BACKEND_TIMEOUT')||
+      /script error/i.test(raw);
     app.innerHTML='<main class="no-cart"><div class="card" style="text-align:center">'+
       '<div style="font-size:40px">🥡</div>'+
       '<h3>'+(slow?'Network is slow 网络有点慢':'Menu failed to load 菜单加载失败')+'</h3>'+
       '<div style="color:var(--mut)">'+(slow
         ? 'Loading timed out after 8 seconds. Please retry. 加载超过 8 秒，请重试。'
-        : esc(e.message||e))+'</div>'+
+        : 'Please check your connection and retry. 请检查网络后重试。')+'</div>'+
       '<button type="button" class="big-btn" id="tw-retry">Retry 重试</button>'+
       '</div></main>';
     const rb=document.getElementById('tw-retry');
@@ -10219,8 +10234,24 @@ async function twShowStatus(saved,known){
 async function boot(){
   updateOfflineIndicator();
   handleScanArrival();
-  try{ await initBackend(); }
-  catch(e){ toast(e.message); }
+  const isTakeaway=new URLSearchParams(location.search)
+    .get('app')==='takeaway';
+  if(isTakeaway){
+    const app=document.getElementById('app');
+    if(app) app.innerHTML=
+      '<header class="top"><h1>🥡 Takeaway 外带</h1>'+
+      '<div class="sub"><span class="pill">Pickup 到店自取</span></div></header>'+
+      '<main><div class="skel" style="height:46px;margin-top:14px"></div>'+
+      '<div class="skel" style="height:102px"></div>'+
+      '<div class="skel" style="height:102px"></div>'+
+      '<div style="text-align:center;color:var(--mut);font-weight:700">'+
+      'Loading menu… 加载菜单…</div></main>';
+  }
+  try{
+    await Promise.race([initBackend(),new Promise((_,reject)=>
+      setTimeout(()=>reject(new Error('BACKEND_TIMEOUT')),8000))]);
+  }
+  catch(e){ if(!isTakeaway) toast(e.message); }
   const route = ()=>{
     clearInterval(custPoll); clearInterval(adminPoll); clearInterval(kdsTimer);
     stopActiveOrderTimers();
