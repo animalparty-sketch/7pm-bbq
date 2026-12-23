@@ -10009,6 +10009,27 @@ function twDrawMenu(){
   const submit=document.getElementById('tw-submit');
   if(submit) submit.onclick=twSubmit;
 }
+function twLineTotal(it){
+  return Math.round((Number(it.price)+
+    toppingUnitTotal(normalizeToppings(it.toppings)))*it.qty*100)/100;
+}
+function twErrorText(e){
+  const m=String((e&&e.message)||e||'');
+  if(m.includes('TAKEAWAY_CLOSED')) return 'Takeaway is closed now 外带暂未开放';
+  if(m.includes('TAKEAWAY_NAME')||m.includes('TAKEAWAY_PHONE')||
+     m.includes('TAKEAWAY_PICKUP_TIME'))
+    return 'Ordering is being updated, please retry in a moment 系统更新中，请稍后重试';
+  if(m.includes('TAKEAWAY_ADDON_CLOSED')) return 'Order already ready/cancelled — please place a new order 订单已可取餐/取消，请下新单';
+  if(m.includes('TAKEAWAY_ADDON_LIMIT')) return 'Add-on limit reached 已达加餐次数上限，请下新单或联系店家';
+  if(m.includes('TAKEAWAY_ADDON_QTY')) return 'Too many add-on items 加餐数量过多';
+  if(m.includes('RATE_LIMIT_TAKEAWAY')) return 'Too many orders — max 2 per 10 minutes. 下单太频繁，10 分钟最多 2 单，请稍后再试';
+  if(m.includes('TAKEAWAY_BLOCKED')||m.includes('DEVICE_BLOCKED'))
+    return 'Ordering is blocked for this device. 此设备已被限制下单，请联系店家';
+  if(m.includes('SOLD_OUT')) return 'Some items sold out 有菜品售罄，请刷新菜单';
+  if(m.includes('TIMEOUT')||/script error/i.test(m))
+    return 'Network is slow, please retry 网络有点慢，请重试';
+  return 'Order failed, please retry 下单失败，请重试';
+}
 async function twSubmit(){
   if(twSubmitting || !twCart.length) return;
   if(twAddon) return twSubmitAddon();
@@ -10033,11 +10054,12 @@ async function twSubmit(){
     if(!LIVE){
       order=twDemoPlace(items,name,phone,pickup,remark,pending);
     }else{
-      const {data,error}=await sb.rpc('place_takeaway_order',{
+      if(!sb) await twWithTimeout(initBackend(),8000,'BACKEND_TIMEOUT');
+      const {data,error}=await twWithTimeout(sb.rpc('place_takeaway_order',{
         p_items:items,p_customer_name:null,p_customer_phone:null,
         p_pickup_time:null,p_remark:remark,
         p_order_id:pending.id,p_status_token:pending.token,
-        p_device_hash:stableDeviceHash()});
+        p_device_hash:stableDeviceHash()}),15000,'ORDER_TIMEOUT');
       if(error) throw error;
       order=data;
     }
@@ -10047,8 +10069,7 @@ async function twSubmit(){
     twShowStatus({id:order.id,token:pending.token},order);
   }catch(e){
     toast(twErrorText(e));
-    if(btn){ btn.disabled=false; }
-    twDrawCart();
+    twDrawMenu();
   }finally{ twSubmitting=false; }
 }
 function printTakeawayAddonReceipt(o){
