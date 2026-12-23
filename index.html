@@ -1375,6 +1375,14 @@ function langTransformText(orig){
     if(zhCut>0 && /[A-Za-z]{2,}/.test(orig.slice(0,zhCut)) &&
        !/[\u3400-\u9fff]/.test(orig.slice(0,zhCut)))
       orig=orig.slice(zhCut+1).replace(/^\s+/,'');
+    /* "English clause, more English 中文": drop leading
+       English segment whole, else ", 下单后…" fragments. */
+    const firstCJK=orig.search(/[\u3400-\u9fff]/);
+    if(firstCJK>0){
+      const lead=orig.slice(0,firstCJK);
+      if(/[,;]/.test(lead) && /[A-Za-z]{2,}/.test(lead))
+        orig=orig.slice(firstCJK);
+    }
   }
   /* protect URLs: language stripping + slash cleanup must not
      mangle https://... into https: / ... */
@@ -1391,8 +1399,12 @@ function langTransformText(orig){
     }
   }else{ /* zh */
     if(hasCJK){
+      const pickupNos=[];
       t=t.replace(/\bRM\b/g,'\u0001')
+         .replace(/\b[A-Z]\d{3,}\b/g,m=>{
+           pickupNos.push(m); return '\u0004'+(pickupNos.length-1)+'\u0005'; })
          .replace(/[A-Za-z]+/g,' ')
+         .replace(/\u0004(\d+)\u0005/g,(m,i)=>pickupNos[Number(i)]||m)
          .replace(/\u0001/g,'RM');
     }else{
       const trimmed=orig.trim();
@@ -2705,7 +2717,7 @@ async function merchantLogin(pin){
     }
     return {ok:false,configured:true};
   }
-  const {data,error}=await sb.rpc('merchant_login',{p_pin:String(pin||'')});
+  const {data,error}=await sb.rpc('merchant_login',{p_pin:String(pin||''),p_device_hash:stableDeviceHash()});
   if(error){
     if(rpcMissing(error)) return {ok:true,legacy:true};
     throw error;
@@ -3927,7 +3939,10 @@ async function uploadDishImage(file){
   if(!merchantToken())
     throw new Error('Merchant login expired — log in again to upload 商家登录已过期，请重新登录后再上传图片');
   const base=String(CFG.supabaseUrl||'').replace(/\/+$/,'');
-  const path='dish/'+Date.now()+'-'+Math.random().toString(36).slice(2,10)+'.jpg';
+  const ticket=await merchantRpc('merchant_issue_upload_ticket',{});
+  if(ticket.missing||!ticket.data)
+    throw new Error('Upload ticket unavailable 上传票据不可用，请先运行 audit-batch3 SQL');
+  const path=String(ticket.data);
   const res=await fetch(base+'/storage/v1/object/menu-images/'+path,{
     method:'POST',
     headers:{'apikey':CFG.supabaseAnonKey,
@@ -4652,7 +4667,8 @@ async function renderCustomer(){
 function categories(){
   const cats = [];
   sortMenuItems(menuCache.filter(m=>m.available)).forEach(m=>{
-    if(!cats.includes(m.category)) cats.push(m.category); });
+    const c=String(m.category||'').trim();
+    if(c && !cats.includes(c)) cats.push(c); });
   return cats;
 }
 function stepperHTML(id,q,locked){
@@ -4718,7 +4734,7 @@ function drawMenu(){
       const stockNote = soldOut
         ? '<span class="stock-note out">Sold out 售罄</span>'
         : (st!==null && st<=lowStockThreshold()
-            ? '<span class="stock-note">Only '+st+' left 只剩'+st+'份</span>' : '');
+            ? '<span class="stock-note">Only '+st+' left. 只剩'+st+'份</span>' : '');
       html += '<div class="dish'+(soldOut?' soldout':'')+(locked?' locked':'')+'">' +
         dishPicHTML(m,cat) +
         '<div class="info"><div class="name">'+dishNameHTML(m)+'</div>' +
@@ -5961,7 +5977,7 @@ function closingStats(orders,dateStr){
   const active=list.filter(o=>['pending','cooking','served'].includes(o.status));
   const nonCancelled=list.filter(o=>o.status!=='cancelled');
   const sum=arr=>r2(arr.reduce((s,o)=>s+Number(o.total||0),0));
-  const revenue=r2(sum(done.filter(o=>!isTakeawayOrder(o)))+sum(twPaid)),
+  const revenue=r2(sum(done.filter(o=>!isTakeawayOrder(o)&&isPaid(o)))+sum(twPaid)),
     revenueAll=sum(nonCancelled);
   const dishMap={};
   let itemsSold=0;
@@ -5981,7 +5997,7 @@ function closingStats(orders,dateStr){
     b.orders++; b.revenue=r2(b.revenue+Number(o.total||0)); });
   const byType={
     dinein:{orders:0,revenue:0},takeaway:{orders:0,revenue:0}};
-  done.filter(o=>!isTakeawayOrder(o)).forEach(o=>{
+  done.filter(o=>!isTakeawayOrder(o)&&isPaid(o)).forEach(o=>{
     byType.dinein.orders++; byType.dinein.revenue=r2(byType.dinein.revenue+Number(o.total||0)); });
   twPaid.forEach(o=>{
     byType.takeaway.orders++; byType.takeaway.revenue=r2(byType.takeaway.revenue+Number(o.total||0)); });
@@ -6515,8 +6531,10 @@ function confirmMerchantAction(o,titleEn,titleZh,goEn,goZh,danger,backEn,backZh)
     mask.className='confirm-mask'; mask.id='merchant-confirm';
     mask.setAttribute('role','alertdialog'); mask.setAttribute('aria-modal','true');
     mask.innerHTML='<div class="confirm-box"><h3>'+esc(titleEn)+' '+esc(titleZh)+'</h3>'+
-      '<div class="confirm-meta">Table '+esc(o.table_no)+' · '+esc(o.table_no)+' 号桌<br>'+
-      '<b>'+money(o.total)+'</b></div>'+
+      '<div class="confirm-meta">'+(isTakeawayOrder(o)
+        ? '🥡 Takeaway 外带 · Pickup 取餐号 <b>'+esc(takeawayNo(o)||'')+'</b>'
+        : 'Table '+esc(o.table_no)+' · '+esc(o.table_no)+' 号桌')+
+      '<br><b>'+money(o.total)+'</b></div>'+
       '<div class="confirm-actions">'+
       '<button type="button" class="confirm-back" id="confirm-back">'+
       esc(backEn||'Back')+' '+esc(backZh||'返回')+'</button>'+
@@ -9444,6 +9462,13 @@ function bindAdminTab(){
     const id=b.dataset.id, action=b.dataset.twAction;
     if(orderActionBusy.has(String(id))) return;
     const o=findAdminOrder(id); if(!o) return;
+    const already={confirm:o.status!=='pending'&&'Already confirmed 已确认，无需重复',
+      pay:isPaid(o)&&'Already paid 已收款，无需重复',
+      start:['cooking','served','done','delivered'].includes(o.status)&&'Already cooking 已在制作，无需重复',
+      ready:['done','delivered'].includes(o.status)&&'Already ready 已完成可取餐，无需重复',
+      deliver:o.status==='delivered'&&'Already delivered 已交付，无需重复',
+      cancel:o.status==='cancelled'&&'Already cancelled 已取消，无需重复'}[action];
+    if(already){ toast(already+' · '+(o.pickup_no||'')); refreshAdmin(false); return; }
     orderActionBusy.add(String(id)); setOrderButtonsDisabled(id,true);
     try{
       const labels={confirm:'Confirm order? 确认订单？',pay:'Collect payment? 确认收款？',
@@ -10047,8 +10072,9 @@ function twShellHTML(mainInner){
   return '<header class="top"><h1>🥡 Takeaway 外带</h1>'+
     '<div class="sub"><span class="pill">Pickup 到店自取</span>'+
     '<span>Order online, collect with your number 下单后凭取餐号到店取餐</span></div></header>'+
-    (twAddon?'<div class="banner"><b>加餐 Add-on to '+esc(twAddon.pickup_no||'')+
-      '</b> — same pickup number, no new order. 追加到原单，号码不变。</div>':'')+
+    (twAddon?'<div class="banner"><b>Add-on to '+esc(twAddon.pickup_no||'')+
+      ' — same pickup number. 加餐 '+esc(twAddon.pickup_no||'')+
+      '，追加到原单，号码不变。</b></div>':'')+
     (twOpen?'':'<div class="banner">Takeaway is currently closed 外带暂停接单，请稍后再试或联系店家。</div>')+
     '<main id="cust-main">'+mainInner+'</main>'+
     '<div id="cartbar" style="display:none"></div>'+
@@ -10158,6 +10184,7 @@ function twErrorText(e){
   if(m.includes('TAKEAWAY_ADDON_CLOSED')) return 'Merchant already confirmed — please place a new order 商家已确认，如需加餐请重新下单（新号码）';
   if(m.includes('TAKEAWAY_ADDON_LIMIT')) return 'Add-on limit reached 已达加餐次数上限，请下新单或联系店家';
   if(m.includes('TAKEAWAY_ADDON_QTY')) return 'Too many add-on items 加餐数量过多';
+  if(m.includes('TAKEAWAY_BUSY')) return 'Shop is busy — please try again in a minute 店里忙碌，请一分钟后再试';
   if(m.includes('RATE_LIMIT_TAKEAWAY')) return 'Too many orders — max 2 per 10 minutes. 下单太频繁，10 分钟最多 2 单，请稍后再试';
   if(m.includes('TAKEAWAY_BLOCKED')||m.includes('DEVICE_BLOCKED'))
     return 'Ordering is blocked for this device. 此设备已被限制下单，请联系店家';
