@@ -6198,7 +6198,7 @@ async function downloadBackup(businessDate){
   a.href=URL.createObjectURL(blob);
   a.download='7pm-bbq-backup-'+(businessDate||mytDateStr())+'.json';
   document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+  setTimeout(()=>URL.revokeObjectURL(a.href),2000);
   return data;
 }
 function backupButtonsHTML(){
