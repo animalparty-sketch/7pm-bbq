@@ -2286,8 +2286,9 @@ function handleScanArrival(){
     const params=new URLSearchParams(location.search);
     const table=params.get('table');
     if(!table || params.get('app')) return false;
-    const ts=freshScanTimestamp(params);
-    if(!ts) return false; /* 无新鲜扫码时间戳：重开链接不解锁 */
+    let ts=freshScanTimestamp(params);
+    if(!ts && navigationType()==='navigate') ts=Date.now(); /* 静态桌卡二维码无时间戳：新导航扫码到达算重扫，刷新不算 */
+    if(!ts) return false;
     clearIdleLockByScanner();
     LS.set('qr_last_scan_ts',ts);
     try{ const u=new URL(location.href);
