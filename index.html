@@ -1730,7 +1730,7 @@ const REMARK_EN = {'少辣':'Less spicy','不要辣':'No spicy','不要香菜':'
  '少甜':'Less sweet','去冰':'No ice'};
 function dishEn(x){ if(!x) return '';
   if(typeof x==='string') return NAME_EN[x]||'';
-  return x.name_en || NAME_EN[x.name] || ''; }
+  return x.name_en || NAME_EN[x.name] || x.name || ''; }
 /* English primary + Chinese secondary (HTML, escaped) */
 function dishNameHTML(x){
   const en=dishEn(x), zh=(typeof x==='string'?x:(x&&x.name))||'';
@@ -2735,6 +2735,15 @@ async function merchantLogin(pin){
   }
   if(data&&data.ok&&data.token){ setMerchantToken(data.token,data.expires_at); setStaffRole(data.role||'admin'); return data; }
   return data||{ok:false};
+}
+function pinLockText(r){
+  if(!r||!r.locked) return null;
+  const until=r.locked_until?Date.parse(r.locked_until):0;
+  const secs=until?Math.max(1,Math.ceil((until-Date.now())/1000)):0;
+  const mins=Math.ceil(secs/60);
+  return secs
+    ? 'Locked — try again in '+mins+' min ('+secs+'s). 已锁定，请 '+mins+' 分钟后再试（剩余 '+secs+' 秒）'
+    : 'Locked — please try again later. 已锁定，请稍后再试';
 }
 const DB = {
   async getMenu(){
@@ -5920,7 +5929,7 @@ function printReceipts(orders,copies){
     if(copies!=='merchant') parts.push(customerReceiptHTML(o));
   });
   const ok=printReceiptParts(parts); if(ok){ list.forEach(o=>printedBillIds.add(String(o.id)));
-    recordPrintJob(list.map(o=>'Table '+o.table_no+' #'+shortOrderNo(o)).join(', '),parts); } return ok;
+    recordPrintJob(list.map(o=>(isTakeaway(o)?'Takeaway '+(takeawayNo(o)||''):'Table '+o.table_no)+' #'+shortOrderNo(o)).join(', '),parts); } return ok;
 }
 function printOrderReceipt(o){ return printReceipts([o],'both'); }
 function printTableBill(orders,copies){
@@ -6493,7 +6502,7 @@ function promptAdminPin(title){
           input.value=''; input.focus(); return;
         }
         if(r&&!r.ok && !(r.legacy&&pinHash(v)===storedPinHash())){
-          toast('Wrong PIN, try again PIN 不对，再试一次');
+          toast(pinLockText(r)||'Wrong PIN, try again PIN 不对，再试一次');
           input.value=''; input.focus(); return;
         }
         if(r&&r.legacy) setStaffRole('admin');
@@ -6773,7 +6782,7 @@ function renderAdmin(){
           sessionStorage.setItem('qr_admin_ok','1'); beep(); renderAdmin();
           return;
         }
-        toast('Wrong PIN, try again PIN 不对，再试一次'); return;
+        toast(pinLockText(r)||'Wrong PIN, try again PIN 不对，再试一次'); return;
       }catch(e){ toast('Login failed 登录失败：'+e.message); return; }
     };
     document.getElementById('pin-go').onclick = tryPin;
@@ -9182,7 +9191,7 @@ function bindAdminTab(){
         if(x){ x.paid=paid; x.paid_method=paid?'cash':''; }
       });
       drawAdmin();
-      showUndoToast((paid?'Paid 已付款':'Unpaid 未付款')+' · Table '+o.table_no+' 号桌',
+      showUndoToast((paid?'Paid 已付款':'Unpaid 未付款')+' · '+(isTakeaway(o)?'Takeaway 外带 '+(takeawayNo(o)||''):'Table '+o.table_no+' 号桌'),
         {kind:'paid',id,expectedPaid:paid,restorePaid:!paid});
     }catch(e){
       if(isNetworkError(e)){
@@ -9539,7 +9548,7 @@ function bindAdminTab(){
       drawAdmin();
       const label={cooking:'Accepted 已接单',done:'Done 已完成',
         cancelled:'Cancelled 已取消'}[next]||('已更新：'+STATUS[next]);
-      showUndoToast(label+' · Table '+o.table_no+' 号桌',
+      showUndoToast(label+' · '+(isTakeaway(o)?'Takeaway 外带 '+(takeawayNo(o)||''):'Table '+o.table_no+' 号桌'),
         {kind:'status',id,expectedStatus:next,restoreStatus:prev});
       refreshAdmin(false);
     }catch(e){
@@ -10397,7 +10406,7 @@ async function twShowStatus(saved,known){
         (order.status==='done'?'🔔 ':'')+esc(twStatusLabel(order))+'</div>'+
         (takeawayContactText(order)
           ? '<div>'+esc(takeawayContactText(order))+'</div>' : '')+
-        '<div>Pickup 取餐：<b>'+esc(takeawayPickupText(order))+'</b></div>'+
+        (takeawayPickupText(order)?'<div>Pickup 取餐：<b>'+esc(takeawayPickupText(order))+'</b></div>':'')+
         (order.customer_remark?'<div>Remark 备注：'+esc(order.customer_remark)+'</div>':'')+
         orderFlowHTML(order)+
         '<div style="text-align:left;margin-top:14px">'+(order.items||[]).map(it=>{
@@ -10436,7 +10445,7 @@ async function twShowStatus(saved,known){
   };
   draw();
   const refresh=async()=>{
-    try{ const o=await twFetchStatus(saved); if(o){ order=o; draw(); } }
+    try{ const o=await twFetchStatus(saved); if(o){ order=o; draw(); } else if(order){ draw(); } }
     catch(e){}
   };
   if(!known) await refresh();
