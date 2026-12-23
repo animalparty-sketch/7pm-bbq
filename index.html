@@ -7770,7 +7770,7 @@ function drawMerchantModify(){
   };
 }
 
-function openReturnItems(orderId){
+function openReturnItems(orderId){if(document.querySelector('.confirm-mask'))return;
   const o=findAdminOrder(orderId); if(!o) return;
   const returned={}; (o.return_items||[]).forEach(r=>
     returned[r.item_id||r.menu_item_id]=(returned[r.item_id||r.menu_item_id]||0)+Number(r.qty||0));
