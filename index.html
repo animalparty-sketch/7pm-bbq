@@ -1319,12 +1319,12 @@ const uid = () => (crypto.randomUUID ? crypto.randomUUID() :
   'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{
     const r=Math.random()*16|0; return (c=='x'?r:(r&0x3|0x8)).toString(16);}));
 
-/* ---------- language EN | 中文 (persisted, default EN) ----------
+/* ---------- language EN | 中文 (persisted, default 中文) ----------
    UI strings are authored bilingual "English 中文"; the walker keeps
    only the chosen language. Receipts (#print-area) are ALWAYS bilingual
    and excluded. 'bi' is an internal legacy/test mode, not in the toggle. */
 let uiLang='en';
-try{ const saved=JSON.parse(localStorage.getItem('qr_lang')||'"en"');
+try{ const saved=JSON.parse(localStorage.getItem('qr_lang2')||'"zh"');
   if(['en','zh','bi'].includes(saved)) uiLang=saved; }catch(e){}
 const LANG_ZH2EN={'商家后台':'Merchant','菜单管理':'Menu','新增 / 编辑菜品':'Add / Edit dish',
  '菜名（中文）':'Dish name (Chinese)','价格':'Price','分类':'Category','描述':'Description',
@@ -1502,7 +1502,7 @@ function langStartObserver(){
 function setUiLang(lang){
   if(!['en','zh','bi'].includes(lang)) return;
   uiLang=lang;
-  try{ localStorage.setItem('qr_lang',JSON.stringify(lang)); }catch(e){}
+  try{ localStorage.setItem('qr_lang2',JSON.stringify(lang)); }catch(e){}
   document.documentElement.lang=lang==='zh'?'zh-CN':'en';
   document.querySelectorAll('[data-lang]').forEach(b=>{
     b.classList.toggle('on',b.dataset.lang===lang);
