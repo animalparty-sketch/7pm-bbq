@@ -5980,7 +5980,7 @@ function printReceipts(orders,copies){
     if(copies!=='merchant') parts.push(customerReceiptHTML(o));
   });
   const ok=printReceiptParts(parts); if(ok){ list.forEach(o=>printedBillIds.add(String(o.id)));
-    recordPrintJob(list.map(o=>(isTakeaway(o)?'Takeaway '+(takeawayNo(o)||''):'Table '+o.table_no)+' #'+shortOrderNo(o)).join(', '),parts); } return ok;
+    recordPrintJob(list.map(o=>(isTakeawayOrder(o)?'Takeaway '+(takeawayNo(o)||''):'Table '+o.table_no)+' #'+shortOrderNo(o)).join(', '),parts); } return ok;
 }
 function printOrderReceipt(o){ return printReceipts([o],'both'); }
 function printTableBill(orders,copies){
@@ -9427,7 +9427,7 @@ function bindAdminTab(){
         if(x){ x.paid=paid; x.paid_method=paid?'cash':''; }
       });
       drawAdmin();
-      showUndoToast((paid?'Paid 已付款':'Unpaid 未付款')+' · '+(isTakeaway(o)?'Takeaway 外带 '+(takeawayNo(o)||''):'Table '+o.table_no+' 号桌'),
+      showUndoToast((paid?'Paid 已付款':'Unpaid 未付款')+' · '+(isTakeawayOrder(o)?'Takeaway 外带 '+(takeawayNo(o)||''):'Table '+o.table_no+' 号桌'),
         {kind:'paid',id,expectedPaid:paid,restorePaid:!paid});
     }catch(e){
       if(isNetworkError(e)){
@@ -9785,7 +9785,7 @@ function bindAdminTab(){
       drawAdmin();
       const label={cooking:'Accepted 已接单',done:'Done 已完成',
         cancelled:'Cancelled 已取消'}[next]||('已更新：'+STATUS[next]);
-      showUndoToast(label+' · '+(isTakeaway(o)?'Takeaway 外带 '+(takeawayNo(o)||''):'Table '+o.table_no+' 号桌'),
+      showUndoToast(label+' · '+(isTakeawayOrder(o)?'Takeaway 外带 '+(takeawayNo(o)||''):'Table '+o.table_no+' 号桌'),
         {kind:'status',id,expectedStatus:next,restoreStatus:prev});
       refreshAdmin(false);
     }catch(e){
