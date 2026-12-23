@@ -4039,8 +4039,8 @@ function startJoinCountdownTick(){
 function drawTableLockBanner(){
   const slot=document.getElementById('table-lock-slot');
   if(!slot){ startJoinCountdownTick(); return; }
-  if(!tableNo){ slot.innerHTML=''; return; }
   if(tableIdleLocked()){ slot.innerHTML=idleBannerHTML(); return; }
+  if(!tableNo){ slot.innerHTML=''; return; }
   if(tableDeviceBlocked()){ slot.innerHTML=deviceBlockedBannerHTML(); return; }
   if(tableSessionEnded()){ slot.innerHTML=sessionEndedBannerHTML(); return; }
   if(!tableSessionStatus.active){ slot.innerHTML=''; return; }
