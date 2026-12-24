@@ -831,9 +831,8 @@ padding:9px 15px;background:#1d1712;color:#e8d9b8;font-weight:850;font-size:14px
    specificity), which made this white button's text invisible */
 .oc-actions .table-release-btn,.table-card-actions .table-release-btn{
 color:#9c2b1e!important;background:#fff}
-.oc-actions .table-session-info{flex:1 1 100%;text-align:center;margin-top:0}
-.oc-actions .table-release-btn{flex:1 1 100%;padding:13px 6px;border-radius:14px;
-font-size:15px}
+.oc-actions .table-session-info{flex:0 1 auto;text-align:center;margin-top:0;white-space:nowrap}
+.oc-actions .table-release-btn,.oc-cancel-row .table-release-btn{flex:0 0 auto;padding:6px 13px;border-radius:999px;font-size:14px;white-space:nowrap;min-height:36px;color:#9c2b1e!important;background:#fff}
 .table-session-info{display:inline-block;margin-top:7px;background:#1d1712;color:#f3d38a;
 border-radius:999px;padding:5px 11px;font-size:13px;font-weight:850;letter-spacing:.3px}
 @media(max-width:480px){.allow-tablemates-btn{margin-left:0;width:100%}}
@@ -5845,7 +5844,7 @@ function customerReceiptHTML(o){
     '<div class="rc-row rc-total"><span>TOTAL <span class="rc-zh">合计</span></span><span>'+money(o.total)+'</span></div>' +
     (roundAdj(o.total)!==0?'<div class="rc-row"><span>Rounding 现金凑整</span><span>'+(roundAdj(o.total)>0?'+':'')+money(roundAdj(o.total))+'</span></div><div class="rc-row rc-total"><span>CASH 现金应付</span><span>'+money(cashRound(o.total))+'</span></div>':'') +
     '<div class="rc-hr"></div>' +
-    '<div class="rc-center rc-meta">'+(o.status==='done' && isPaid(o)
+    '<div class="rc-center rc-meta">'+(isPaid(o)
       ? 'Paid <span class="rc-zh">已付款</span>'
       : 'Unpaid <span class="rc-zh">未付款</span> · Pay at counter <span class="rc-zh">柜台付款</span>')+'</div>' +
     '<div class="rc-thanks">Thank you! <span class="rc-zh">谢谢光临，欢迎再来！</span></div>' +
@@ -7327,9 +7326,7 @@ function orderCardHTML(o,opts){
     '<div class="oc-actions no-print">'+nextBtn+
       (o.status==='done'?'':'<button class="btn-print" data-print="'+o.id+'">Print 打印小票</button>') +
       (tw&&o.addon_count?'<button class="btn-print" data-print-addon="'+o.id+'">补打加餐小票</button>':'') +
-      (!merged && !tw && isOpenTableOrder(o)
-        ? tableSessionActionsHTML(o.table_no,o._tableUnpaidTotal||o.total) : '') +
-      (!tw && o.status!=='cancelled' && !isPaid(o) ? '<button type="button" class="btn-modify" data-move-table="'+o.id+'">Move table 换桌</button>' : '') +
+
       (!tw && (o.return_items||[]).length && staffRole()==='admin' ? '<button type="button" class="ghost-btn" data-undo-return="'+o.id+'">Undo return 撤销退货</button>' : '') +
       '</div>' +
     (tw
@@ -7349,6 +7346,8 @@ function orderCardHTML(o,opts){
           ? '<button type="button" class="btn-modify" data-merchant-modify="'+o.id+
             '">Modify 修改订单</button>' : '')+
         '<button type="button" class="btn-modify" data-return-items="'+o.id+'">Return 退货</button>'+
+        (!isPaid(o)?'<button type="button" class="btn-modify" data-move-table="'+o.id+'">Move 换桌</button>':'')+
+        (!merged && isOpenTableOrder(o)?tableSessionActionsHTML(o.table_no,o._tableUnpaidTotal||o.total):'')+
         '<button class="btn-cancel" data-status="cancelled" data-id="'+
         o.id+'">Cancel order 取消订单</button>'+
         '</div>' : '') +
