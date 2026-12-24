@@ -1864,7 +1864,7 @@ function clearIdleLockByScanner(){
   document.addEventListener(ev,markCustomerActivity,{passive:true}));
 /* Polling/rerenders must never count as activity: check on a timer
    so an untouched open page locks itself when idle time passes. */
-async function checkIdleLockProactive(){ const _tn=(typeof tableNo!=='undefined'&&tableNo)?String(tableNo):(new URLSearchParams(location.search).get('table')||''); if((idleLockActive()||idleExpired())&&_tn&&typeof sb!=="undefined"&&sb){try{const {data}=await sb.rpc('table_idle_unlocked_at',{p_table_no:_tn});if(data&&Math.abs(Date.now()-new Date(data).getTime())<300000){clearIdleLockByScanner();if(typeof drawTableLockBanner==='function')drawTableLockBanner();if(typeof drawMenu==='function')drawMenu();if(typeof drawCartBar==='function')drawCartBar();if(typeof render==='function')render();document.querySelectorAll('button[disabled]').forEach(b=>{if(/扫码|rescan|idle/i.test(b.textContent))b.disabled=false;});}}catch(e){}}
+async function checkIdleLockProactive(){ const _tn=(typeof tableNo!=='undefined'&&tableNo)?String(tableNo):(new URLSearchParams(location.search).get('table')||''); if((idleLockActive()||idleExpired())&&_tn&&typeof sb!=="undefined"&&sb){try{const {data}=await sb.rpc('table_idle_unlocked_at',{p_table_no:_tn});if(data&&Math.abs(Date.now()-new Date(data).getTime())<300000){clearIdleLockByScanner();if(typeof drawTableLockBanner==='function')drawTableLockBanner();if(typeof drawMenu==='function')drawMenu();if(typeof drawCartBar==='function')drawCartBar();if(typeof drawDrawer==='function')drawDrawer();if(typeof render==='function')render();document.querySelectorAll('button[disabled]').forEach(b=>{if(/扫码|rescan|idle/i.test(b.textContent))b.disabled=false;});}}catch(e){}}
   const locked=idleExpired();
   if(locked && !idleBannerShown){
     idleBannerShown=true;
@@ -5074,6 +5074,7 @@ async function submitOrderOnce(){
   if(!cartCount()){ drawMenu(); drawCartBar(); drawDrawer();
     toast('Sold out 售罄'); return; }
   await DB.getDeviceIdle();
+  if(idleExpired() && typeof checkIdleLockProactive==='function') await checkIdleLockProactive();
   if(idleExpired()){
     toast('Idle too long, please rescan table QR 闲置太久，请重新扫桌上二维码');
     openQrScanner(); return;
@@ -7341,13 +7342,13 @@ function orderCardHTML(o,opts){
       (!tw && (o.return_items||[]).length && staffRole()==='admin' ? '<button type="button" class="ghost-btn" style="color:#9c2b1e!important;background:#fff!important" data-undo-return="'+o.id+'">Undo return 撤销退货</button>' : '') +
       '</div>' +
     (tw
-      ? (['pending','confirmed','cooking','done','delivered'].includes(o.status)
+      ? (['pending','confirmed','cooking','done','delivered'].includes(o.status)||(o.status==='cancelled'&&(o.return_items||[]).length)
           ? '<div class="oc-cancel-row no-print">'+
             ((!isPaid(o)&&o.status!=='cooking')?'<button type="button" class="btn-modify" data-merchant-modify="'+o.id+
               '">Modify 修改订单</button>':'')+
-            '<button type="button" class="btn-modify" data-return-items="'+o.id+'">Return 退货</button>'+
+            (o.status!=='cancelled'?'<button type="button" class="btn-modify" data-return-items="'+o.id+'">Return 退货</button>':'')+
         ((o.return_items||[]).length&&staffRole()==='admin'?'<button type="button" class="ghost-btn" style="color:#9c2b1e!important;background:#fff!important" data-undo-return="'+o.id+'">Undo return 撤销退货</button>':'')+
-            ('<button class="btn-cancel" data-tw-action="cancel" data-id="'+o.id+'">'+
+            (o.status==='cancelled'?'':'<button class="btn-cancel" data-tw-action="cancel" data-id="'+o.id+'">'+
             (o.status==='pending'?'Reject 拒绝接单'
              :isPaid(o)?'Refund & cancel 退款取消':'Cancel order 取消订单')+
             '</button>')+'</div>' : '')
@@ -8556,7 +8557,7 @@ function adminClosingHTML(){
   if(!closingDate) closingDate=mytDateStr();
   if(!closingOrders && !closingLoading) setTimeout(()=>loadClosing(false),0);
   let html='<div class="closing-head"><div>' +
-    '<h3 style="margin:0 0 4px">Closing 结账统计</h3>' + (()=>{const orders=closingOrders||[];const due=orders.filter(o=>o.status!=='cancelled').reduce((a,o)=>a+Number(o.total||0),0);const got=orders.filter(o=>o.status!=='cancelled'&&o.paid).reduce((a,o)=>a+Number(o.total||0),0);const diff=got-due;const refund=orders.reduce((a,o)=>a+(o.return_items||[]).filter(r=>r.paid).reduce((x,r)=>x+Number(r.amount||0),0)+(o.refund_ledger||[]).reduce((x,r)=>x+Number(r.amount||0),0),0);const unpaid=orders.filter(o=>o.status!=='cancelled'&&!o.paid).length;const undel=orders.filter(o=>o.order_type==='takeaway'&&o.status==='done').length;const col=diff===0?'#2FA84F':(diff<0?'#E5484D':'#C9A227');const label=diff===0?'平账 Balanced':(diff<0?'少收 Short':'多收 Over');return '<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:end;margin:8px 0"><span>应收 Due <b style="font-size:24px;color:#C9A227">'+money(due)+'</b></span><span>实收 Received <b style="font-size:24px;color:#C9A227">'+money(got)+'</b></span><span style="font-size:32px;font-weight:900;color:'+col+'">'+label+' '+money(diff)+'</span></div>'+((unpaid||undel)?'<div style="background:#3A1D1F;color:#ffd9db;border-radius:10px;padding:8px 12px;font-weight:900;margin:6px 0">⚠ 未付 '+unpaid+' 单 · 未交付 '+undel+' 单（不计入实收）</div>':'<div style="color:#2FA84F;font-weight:900">✓ 无未付/未交付</div>')+'<div style="color:'+(refund?'#7C5CD6':'#888')+';font-weight:900">退款 Refunds -'+money(refund)+'</div>'})() +
+    '<h3 style="margin:0 0 4px">Closing 结账统计</h3>' + (()=>{const orders=closingOrders||[];const due=orders.filter(o=>o.status!=='cancelled').reduce((a,o)=>a+Number(o.total||0),0);const got=orders.filter(o=>o.status!=='cancelled'&&o.paid).reduce((a,o)=>a+Number(o.total||0),0);const diff=got-due;const refund=orders.reduce((a,o)=>a+(o.return_items||[]).filter(r=>r.paid||r.prev_paid||o.paid).reduce((x,r)=>x+Number(r.amount||0),0)+(o.refund_ledger||[]).reduce((x,r)=>x+Number(r.amount||0),0),0);const unpaid=orders.filter(o=>o.status!=='cancelled'&&!o.paid).length;const undel=orders.filter(o=>o.order_type==='takeaway'&&o.status==='done').length;const col=diff===0?'#2FA84F':(diff<0?'#E5484D':'#C9A227');const label=diff===0?'平账 Balanced':(diff<0?'少收 Short':'多收 Over');return '<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:end;margin:8px 0"><span>应收 Due <b style="font-size:24px;color:#C9A227">'+money(due)+'</b></span><span>实收 Received <b style="font-size:24px;color:#C9A227">'+money(got)+'</b></span><span style="font-size:32px;font-weight:900;color:'+col+'">'+label+' '+money(diff)+'</span></div>'+((unpaid||undel)?'<div style="background:#3A1D1F;color:#ffd9db;border-radius:10px;padding:8px 12px;font-weight:900;margin:6px 0">⚠ 未付 '+unpaid+' 单 · 未交付 '+undel+' 单（不计入实收）</div>':'<div style="color:#2FA84F;font-weight:900">✓ 无未付/未交付</div>')+'<div style="color:'+(refund?'#7C5CD6':'#888')+';font-weight:900">退款 Refunds -'+money(refund)+'</div>'})() +
     '<div style="color:var(--mut);font-size:13px">Business day (MYT) 营业日 · '+
       esc(closingDate)+
       (closingSnapshot?' &nbsp;<span class="closed-badge">Closed 已结账</span>':'')+
@@ -9293,9 +9294,9 @@ function bindAdminTab(){
       'Release 释放',true)) return;
     orderActionBusy.add(key); b.disabled=true;
     try{
-      await DB.releaseTableSession(table);
+      const _ok=await DB.releaseTableSession(table); if(_ok!==true) throw new Error('RELEASE_EMPTY');
       adminTableSessions=adminTableSessions.filter(x=>String(x.table_no)!==String(table));
-      toast('Released 已释放 · Table '+table+' 号桌');
+      toast('Released 已释放新客可下单 · Table '+table+' 号桌（未付旧单保留）');
       drawAdmin(); refreshAdmin(false);
     }catch(e){ toast('Release failed 释放失败：'+e.message); }
     finally{ orderActionBusy.delete(key); if(document.body.contains(b)) b.disabled=false; }
