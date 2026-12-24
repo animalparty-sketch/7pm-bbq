@@ -6892,7 +6892,7 @@ function renderAdmin(){
   refreshAdmin(true);
   DB.subscribe(()=>refreshAdmin(false));
   clearInterval(adminPoll);
-  window.__lastAct=Date.now();['click','touchstart','keydown'].forEach(e=>document.addEventListener(e,()=>window.__lastAct=Date.now(),{passive:true}));adminPoll=setInterval(()=>{if(Date.now()-window.__lastAct>1800000){clearInterval(adminPoll);try{localStorage.removeItem('qr_admin_ok');sessionStorage.removeItem('qr_admin_ok')}catch(e){}location.reload();return}if(__fail>2&&Date.now()%30000>5000)return;refreshAdmin(false)},5000);
+  window.__lastAct=Date.now();['click','touchstart','keydown'].forEach(e=>document.addEventListener(e,()=>window.__lastAct=Date.now(),{passive:true}));adminPoll=setInterval(()=>{if(Date.now()-window.__lastAct>1800000){clearInterval(adminPoll);try{localStorage.removeItem('qr_admin_ok');sessionStorage.removeItem('qr_admin_ok')}catch(e){}location.reload();return}if(document.hidden)return;if(__fail>2&&Date.now()%30000>5000)return;refreshAdmin(false)},5000);
 }
 let __refreshing=false,__fail=0;window.__fail=0;
 async function refreshAdmin(first,force){
