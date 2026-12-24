@@ -6011,13 +6011,15 @@ function printTableBill(orders,copies){
   const mode=copies || (receiptSettings().autoPrintCopies==='merchant'
     ? 'merchant' : 'both');
   const parts=[];
+  const _pc=Math.max(0,...orders.map(o=>Number(LS.get('qr_print_count_'+o.id,0))||0));
+  if(_pc>0) parts.push('<div class="rc-center" style="font-weight:900;font-size:18px">REPRINT 补打 #'+(_pc+1)+'</div>');
   if(mode!=='customer'){
     const h=tableBillReceiptHTML(orders,'merchant'); if(h) parts.push(h);
   }
   if(mode!=='merchant'){
     const h=tableBillReceiptHTML(orders,'customer'); if(h) parts.push(h);
   }
-  const ok=parts.length ? printReceiptParts(parts) : false; if(ok){ orders.forEach(o=>printedBillIds.add(String(o.id)));
+  const ok=parts.length ? printReceiptParts(parts) : false; if(ok){ orders.forEach(o=>{printedBillIds.add(String(o.id));LS.set('qr_print_count_'+o.id,(Number(LS.get('qr_print_count_'+o.id,0))||0)+1);});
     recordPrintJob('Table bill 本桌账单 Table '+(orders[0]&&orders[0].table_no),parts); } return ok;
 }
 
