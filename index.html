@@ -2709,12 +2709,15 @@ async function merchantRpc(name,args,retried){
   if(error){
     if(rpcMissing(error)) return {missing:true,data:null};
     if(/MERCHANT_AUTH/.test(String(error.message||'')) && !retried &&
-       Date.now()-merchantAuthPromptAt>60000 &&
        typeof promptAdminPin==='function'){
-      merchantAuthPromptAt=Date.now();
-      if(await promptAdminPin('Session expired 登录已过期')){
-        merchantAuthPromptAt=0;
-        return merchantRpc(name,args,true);
+      if(Date.now()-merchantAuthPromptAt<=60000){ window.__authDead=1; }
+      else{
+        merchantAuthPromptAt=Date.now();
+        if(await promptAdminPin('Session expired 登录已过期')){
+          merchantAuthPromptAt=0; window.__authDead=0;
+          return merchantRpc(name,args,true);
+        }
+        window.__authDead=1;
       }
     }
     throw error;
@@ -2753,7 +2756,7 @@ async function merchantLogin(pin){
     if(rpcMissing(error)) return {ok:true,legacy:true};
     throw error;
   }
-  if(data&&data.ok&&data.token){ setMerchantToken(data.token,data.expires_at); setStaffRole(data.role||'admin'); return data; }
+  if(data&&data.ok&&data.token){ window.__authDead=0; setMerchantToken(data.token,data.expires_at); setStaffRole(data.role||'admin'); return data; }
   return data||{ok:false};
 }
 let pinLockTimer=null;
@@ -6926,10 +6929,10 @@ function renderAdmin(){
   refreshAdmin(true);
   DB.subscribe(()=>refreshAdminDebounced());DB.unsubscribe(window.__merchantRt);window.__merchantRt=DB.subscribeBroadcast('merchant:orders',payload=>{window.__instantRung=window.__instantRung||new Set();if(payload&&payload.id&&payload.status==='pending'&&knownOrderIds&&!knownOrderIds.has(payload.id)&&!window.__instantRung.has(payload.id)){window.__instantRung.add(payload.id);beep();toast('新订单！'+(payload.pickup_no?('外带 '+payload.pickup_no):(payload.table_no||'')+'号桌'));}refreshAdminDebounced();},st=>setRtConnected(st==='SUBSCRIBED'));
   clearInterval(adminPoll);
-  window.__lastAct=Date.now();['click','touchstart','keydown'].forEach(e=>document.addEventListener(e,()=>window.__lastAct=Date.now(),{passive:true}));adminPoll=setInterval(()=>{if(!kitchenMode&&Date.now()-window.__lastAct>(Number(localStorage.getItem('qr_merchant_idle_min')||10)*60000)){clearInterval(adminPoll);try{localStorage.removeItem('qr_admin_ok');sessionStorage.removeItem('qr_admin_ok')}catch(e){}location.reload();return}if(document.hidden)return;if(__fail>2&&Date.now()%30000>5000)return;refreshAdmin(false)},45000);clearInterval(window.__pendingRering);window.__pendingRering=setInterval(()=>{const pend=(adminOrders||[]).filter(o=>o.status==='pending');if(pend.length&&!document.hidden){beep();toast('待接单 '+pend.length+' 单，请处理');}},60000);
+  window.__lastAct=Date.now();['click','touchstart','keydown'].forEach(e=>document.addEventListener(e,()=>window.__lastAct=Date.now(),{passive:true}));adminPoll=setInterval(()=>{if(window.__authDead){clearInterval(adminPoll);return}if(!kitchenMode&&Date.now()-window.__lastAct>(Number(localStorage.getItem('qr_merchant_idle_min')||10)*60000)){clearInterval(adminPoll);try{localStorage.removeItem('qr_admin_ok');sessionStorage.removeItem('qr_admin_ok')}catch(e){}location.reload();return}if(document.hidden)return;if(__fail>2&&Date.now()%30000>5000)return;refreshAdmin(false)},45000);clearInterval(window.__pendingRering);window.__pendingRering=setInterval(()=>{const pend=(adminOrders||[]).filter(o=>o.status==='pending');if(pend.length&&!document.hidden){beep();toast('待接单 '+pend.length+' 单，请处理');}},60000);
 }
 let __refreshing=false,__fail=0;window.__fail=0;
-let refreshAdminTimer=null;function refreshAdminDebounced(){clearTimeout(refreshAdminTimer);refreshAdminTimer=setTimeout(()=>refreshAdmin(false),400);}async function refreshAdmin(first,force){ if(first&&window.__lastManual&&Date.now()-window.__lastManual<3000)return; if(first)window.__lastManual=Date.now(); if(force)window.__menuCache=null;
+let refreshAdminTimer=null;function refreshAdminDebounced(){clearTimeout(refreshAdminTimer);refreshAdminTimer=setTimeout(()=>refreshAdmin(false),400);}async function refreshAdmin(first,force){ if(window.__authDead&&!first)return; if(first)window.__authDead=0; if(first&&window.__lastManual&&Date.now()-window.__lastManual<3000)return; if(first)window.__lastManual=Date.now(); if(force)window.__menuCache=null;
   if(__refreshing&&!first)return; __refreshing=true;
   try{
     const _slow=window.__slowCache||(window.__slowCache={at:0});
