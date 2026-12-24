@@ -6877,7 +6877,7 @@ function renderAdmin(){
   refreshAdmin(true);
   DB.subscribe(()=>refreshAdmin(false));
   clearInterval(adminPoll);
-  adminPoll=setInterval(()=>{if(__fail>2&&Date.now()%30000>5000)return;refreshAdmin(false)},5000);
+  window.__lastAct=Date.now();['click','touchstart','keydown'].forEach(e=>document.addEventListener(e,()=>window.__lastAct=Date.now(),{passive:true}));adminPoll=setInterval(()=>{if(Date.now()-window.__lastAct>600000){clearInterval(adminPoll);location.reload();return}if(__fail>2&&Date.now()%30000>5000)return;refreshAdmin(false)},5000);
 }
 let __refreshing=false,__fail=0;window.__fail=0;
 async function refreshAdmin(first,force){
