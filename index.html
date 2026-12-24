@@ -1885,8 +1885,7 @@ async function checkIdleLockProactive(){ if(document.hidden)return idleExpired()
   return locked;
 }
 setInterval(checkIdleLockProactive,30000);document.addEventListener('pointerdown',()=>{if(idleLockActive())checkIdleLockProactive()},{passive:true});
-document.addEventListener('visibilitychange',()=>{
-  if(!document.hidden) checkIdleLockProactive(); });
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden){ checkIdleLockProactive(); if(typeof refreshActiveOrderPill==='function')refreshActiveOrderPill(); if(document.getElementById('cust-main')&&typeof draw==='function')draw(); } });
 function lowStockThreshold(){
   const n=parseInt(LS.get('qr_low_stock_threshold',5));
   return Number.isFinite(n)?Math.min(999,Math.max(0,n)):5;
