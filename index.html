@@ -1940,8 +1940,8 @@ function comboLabel(m,menu){
 }
 /* ---- staff roles 员工角色 admin/cashier/kitchen ---- */
 function staffRole(){
-  try{ return sessionStorage.getItem('qr_staff_role')||'admin'; }
-  catch(e){ return 'admin'; }
+  try{ return sessionStorage.getItem('qr_staff_role')||'cashier'; }
+  catch(e){ return 'cashier'; }
 }
 function setStaffRole(r){
   try{ sessionStorage.setItem('qr_staff_role',r||'admin'); }catch(e){}
