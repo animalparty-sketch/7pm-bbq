@@ -4797,7 +4797,7 @@ function bindSteppers(root){
     setQty(parts[0],parseInt(parts[1]));
   });
 }
-async function onMenuRealtimeChange(){try{window.__menuCache=null;const f=await DB.getMenu();const ch=JSON.stringify(f.map(m=>[m.id,m.available,m.stock]))!==JSON.stringify(menuCache.map(m=>[m.id,m.available,m.stock]));menuCache=f;if(ch){const r=Object.values(cart).filter(c=>{const m=menuCache.find(x=>String(x.id)===String(c.menu_item_id));return !m||!m.available}).map(c=>c.name||'');pruneCart();if(r.length)toast('已下架并移除购物车：'+r.join('、'));}}catch(e){}if(document.getElementById('cust-main')){drawMenu();drawCartBar();}}
+async function onMenuRealtimeChange(){try{window.__menuCache=null;const f=await DB.getMenu();const ch=JSON.stringify(f.map(m=>[m.id,m.available,m.stock]))!==JSON.stringify(menuCache.map(m=>[m.id,m.available,m.stock]));menuCache=f;if(ch){const r=Object.values(cart).filter(c=>{const m=menuCache.find(x=>String(x.id)===String(c.menu_item_id));return !m||!m.available}).map(c=>{const m=menuCache.find(x=>String(x.id)===String(c.menu_item_id));return m?(m.name||m.name_en||''):''}).filter(Boolean);pruneCart();if(r.length)toast('已下架并移除购物车：'+r.join('、'));}}catch(e){}if(document.getElementById('cust-main')){drawMenu();drawCartBar();}}
 function drawMenu(){
   const main = document.getElementById('cust-main');
   if(!main) return;
