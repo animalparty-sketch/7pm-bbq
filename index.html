@@ -6878,7 +6878,9 @@ function renderAdmin(){
   clearInterval(adminPoll);
   adminPoll = setInterval(()=>refreshAdmin(false), 5000);
 }
+let __refreshing=false,__fail=0;
 async function refreshAdmin(first,force){
+  if(__refreshing&&!first)return; __refreshing=true;
   try{
     const [orders,menu,sessions,blocks] = await Promise.all([
       DB.listOrders(), DB.getMenu(),
@@ -6951,11 +6953,12 @@ async function refreshAdmin(first,force){
        (()=>{ const el=document.getElementById('s-closing-timeout');
          return el && parseInt(el.value)!==closingTimeoutMinutes(); })());
     if((!typing && !editingDish) || first || force) drawAdmin();
-  }catch(e){
+    __fail=0;
+  }catch(e){ __fail++;
     const main=document.getElementById('admin-main');
     if(main && first) main.innerHTML='<div class="empty">加载失败：'+esc(e.message)+
       '<br><br><button class="mini-btn" onclick="refreshAdmin(true)">Retry 重试</button></div>';
-  }
+  }finally{__refreshing=false;}
 }
 function fmtTime(iso){
   const d=parseDbTime(iso); if(isNaN(d)) return '';
