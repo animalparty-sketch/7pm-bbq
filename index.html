@@ -708,8 +708,8 @@ letter-spacing:9px;padding:14px;border:1.5px solid #d8c9ab;border-radius:13px;ba
 .recon-cell .rl{font-size:12px;color:var(--mut);font-weight:700;letter-spacing:.6px}
 .recon-cell .rv{font-family:Georgia,serif;font-size:22px;font-weight:650;margin-top:2px}
 .recon-cell input{width:100%;box-sizing:border-box;font-size:19px;font-weight:700;padding:7px 9px;border:1px solid #d8c9ab;border-radius:9px;margin-top:4px}
-.recon-diff{font-size:17px;font-weight:800;padding:11px 14px;border-radius:12px;margin-top:8px}
-.recon-diff.ok{background:#e7f4e4;color:#256b1e}.recon-diff.bad{background:#fdecea;color:#a12618}
+.recon-diff{font-size:24px;font-weight:800;padding:11px 14px;border-radius:12px;margin-top:8px}
+.recon-diff.ok{background:#e7f4e4;color:#256b1e}.recon-diff.bad{background:#fdecea;color:#a12618}.recon-diff.over{background:#fff3cd;color:#7a5200}
 .recon-unpaid{font-size:13.5px;line-height:1.7}
 .recon-cell .rl{line-height:1.45;overflow-wrap:anywhere}
 .recon-cell .rh{color:var(--mut);font-size:12px;line-height:1.45;margin-top:4px}
@@ -7466,19 +7466,19 @@ function takeawayQueueHTML(list,stickyTop){
   if(!rows.length) return '';
   const row=o=>{
     const waitMs=Math.max(0,Date.now()-new Date(o.created_at).getTime());
-    const bg=o.status==='pending'?'#3A1D1F':o.status==='done'?'#2FA84F':
-      (o.status==='confirmed'&&!isPaid(o))?'#332E17':'#33251A';
+    const bg=o.status==='pending'?'#FDECEA':o.status==='done'?'#E7F4E4':
+      (o.status==='confirmed'&&!isPaid(o))?'#FFF3CD':'#FFF1E0';
     const bar=o.status==='pending'?'#E5484D':o.status==='done'?'#2FA84F':
       (o.status==='confirmed'&&!isPaid(o))?'#D9A400':'#E8930C';
     return '<button type="button" data-queue-jump="'+o.id+'" style="display:flex;'+
-      'align-items:center;gap:12px;width:100%;text-align:left;background:'+bg+';color:#fff;'+
+      'align-items:center;gap:12px;width:100%;text-align:left;background:'+bg+';color:#241a12;'+
       'border:0;border-radius:10px;padding:8px 12px;cursor:pointer;'+
       'box-shadow:inset 4px 0 0 '+bar+'">'+
       '<span style="font-size:26px;font-weight:900;min-width:84px">'+esc(takeawayNo(o)||'—')+'</span>'+
       '<span style="font-weight:900;flex:1">'+esc(takeawayStateLabel(o))+'</span>'+
       '<span style="font-weight:800">'+money(o.total)+'</span>'+
       '<span class="wait-time" style="font-weight:800;min-width:64px;text-align:right;color:'+
-      (waitMs<600000?'#ccc':waitMs<1200000?'#E8930C':'#E5484D')+'">⏱ '+
+      (waitMs<600000?'#555':waitMs<1200000?'#B26A00':'#C62828')+'">⏱ '+
       String(Math.floor(waitMs/60000)).padStart(2,'0')+':'+
       String(Math.floor(waitMs/1000)%60).padStart(2,'0')+'</span>'+
       '</button>';
@@ -8383,7 +8383,7 @@ function reconPanelHTML(st,orders){
     '" placeholder="reason 原因"></div></div>'+
     '<div class="recon-breakdown" id="recon-breakdown">'+
     esc(reconBreakdownText(st,d))+'</div>'+
-    '<div class="recon-diff '+(Math.abs(diff)<0.005?'ok':'bad')+'" id="recon-diff">'+
+    '<div class="recon-diff '+(Math.abs(diff)<0.005?'ok':diff>0?'over':'bad')+'" id="recon-diff">'+
     reconDiffText(diff)+'</div>'+'<button type="button" class="big-btn no-print" id="recon-print" style="margin-top:12px">Print recon result 打印对账结果</button></div>';
 }
 function reconReceiptHTML(st,orders){
@@ -9618,7 +9618,7 @@ function bindAdminTab(){
         const orders=dashOrders||closingOrders||[];
         const diff=reconDiff(dashboardStats(orders,adminMenu),d);
         const box=document.getElementById('recon-diff');
-        if(box){ box.className='recon-diff '+(Math.abs(diff)<0.005?'ok':'bad');
+        if(box){ box.className='recon-diff '+(Math.abs(diff)<0.005?'ok':diff>0?'over':'bad');
           box.textContent=reconDiffText(diff); }
         const bd=document.getElementById('recon-breakdown');
         if(bd) bd.textContent=reconBreakdownText(
