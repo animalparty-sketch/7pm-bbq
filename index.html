@@ -1856,7 +1856,7 @@ function clearIdleLockByScanner(){
   document.addEventListener(ev,markCustomerActivity,{passive:true}));
 /* Polling/rerenders must never count as activity: check on a timer
    so an untouched open page locks itself when idle time passes. */
-async function checkIdleLockProactive(){ if(idleLockActive()&&typeof tableNo!=='undefined'&&tableNo&&typeof sb!=="undefined"&&sb){try{const {data}=await sb.rpc('table_idle_unlocked_at',{p_table_no:String(tableNo)});if(data&&Date.now()-new Date(data).getTime()<300000){clearIdleLockByScanner();if(typeof drawMenu==='function')drawMenu();}}catch(e){}}
+async function checkIdleLockProactive(){ if(idleLockActive()&&typeof tableNo!=='undefined'&&tableNo&&typeof sb!=="undefined"&&sb){try{const {data}=await sb.rpc('table_idle_unlocked_at',{p_table_no:String(tableNo)});if(data&&Date.now()-new Date(data).getTime()<300000){clearIdleLockByScanner();if(typeof drawTableLockBanner==='function')drawTableLockBanner();if(typeof drawMenu==='function')drawMenu();if(typeof drawCartBar==='function')drawCartBar();}}catch(e){}}
   const locked=idleExpired();
   if(locked && !idleBannerShown){
     idleBannerShown=true;
