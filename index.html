@@ -7247,7 +7247,7 @@ function tableSessionActionsHTML(table,total){
       Number(sess.device_count||1)+' 台 · Join window 加入窗口 '+
       (open?'Open 开放':'Closed 已关闭')+'</span>' +
     '<button type="button" class="table-release-btn" data-release-table="'+esc(table)+
-      '" data-release-total="'+Number(total||0)+'">Release table 释放桌台</button>';
+      '" data-release-total="'+Number(total||0)+'">Release & new table 释放开新桌</button>';
 }
 function orderCardHTML(o,opts){
   opts=opts||{};
@@ -9276,7 +9276,7 @@ function bindAdminTab(){
     const table=b.dataset.releaseTable, key='release:'+table;
     if(orderActionBusy.has(key)) return;
     if(!await confirmDialog('Release table '+table+'? 释放 '+table+' 号桌？',
-      'Other devices can order. Existing orders stay.\n释放后其他设备可下单，现有订单保留。',
+      'New guests can order now. Unpaid orders stay for payment.\n新客可立刻下单，未付旧单保留待收款。',
       'Release 释放',true)) return;
     orderActionBusy.add(key); b.disabled=true;
     try{
