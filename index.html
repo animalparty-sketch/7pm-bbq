@@ -1984,16 +1984,18 @@ function queueOffline(entry){
   LS.set('qr_offline_queue',q); updateOfflineIndicator();
   return q.length;
 }
+let rtConnected=true;
+function setRtConnected(ok){ rtConnected=ok; updateOfflineIndicator(); }
 function updateOfflineIndicator(){
   const el=document.getElementById('offline-indicator'); if(!el) return;
-  const q=offlineQueue().length, off=!navigator.onLine;
+  const q=offlineQueue().length, off=!navigator.onLine || !rtConnected;
   /* always visible: staff/testers must see connection + queue state
      without having to go offline first */
   el.classList.add('show');
   el.classList.toggle('online',!off&&!q);
   el.classList.toggle('idle',!off&&!q);
   el.title=(off?'Offline 离线':'Online 已联网')+' · Queue 队列 '+q;
-  el.innerHTML='<span class="dot"></span><span class="offline-label">'+(off?'Offline 离线':'Online 已联网')+
+  el.innerHTML='<span class="dot"></span><span class="offline-label">'+(!navigator.onLine?'Offline 离线':!rtConnected?'Reconnecting 实时断线重连中':'Online 已联网')+
     ' · Queue 队列 '+q+'</span>';
 }
 function isNetworkError(e){
@@ -3945,7 +3947,25 @@ const DB = {
         .subscribe();
       return ch;
     }catch(e){ return null; }
-  }
+  },
+  /* Realtime broadcast topics (server trigger sends minimal payload:
+     {id,status,table_no,pickup_no} only -- no items/total/token).
+     Topics: table:<no> customer dine-in, order:<uuid> takeaway,
+     merchant:orders merchant. Event is a trigger only; data is
+     re-fetched through the existing token-checked RPCs. */
+  subscribeBroadcast(topic,onChange,onStatus){
+    if(!LIVE || !sb) return null;
+    try{
+      const ch=sb.channel(topic,{config:{broadcast:{self:false}}})
+        .on('broadcast',{event:'order_changed'},msg=>onChange(msg&&msg.payload))
+        .subscribe(status=>{
+          if(onStatus) onStatus(status);
+          if(status==='SUBSCRIBED') onChange(); /* resync on (re)connect */
+        });
+      return ch;
+    }catch(e){ return null; }
+  },
+  unsubscribe(ch){ try{ if(ch) sb.removeChannel(ch); }catch(e){} }
 };
 
 /* ================= 商品图上传 =================
@@ -4784,14 +4804,15 @@ function drawMenu(){
     '</div>';
   const showCats = curCat==='全部' ? cats : [curCat];
   showCats.forEach(cat=>{
-    const items = sortMenuItems(menuCache.filter(m=>m.available&&String(m.category||'').trim()===cat));
+    const items = sortMenuItems(menuCache.filter(m=>String(m.category||'').trim()===cat))
+      .sort((a,b)=>(a.available?0:1)-(b.available?0:1));
     if(!items.length) return;
     html += '<div class="cat-title">'+catLabelHTML(cat)+'</div>';
     items.forEach(m=>{
       const q = cartDishQty(m.id); /* menu +/- = total portions 总份数，加料在购物车分配 */
       const st = effectiveStock(m,menuCache), soldOut = isSoldOut(m);
       const stockNote = soldOut
-        ? '<span class="stock-note out">Sold out 售罄</span>'
+        ? '<span class="stock-note out">'+(m.available?'Sold out 售罄':'Delisted 已下架')+'</span>'
         : (st!==null && st<=lowStockThreshold()
             ? '<span class="stock-note">Only '+st+' left. 只剩'+st+'份</span>' : '');
       html += '<div class="dish'+(soldOut?' soldout':'')+(locked?' locked':'')+'">' +
@@ -4806,7 +4827,7 @@ function drawMenu(){
         stockNote+
         '</div>' +
         (!soldOut ? stepperHTML(m.id,q,locked)
-          : '<span class="soldout-tag">Sold out 售罄</span>') +
+          : '<span class="soldout-tag">'+(m.available?'Sold out 售罄':'Delisted 已下架')+'</span>') +
         '</div>';
     });
   });
@@ -5588,7 +5609,7 @@ async function renderOrderStatus(orderId){
   };
   await draw();
   /* 实时 + 5 秒轮询兜底 */
-  custPoll=setInterval(()=>{if(document.hidden)return;draw()},30000);
+  DB.unsubscribe(window.__custRt);window.__custRt=DB.subscribeBroadcast('table:'+tableNo,()=>draw(),st=>setRtConnected(st==='SUBSCRIBED'));window.__custRtTable=String(tableNo);custPoll=setInterval(()=>{if(document.hidden)return;draw()},60000);
 }
 
 async function renderModifyOrder(orderId){
@@ -6890,12 +6911,12 @@ function renderAdmin(){
     '<div class="skel" style="height:210px"></div><div class="skel" style="height:210px"></div>'+
     '<div class="skel" style="height:210px"></div></div></main>';
   refreshAdmin(true);
-  DB.subscribe(()=>{if(document.hidden)return;clearTimeout(window.__rtAdmin);window.__rtAdmin=setTimeout(()=>{if(!document.hidden)refreshAdmin(false);},2000+Math.random()*2000);});
+  DB.subscribe(()=>refreshAdminDebounced());DB.unsubscribe(window.__merchantRt);window.__merchantRt=DB.subscribeBroadcast('merchant:orders',payload=>{window.__instantRung=window.__instantRung||new Set();if(payload&&payload.id&&payload.status==='pending'&&knownOrderIds&&!knownOrderIds.has(payload.id)&&!window.__instantRung.has(payload.id)){window.__instantRung.add(payload.id);beep();toast('新订单！'+(payload.pickup_no?('外带 '+payload.pickup_no):(payload.table_no||'')+'号桌'));}refreshAdminDebounced();},st=>setRtConnected(st==='SUBSCRIBED'));
   clearInterval(adminPoll);
-  window.__lastAct=Date.now();['click','touchstart','keydown'].forEach(e=>document.addEventListener(e,()=>window.__lastAct=Date.now(),{passive:true}));adminPoll=setInterval(()=>{if(!kitchenMode&&Date.now()-window.__lastAct>(Number(localStorage.getItem('qr_merchant_idle_min')||10)*60000)){clearInterval(adminPoll);try{localStorage.removeItem('qr_admin_ok');sessionStorage.removeItem('qr_admin_ok')}catch(e){}location.reload();return}if(document.hidden)return;if(__fail>2&&Date.now()%30000>5000)return;refreshAdmin(false)},10000);
+  window.__lastAct=Date.now();['click','touchstart','keydown'].forEach(e=>document.addEventListener(e,()=>window.__lastAct=Date.now(),{passive:true}));adminPoll=setInterval(()=>{if(!kitchenMode&&Date.now()-window.__lastAct>(Number(localStorage.getItem('qr_merchant_idle_min')||10)*60000)){clearInterval(adminPoll);try{localStorage.removeItem('qr_admin_ok');sessionStorage.removeItem('qr_admin_ok')}catch(e){}location.reload();return}if(document.hidden)return;if(__fail>2&&Date.now()%30000>5000)return;refreshAdmin(false)},45000);
 }
 let __refreshing=false,__fail=0;window.__fail=0;
-async function refreshAdmin(first,force){ if(first&&window.__lastManual&&Date.now()-window.__lastManual<3000)return; if(first)window.__lastManual=Date.now(); if(force)window.__menuCache=null;
+let refreshAdminTimer=null;function refreshAdminDebounced(){clearTimeout(refreshAdminTimer);refreshAdminTimer=setTimeout(()=>refreshAdmin(false),400);}async function refreshAdmin(first,force){ if(first&&window.__lastManual&&Date.now()-window.__lastManual<3000)return; if(first)window.__lastManual=Date.now(); if(force)window.__menuCache=null;
   if(__refreshing&&!first)return; __refreshing=true;
   try{
     const _slow=window.__slowCache||(window.__slowCache={at:0});
@@ -6914,7 +6935,8 @@ async function refreshAdmin(first,force){ if(first&&window.__lastManual&&Date.no
     if(knownOrderIds && !first){
       const fresh = orders.filter(o=>(!knownOrderIds.has(o.id) && o.status==='pending') || (kitchenMode && o.order_type==='takeaway' && o.status==='cooking' && isPaid(o) && !(window.__twKitchenSeen||(window.__twKitchenSeen=new Set())).has(o.id) && (window.__twKitchenSeen.add(o.id),true)));
       if(fresh.length){
-        beep();
+        if(fresh.some(o=>!(window.__instantRung||new Set()).has(o.id))) beep();
+        fresh.forEach(o=>{ if(window.__instantRung) window.__instantRung.delete(o.id); });
         const addOns=fresh.filter(o=>o._isAddOn);
         toast(addOns.length
           ? 'Add-on 加菜！'+addOns.map(o=>o.table_no+'号桌 · 本桌未付 '+money(o._tableUnpaidTotal)).join('、')
@@ -10828,7 +10850,7 @@ async function twShowStatus(saved,known){
   };
   if(!known) await refresh();
   clearInterval(twPoll);
-  twPoll=setInterval(()=>{if(!document.hidden)refresh();},20000);
+  DB.unsubscribe(window.__twRt);if(saved&&saved.id)window.__twRt=DB.subscribeBroadcast('order:'+saved.id,refresh,st=>setRtConnected(st==='SUBSCRIBED'));twPoll=setInterval(()=>{if(!document.hidden)refresh();},60000);
 }
 
 async function boot(){
