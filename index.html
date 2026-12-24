@@ -5620,7 +5620,7 @@ async function renderOrderStatus(orderId){
   /* 实时 + 5 秒轮询兜底 */
   if(!window.__menuPg) window.__menuPg=DB.subscribe(onMenuRealtimeChange);
   if(!window.__menuRt) window.__menuRt=DB.subscribeBroadcast('menu',onMenuRealtimeChange);
-  DB.unsubscribe(window.__custRt);window.__custRt=DB.subscribeBroadcast('table:'+tableNo,()=>draw(),st=>setRtConnected(st==='SUBSCRIBED'));window.__custRtTable=String(tableNo);custPoll=setInterval(async()=>{if(document.hidden)return;try{const b=JSON.stringify(menuCache.map(m=>[m.id,m.available,m.stock]));menuCache=await DB.getMenu();if(JSON.stringify(menuCache.map(m=>[m.id,m.available,m.stock]))!==b){const r=Object.values(cart).filter(c=>{const m=menuCache.find(x=>String(x.id)===String(c.menu_item_id));return !m||!m.available}).map(c=>c.name||'');pruneCart();drawMenu();if(r.length)toast('已下架并移除购物车：'+r.join('、'));}}catch(e){}draw()},60000);
+  DB.unsubscribe(window.__custRt);window.__custRt=DB.subscribeBroadcast('table:'+tableNo,()=>draw(),st=>setRtConnected(st==='SUBSCRIBED'));window.__custRtTable=String(tableNo);custPoll=setInterval(async()=>{if(document.hidden)return;try{const b=JSON.stringify(menuCache.map(m=>[m.id,m.available,m.stock]));menuCache=await DB.getMenu();if(JSON.stringify(menuCache.map(m=>[m.id,m.available,m.stock]))!==b){const r=Object.values(cart).filter(c=>{const m=menuCache.find(x=>String(x.id)===String(c.menu_item_id));return !m||!m.available}).map(c=>{const m=menuCache.find(x=>String(x.id)===String(c.menu_item_id));return m?(m.name||m.name_en||''):''}).filter(Boolean);pruneCart();drawMenu();if(r.length)toast('已下架并移除购物车：'+r.join('、'));}}catch(e){}draw()},60000);
 }
 
 async function renderModifyOrder(orderId){
