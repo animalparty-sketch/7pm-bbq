@@ -1939,11 +1939,11 @@ function comboLabel(m,menu){
 }
 /* ---- staff roles 员工角色 admin/cashier/kitchen ---- */
 function staffRole(){
-  try{ return sessionStorage.getItem('qr_staff_role')||'cashier'; }
+  try{ return localStorage.getItem('qr_staff_role')||sessionStorage.getItem('qr_staff_role')||'cashier'; }
   catch(e){ return 'cashier'; }
 }
 function setStaffRole(r){
-  try{ sessionStorage.setItem('qr_staff_role',r||'admin'); }catch(e){}
+  try{ localStorage.setItem('qr_staff_role',r||'admin');sessionStorage.setItem('qr_staff_role',r||'admin'); }catch(e){}
 }
 function roleCan(action){
   const r=staffRole();
@@ -2645,27 +2645,29 @@ function pricedTotal(items){
 /* Merchant server auth (security_fix.sql): Admin PIN -> short-lived
    server token. Pre-migration / demo falls back to legacy paths. */
 function merchantToken(){
-  try{ return sessionStorage.getItem('qr_merchant_token')||''; }catch(e){ return ''; }
+  try{ return localStorage.getItem('qr_merchant_token')||sessionStorage.getItem('qr_merchant_token')||''; }catch(e){ return ''; }
 }
 function setMerchantToken(t,expiresAt){
   try{
-    if(t){ sessionStorage.setItem('qr_merchant_token',t);
+    if(t){ localStorage.setItem('qr_merchant_token',t); sessionStorage.setItem('qr_merchant_token',t);
+      localStorage.setItem('qr_merchant_token_exp',String(expiresAt?new Date(expiresAt).getTime():Date.now()+7*24*3600*1000));
       sessionStorage.setItem('qr_merchant_token_exp',
         String(expiresAt?new Date(expiresAt).getTime()
                          :Date.now()+7*24*3600*1000));
-    }else{ sessionStorage.removeItem('qr_merchant_token');
+    }else{ localStorage.removeItem('qr_merchant_token'); localStorage.removeItem('qr_merchant_token_exp');
+      sessionStorage.removeItem('qr_merchant_token');
       sessionStorage.removeItem('qr_merchant_token_exp'); }
   }catch(e){}
 }
 function merchantTokenExpiresAt(){
-  try{ return Number(sessionStorage.getItem('qr_merchant_token_exp')||0); }
+  try{ return Number(localStorage.getItem('qr_merchant_token_exp')||sessionStorage.getItem('qr_merchant_token_exp')||0); }
   catch(e){ return 0; }
 }
 let merchantRefreshPromise=null, merchantAuthPromptAt=0;
 async function refreshMerchantTokenIfNeeded(){
   if(!LIVE||!sb||!merchantToken()) return;
   const exp=merchantTokenExpiresAt();
-  if(exp && exp-Date.now()>24*3600*1000) return;
+  if(exp && exp-Date.now()>48*3600*1000) return;
   if(merchantRefreshPromise) return merchantRefreshPromise;
   merchantRefreshPromise=(async()=>{
     try{
@@ -6822,7 +6824,7 @@ function showKitchenModifyNotice(o,changes,oldList){
 function renderAdmin(){
   const app = document.getElementById('app');
   app.className='wide';
-  if(sessionStorage.getItem('qr_admin_ok')!=='1' &&
+  if((localStorage.getItem('qr_admin_ok')!=='1'&&sessionStorage.getItem('qr_admin_ok')!=='1') &&
      (!kitchenMode || (LIVE && !merchantToken()))){
     app.innerHTML = headerHTML('<span class="pill">Merchant 商家后台</span>') + demoBanner() +
       '<main class="no-cart"><div class="pin-wrap card">' +
@@ -6844,18 +6846,18 @@ function renderAdmin(){
             return;
           }
           logOperation('login',{role:staffRole()});
-          sessionStorage.setItem('qr_admin_ok','1'); beep(); renderAdmin();
+          localStorage.setItem('qr_admin_ok','1');sessionStorage.setItem('qr_admin_ok','1'); beep(); renderAdmin();
           return;
         }
         if(r&&r.not_configured && pinHash(v)===storedPinHash()){
           setStaffRole('admin');
           toast('Server PIN not set 服务器 PIN 未设置（见 security_fix.sql）');
-          sessionStorage.setItem('qr_admin_ok','1'); beep(); renderAdmin();
+          localStorage.setItem('qr_admin_ok','1');sessionStorage.setItem('qr_admin_ok','1'); beep(); renderAdmin();
           return;
         }
         if(r&&r.legacy && pinHash(v)===storedPinHash()){
           setStaffRole('admin');
-          sessionStorage.setItem('qr_admin_ok','1'); beep(); renderAdmin();
+          localStorage.setItem('qr_admin_ok','1');sessionStorage.setItem('qr_admin_ok','1'); beep(); renderAdmin();
           return;
         }
         if(!pinLockToast(r)) toast('Wrong PIN, try again PIN 不对，再试一次'); return;
@@ -6875,7 +6877,7 @@ function renderAdmin(){
   refreshAdmin(true);
   DB.subscribe(()=>refreshAdmin(false));
   clearInterval(adminPoll);
-  window.__lastAct=Date.now();['click','touchstart','keydown'].forEach(e=>document.addEventListener(e,()=>window.__lastAct=Date.now(),{passive:true}));adminPoll=setInterval(()=>{if(Date.now()-window.__lastAct>1800000){clearInterval(adminPoll);location.reload();return}if(__fail>2&&Date.now()%30000>5000)return;refreshAdmin(false)},5000);
+  window.__lastAct=Date.now();['click','touchstart','keydown'].forEach(e=>document.addEventListener(e,()=>window.__lastAct=Date.now(),{passive:true}));adminPoll=setInterval(()=>{if(Date.now()-window.__lastAct>1800000){clearInterval(adminPoll);try{localStorage.removeItem('qr_admin_ok');sessionStorage.removeItem('qr_admin_ok')}catch(e){}location.reload();return}if(__fail>2&&Date.now()%30000>5000)return;refreshAdmin(false)},5000);
 }
 let __refreshing=false,__fail=0;window.__fail=0;
 async function refreshAdmin(first,force){
@@ -7108,7 +7110,7 @@ function drawAdmin(){
   const lockBtn=document.getElementById('admin-lock');
   if(lockBtn) lockBtn.onclick=()=>{
     lockClosing(true);
-    sessionStorage.removeItem('qr_admin_ok'); setMerchantToken(''); clearInterval(adminPoll); clearInterval(kdsTimer); renderAdmin(); };
+    localStorage.removeItem('qr_admin_ok');sessionStorage.removeItem('qr_admin_ok'); setMerchantToken(''); clearInterval(adminPoll); clearInterval(kdsTimer); renderAdmin(); };
   bindAdminTab(); startOrderTimerTick();
 }
 
@@ -8066,7 +8068,7 @@ function bindKitchen(){
   const exitToMerchant=async()=>{
     if(await promptAdminPin()){
       setKitchenMode(false);
-      try{ sessionStorage.setItem('qr_admin_ok','1'); }catch(e){}
+      try{ localStorage.setItem('qr_admin_ok','1');sessionStorage.setItem('qr_admin_ok','1'); }catch(e){}
       if(/[?&]app=kitchen\b/.test(location.search)){
         location.search='?app=merchant'; return;
       }
