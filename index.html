@@ -5588,7 +5588,7 @@ async function renderOrderStatus(orderId){
   };
   await draw();
   /* 实时 + 5 秒轮询兜底 */
-  custPoll=setInterval(()=>{if(document.hidden)return;draw()},15000);
+  custPoll=setInterval(()=>{if(document.hidden)return;draw()},30000);
 }
 
 async function renderModifyOrder(orderId){
