@@ -1831,26 +1831,34 @@ function deviceIdleMinutes(){
   const n=parseInt(LS.get('qr_device_idle_minutes',15));
   return [0,5,10,15,30].includes(n) ? n : 15;
 }
-let lastCustomerActivity=(()=>{try{return Number(JSON.parse(localStorage.getItem('qr_last_customer_activity')||'0'))||Date.now();}catch(e){return Date.now();}})();
+let lastCustomerActivity=Date.now();
 let lastActivityPersist=0;
 let idleBannerShown=false;
-function idleLockActive(){ return !!LS.get('qr_idle_locked',false); }
+function idleTableNo(){ const q=new URLSearchParams(location.search); if(q.get('app')) return ''; return q.get('table')||((typeof tableNo!=='undefined'&&tableNo)?String(tableNo):''); }
+function idleLockKey(){ const t=idleTableNo(); return t?'qr_idle_locked_'+t:'qr_idle_locked'; }
+function idleActKey(){ const t=idleTableNo(); return t?'qr_last_customer_activity_'+t:'qr_last_customer_activity'; }
+function idleLockActive(){ if(!idleTableNo()) return false; return !!LS.get(idleLockKey(),false); }
 function markCustomerActivity(e){
   if(e && e.isTrusted===false) return;
-  if(idleLockActive() || idleExpired()){ LS.set('qr_idle_locked',true); return; }
+  if(!idleTableNo()) return;
+  if(idleLockActive() || idleExpired()){ LS.set(idleLockKey(),true); return; }
   lastCustomerActivity=Date.now(); lastActivityPersist=lastCustomerActivity;
-  LS.set('qr_last_customer_activity',lastCustomerActivity);
+  LS.set(idleActKey(),lastCustomerActivity);
 }
 function idleExpired(){
+  if(!idleTableNo()) return false;
+  const stored=Number(LS.get(idleActKey(),0))||0;
+  if(stored>lastCustomerActivity) lastCustomerActivity=stored;
+  if(!stored){ lastCustomerActivity=Date.now(); LS.set(idleActKey(),lastCustomerActivity); }
   const m=deviceIdleMinutes();
   const expired=m>0 && Date.now()-lastCustomerActivity>m*60000;
-  if(expired) LS.set('qr_idle_locked',true);
+  if(expired) LS.set(idleLockKey(),true);
   return idleLockActive() || expired;
 }
 function clearIdleLockByScanner(){
-  LS.set('qr_idle_locked',false); idleBannerShown=false;
+  LS.set(idleLockKey(),false); LS.set('qr_idle_locked',false); idleBannerShown=false;
   lastCustomerActivity=Date.now();
-  LS.set('qr_last_customer_activity',lastCustomerActivity);
+  LS.set(idleActKey(),lastCustomerActivity);
 }
 ['pointerdown','keydown','touchstart'].forEach(ev=>
   document.addEventListener(ev,markCustomerActivity,{passive:true}));
