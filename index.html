@@ -4623,7 +4623,7 @@ function startActiveOrderTimers(){
     },500);
   }
   if(!activeOrderPoll)
-    activeOrderPoll=setInterval(()=>refreshActiveOrderPill(),20000);
+    activeOrderPoll=setInterval(()=>refreshActiveOrderPill(),15000);
 }
 async function refreshActiveOrderPill(){ if(document.hidden)return;
   const slot=document.getElementById('active-order-slot');
@@ -5589,7 +5589,7 @@ async function renderOrderStatus(orderId){
   await draw();
   /* 实时 + 5 秒轮询兜底 */
   DB.subscribe(()=>{if(document.hidden)return;clearTimeout(window.__rtDraw);window.__rtDraw=setTimeout(()=>{if(!document.hidden)draw();},2000+Math.random()*2000);});
-  custPoll=setInterval(()=>{if(document.hidden)return;draw()},20000);
+  custPoll=setInterval(()=>{if(document.hidden)return;draw()},15000);
 }
 
 async function renderModifyOrder(orderId){
