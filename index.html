@@ -5781,7 +5781,7 @@ function rcDishHTML(it){
 function merchantReceiptHTML(o,groupLabel){
   const n=(o.items||[]).reduce((s,i)=>s+Number(i.qty||0),0);
   return '<div class="receipt">' +
-    '<div class="rc-center"><span class="rc-copy">MERCHANT COPY <span class="rc-zh">· 商家联</span>'+
+    '<div class="rc-center"><span class="rc-copy">KITCHEN <span class="rc-zh">· 厨房联</span>'+
     (groupLabel?' · '+esc(groupLabel):'')+'</span></div>' +
     (isTakeawayOrder(o)
       ? '<div class="rc-center" style="font-size:44px;font-weight:900;line-height:1.1">'+
@@ -5798,7 +5798,7 @@ function merchantReceiptHTML(o,groupLabel){
     (o._isAddOn?'<div class="rc-center rc-round">ADD-ON <span class="rc-zh">加菜</span>'+
       (o._tableUnpaidTotal!=null?' · Table unpaid <span class="rc-zh">本桌未付</span> '+money(o._tableUnpaidTotal):'')+'</div>':'') +
     '<div class="rc-hr"></div>' +
-    (o.items||[]).map(it=>'<div class="rc-row rc-item"><span>'+rcDishHTML(it)+'</span><span>× '+it.qty+'</span></div>' +
+    (o.items||[]).map(it=>'<div class="rc-row rc-item" style="font-size:22px;font-weight:800"><span>'+rcDishHTML(it)+'</span><span>× '+it.qty+'</span></div>' +
       (isPlainSplitLine(it,o.items)
         ? '<div class="rc-remark">Plain <span class="rc-zh">原味</span></div>' : '') +
       normalizeToppings(it.toppings).filter(t=>t.qty>0).map(t=>
@@ -5806,7 +5806,7 @@ function merchantReceiptHTML(o,groupLabel){
       (it.remark?'<div class="rc-remark">Note <span class="rc-zh">备注</span>: '+remarkHTML(it.remark)+'</div>':'')).join('') +
     '<div class="rc-hr"></div>' +
     '<div class="rc-row"><span>'+n+' items <span class="rc-zh">共'+n+'件</span></span>' +
-    '<span><b>TOTAL <span class="rc-zh">合计</span> '+money(o.total)+'</b></span></div>' +
+    '</div>' +
     '</div>';
 }
 function customerReceiptHTML(o){
@@ -5829,7 +5829,7 @@ function customerReceiptHTML(o){
     '<div class="rc-meta">'+esc(fmtDateTime(o.created_at))+'</div>' +
     '<div class="rc-hr"></div>' +
     (o.items||[]).map(it=>'<div class="rc-row"><span>'+rcDishHTML(it)+' × '+it.qty+'</span><span>'+money(it.price*it.qty)+'</span></div>' +
-      '<div class="rc-row rc-meta"><span>&nbsp;&nbsp;'+money(it.price)+' / each <span class="rc-zh">/ 份</span></span><span></span></div>' +
+      
       (isPlainSplitLine(it,o.items)
         ? '<div class="rc-remark">Plain <span class="rc-zh">原味</span></div>' : '') +
       normalizeToppings(it.toppings).filter(t=>t.qty>0).map(t=>
