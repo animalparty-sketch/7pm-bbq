@@ -6868,7 +6868,7 @@ function renderAdmin(){
     return;
   }
   app.innerHTML = headerHTML('<span class="pill">Merchant 商家后台</span>'+
-      '<span>'+(LIVE?'Live 正式模式 · Supabase':'Demo 演示模式 · Local 本机数据')+'</span>') +
+       '<span>'+(LIVE?'Live 正式模式':'Demo 演示模式')+'</span><span id="sess-count"></span>') +
     demoBanner() +
     '<main class="no-cart" id="admin-main"><div class="board">'+
     '<div class="skel" style="height:210px"></div><div class="skel" style="height:210px"></div>'+
@@ -6882,13 +6882,13 @@ let __refreshing=false,__fail=0;
 async function refreshAdmin(first,force){
   if(__refreshing&&!first)return; __refreshing=true;
   try{
-    const [orders,menu,sessions,blocks] = await Promise.all([
+    const [orders,menu,sessions,blocks,_cd,_rs,_tc,sessCnt] = await Promise.all([
       DB.listOrders(), DB.getMenu(),
       DB.listTableSessions().catch(()=>[]),
       DB.listDeviceBlocks().catch(()=>[]),
       DB.getDeviceCooldown().catch(()=>30),
-      DB.getRemarkSettings(), DB.getTableCount()]);
-    annotateTableSessions(orders);
+      DB.getRemarkSettings(), DB.getTableCount(), merchantRpc('merchant_session_count',{}).catch(()=>({missing:true}))]);
+    annotateTableSessions(orders); const _sc=document.getElementById('sess-count'); if(_sc&&sessCnt&&!sessCnt.missing)_sc.textContent=' · Logins 登录 '+sessCnt.data;
     const ids = new Set(orders.map(o=>o.id));
     if(knownOrderIds && !first){
       const fresh = orders.filter(o=>!knownOrderIds.has(o.id) && o.status==='pending');
@@ -7250,7 +7250,7 @@ function tableSessionActionsHTML(table,total){
       Number(sess.device_count||1)+' 台 · Join window 加入窗口 '+
       (open?'Open 开放':'Closed 已关闭')+'</span>' +
     '<button type="button" class="table-release-btn" data-release-table="'+esc(table)+
-      '" data-release-total="'+Number(total||0)+'">Release & new table 释放开新桌</button>';
+      '" data-release-total="'+Number(total||0)+'">Release new table 释放开新桌</button>';
 }
 function orderCardHTML(o,opts){
   opts=opts||{};
