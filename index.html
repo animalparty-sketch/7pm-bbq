@@ -6876,7 +6876,7 @@ function renderAdmin(){
   refreshAdmin(true);
   DB.subscribe(()=>refreshAdmin(false));
   clearInterval(adminPoll);
-  window.__lastAct=Date.now();['click','touchstart','keydown'].forEach(e=>document.addEventListener(e,()=>window.__lastAct=Date.now(),{passive:true}));adminPoll=setInterval(()=>{if(Date.now()-window.__lastAct>600000){clearInterval(adminPoll);location.reload();return}if(__fail>2&&Date.now()%30000>5000)return;refreshAdmin(false)},5000);
+  window.__lastAct=Date.now();['click','touchstart','keydown'].forEach(e=>document.addEventListener(e,()=>window.__lastAct=Date.now(),{passive:true}));adminPoll=setInterval(()=>{if(Date.now()-window.__lastAct>1800000){clearInterval(adminPoll);location.reload();return}if(__fail>2&&Date.now()%30000>5000)return;refreshAdmin(false)},5000);
 }
 let __refreshing=false,__fail=0;window.__fail=0;
 async function refreshAdmin(first,force){
@@ -10397,9 +10397,10 @@ function twRememberOrder(saved,order){
   LS.set('qr_takeaway_orders',list.slice(0,20));
   LS.set('qr_takeaway_last',list[0]);
 }
+function twIsTodayMYT(at){if(!at)return false;const f=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kuala_Lumpur',year:'numeric',month:'2-digit',day:'2-digit'});return f.format(new Date(at))===f.format(new Date())}
 function twMyOrdersHTML(currentId){
   const list=twMyOrders().filter(x=>
-    x.status!=='cancelled');
+    x.status!=='cancelled'&&(x.status!=='delivered'||twIsTodayMYT(x.at)||String(x.id)===String(currentId||''))&&(twIsTodayMYT(x.at)||String(x.id)===String(currentId||'')));
   if(list.length<2 && !currentId) return '';
   if(!list.length) return '';
   return '<div class="card" style="margin:12px 0"><b>My orders 我的订单（'+list.length+'）</b>'+
