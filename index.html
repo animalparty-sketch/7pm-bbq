@@ -10828,7 +10828,7 @@ async function twShowStatus(saved,known){
   };
   if(!known) await refresh();
   clearInterval(twPoll);
-  twPoll=setInterval(()=>{if(!document.hidden)refresh();},10000);
+  twPoll=setInterval(()=>{if(!document.hidden)refresh();},20000);
 }
 
 async function boot(){
