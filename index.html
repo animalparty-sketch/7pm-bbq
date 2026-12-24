@@ -1884,7 +1884,7 @@ async function checkIdleLockProactive(){ if(document.hidden)return idleExpired()
   }else if(!locked) idleBannerShown=false;
   return locked;
 }
-setInterval(checkIdleLockProactive,5000);document.addEventListener('pointerdown',()=>{if(idleLockActive())checkIdleLockProactive()},{passive:true});
+setInterval(checkIdleLockProactive,15000);document.addEventListener('pointerdown',()=>{if(idleLockActive())checkIdleLockProactive()},{passive:true});
 document.addEventListener('visibilitychange',()=>{
   if(!document.hidden) checkIdleLockProactive(); });
 function lowStockThreshold(){
@@ -4624,7 +4624,7 @@ function startActiveOrderTimers(){
     },500);
   }
   if(!activeOrderPoll)
-    activeOrderPoll=setInterval(()=>refreshActiveOrderPill(),5000);
+    activeOrderPoll=setInterval(()=>refreshActiveOrderPill(),10000);
 }
 async function refreshActiveOrderPill(){ if(document.hidden)return;
   const slot=document.getElementById('active-order-slot');
@@ -4721,7 +4721,7 @@ async function renderCustomer(){
   tableLockPoll=setInterval(()=>{ if(document.hidden)return;
     if(!document.getElementById('table-lock-slot')){ clearInterval(tableLockPoll); return; }
     refreshTableSessionStatus(true);
-  },5000);
+  },15000);
 }
 function categories(){
   const cats = [];
@@ -10829,7 +10829,7 @@ async function twShowStatus(saved,known){
   };
   if(!known) await refresh();
   clearInterval(twPoll);
-  twPoll=setInterval(()=>{if(!document.hidden)refresh();},5000);
+  twPoll=setInterval(()=>{if(!document.hidden)refresh();},10000);
 }
 
 async function boot(){
