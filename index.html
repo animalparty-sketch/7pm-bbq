@@ -4368,9 +4368,7 @@ function customerHistory(table){
   const list=LS.get('qr_customer_history_'+(table||'x'),[]);
   if(!Array.isArray(list)) return [];
   /* stale open snapshots (yesterday's Pending) are not history */
-  const _today=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kuala_Lumpur'});
-  return list.filter(o=>o&&o.id&&Array.isArray(o.items) &&
-    new Date(o.created_at||0).toLocaleDateString('en-CA',{timeZone:'Asia/Kuala_Lumpur'})===_today &&
+  return list.filter(o=>o&&o.id&&Array.isArray(o.items) && !o.paid &&
     !(['pending','cooking','served'].includes(o.status) && !o.paid &&
       Date.now()-new Date(o.created_at||0).getTime()>24*3600000));
 }
