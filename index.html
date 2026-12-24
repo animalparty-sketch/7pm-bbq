@@ -1884,7 +1884,7 @@ async function checkIdleLockProactive(){ if(document.hidden)return idleExpired()
   }else if(!locked) idleBannerShown=false;
   return locked;
 }
-setInterval(checkIdleLockProactive,15000);document.addEventListener('pointerdown',()=>{if(idleLockActive())checkIdleLockProactive()},{passive:true});
+setInterval(checkIdleLockProactive,30000);document.addEventListener('pointerdown',()=>{if(idleLockActive())checkIdleLockProactive()},{passive:true});
 document.addEventListener('visibilitychange',()=>{
   if(!document.hidden) checkIdleLockProactive(); });
 function lowStockThreshold(){
@@ -4624,7 +4624,7 @@ function startActiveOrderTimers(){
     },500);
   }
   if(!activeOrderPoll)
-    activeOrderPoll=setInterval(()=>refreshActiveOrderPill(),10000);
+    activeOrderPoll=setInterval(()=>refreshActiveOrderPill(),20000);
 }
 async function refreshActiveOrderPill(){ if(document.hidden)return;
   const slot=document.getElementById('active-order-slot');
@@ -4721,7 +4721,7 @@ async function renderCustomer(){
   tableLockPoll=setInterval(()=>{ if(document.hidden)return;
     if(!document.getElementById('table-lock-slot')){ clearInterval(tableLockPoll); return; }
     refreshTableSessionStatus(true);
-  },15000);
+  },30000);
 }
 function categories(){
   const cats = [];
@@ -5589,8 +5589,8 @@ async function renderOrderStatus(orderId){
   };
   await draw();
   /* 实时 + 5 秒轮询兜底 */
-  DB.subscribe(()=>draw());
-  custPoll=setInterval(()=>{if(document.hidden)return;draw()},10000);
+  DB.subscribe(()=>{if(document.hidden)return;clearTimeout(window.__rtDraw);window.__rtDraw=setTimeout(()=>{if(!document.hidden)draw();},2000+Math.random()*2000);});
+  custPoll=setInterval(()=>{if(document.hidden)return;draw()},20000);
 }
 
 async function renderModifyOrder(orderId){
@@ -6892,7 +6892,7 @@ function renderAdmin(){
     '<div class="skel" style="height:210px"></div><div class="skel" style="height:210px"></div>'+
     '<div class="skel" style="height:210px"></div></div></main>';
   refreshAdmin(true);
-  DB.subscribe(()=>refreshAdmin(false));
+  DB.subscribe(()=>{if(document.hidden)return;clearTimeout(window.__rtAdmin);window.__rtAdmin=setTimeout(()=>{if(!document.hidden)refreshAdmin(false);},2000+Math.random()*2000);});
   clearInterval(adminPoll);
   window.__lastAct=Date.now();['click','touchstart','keydown'].forEach(e=>document.addEventListener(e,()=>window.__lastAct=Date.now(),{passive:true}));adminPoll=setInterval(()=>{if(Date.now()-window.__lastAct>1800000){clearInterval(adminPoll);try{localStorage.removeItem('qr_admin_ok');sessionStorage.removeItem('qr_admin_ok')}catch(e){}location.reload();return}if(document.hidden)return;if(__fail>2&&Date.now()%30000>5000)return;refreshAdmin(false)},5000);
 }
