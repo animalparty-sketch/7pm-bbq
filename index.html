@@ -2777,12 +2777,13 @@ const DB = {
         x.toppings=normalizeToppings(x.toppings); x.combo_components=comboComponents(x); });
       return sortMenuItems(m);
     }
+    if(window.__menuCache&&Date.now()-window.__menuCache.t<60000)return window.__menuCache.d;
     const {data,error} = await sb.from('menu_items').select('*')
       .order('category').order('sort_order').order('created_at').order('name_en').order('name').order('id');
     if(error) throw error;
     (data||[]).forEach(x=>{ x.category=String(x.category||'').trim()||'主食';
       x.name=String(x.name||'').trim(); x.name_en=String(x.name_en||'').trim(); });
-    return sortMenuItems(data);
+    window.__menuCache={t:Date.now(),d:sortMenuItems(data)};return window.__menuCache.d;
   },
   async saveMenuItem(item){
     if(!LIVE){
