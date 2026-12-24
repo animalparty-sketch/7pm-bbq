@@ -3123,7 +3123,7 @@ const DB = {
   async listOrders(){
     if(!LIVE) return LS.get('qr_orders',[]);
     const rpc=await merchantRpc('merchant_list_orders',
-      {p_limit:1000,p_from:null,p_to:null});
+      {p_limit:300,p_from:new Date(Date.now()-864e5).toISOString(),p_to:null});
     if(!rpc.missing) return rpc.data||[];
     const {data,error} = await sb.from('orders').select(ORDER_COLUMNS)
       .order('created_at',{ascending:false}).limit(1000);
