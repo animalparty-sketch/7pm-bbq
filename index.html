@@ -6905,8 +6905,8 @@ async function refreshAdmin(first,force){
       DB.listTableSessions().catch(()=>[]),
       DB.listDeviceBlocks().catch(()=>[]),
       _slowFresh?Promise.resolve(_slow.val[0]):DB.getDeviceCooldown().catch(()=>30),
-      _slowFresh?Promise.resolve(_slow.val[1]):DB.getRemarkSettings(),
-      _slowFresh?Promise.resolve(_slow.val[2]):DB.getTableCount(),
+      _slowFresh?Promise.resolve(_slow.val[1]):DB.getRemarkSettings().catch(()=>null),
+      _slowFresh?Promise.resolve(_slow.val[2]):DB.getTableCount().catch(()=>tableCount),
       _slowFresh?Promise.resolve(_slow.val[3]):merchantRpc('merchant_session_count',{}).catch(()=>({missing:true}))]);
     if(!_slowFresh){_slow.at=Date.now();_slow.val=[_cd,_rs,_tc,sessCnt];}
     annotateTableSessions(orders); const _sc=document.getElementById('sess-count'); if(_sc&&sessCnt&&!sessCnt.missing)_sc.textContent=' · Logins 登录 '+sessCnt.data;
@@ -7368,7 +7368,7 @@ function orderCardHTML(o,opts){
           ? '<button type="button" class="btn-modify" data-merchant-modify="'+o.id+
             '">Modify 修改订单</button>' : '')+
         '<button type="button" class="btn-modify" data-return-items="'+o.id+'">Return 退货</button>'+
-        (!isPaid(o)?'<button type="button" class="btn-modify" data-move-table="'+o.id+'">Move 换桌</button>':'')+
+        (!isPaid(o)?'<button type="button" class="btn-modify" style="color:#5a3d00!important;background:#ffe9a8!important" data-move-table="'+o.id+'">Move 换桌</button>':'')+
         (!merged && isOpenTableOrder(o)?tableSessionActionsHTML(o.table_no,o._tableUnpaidTotal||o.total):'')+
         '<button class="btn-cancel" data-status="cancelled" data-id="'+
         o.id+'">Cancel order 取消订单</button>'+
@@ -7609,7 +7609,7 @@ function adminFinishedHTML(finished){
     if(adminFinishedFilter==='cancelled' && o.status!=='cancelled') return false;
     if(adminFinishedFilter==='done' && o.status!=='done') return false;
     if(!q) return true;
-    const hay=[o.table_no,shortOrderNo(o),o.id,
+    const hay=[o.table_no,shortOrderNo(o),o.id,o.pickup_no,o.customer_remark,...(o.items||[]).map(it=>it.remark),
       ...(o.items||[]).flatMap(it=>[it.name,it.name_en])].join(' ').toLowerCase();
     return hay.includes(q);
   }).slice(0,50);
