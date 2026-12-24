@@ -6006,7 +6006,7 @@ function printTableBill(orders,copies){
 
 
 /* ================= Closing 结账统计（马来西亚时间 MYT, UTC+8） ================= */
-function isPaid(o){ return !!o && (o.paid===true || !!o.paid_method); } function cashRound(t){ return Math.round(t*20)/20; } function roundAdj(t){ return Math.round((cashRound(t)-t)*100)/100; }
+function isPaid(o){ return !!o && (o.paid===true || !!o.paid_method); } function cashRound(t){ const c=Math.round(t*100),r=c%10; return (c+(r===0||r===5?0:r<5?-r:10-r))/100; } function roundAdj(t){ return Math.round((cashRound(t)-t)*100)/100; }
 function paidLabel(o){ return o && isPaid(o)
   ? 'Paid 已付款' : 'Unpaid 未付款'; }
 function mytDateStr(d){
