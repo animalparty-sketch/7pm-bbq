@@ -6876,7 +6876,7 @@ function renderAdmin(){
   refreshAdmin(true);
   DB.subscribe(()=>refreshAdmin(false));
   clearInterval(adminPoll);
-  adminPoll = setInterval(()=>refreshAdmin(false), 3000);
+  adminPoll = setInterval(()=>refreshAdmin(false), 5000);
 }
 async function refreshAdmin(first,force){
   try{
@@ -10797,7 +10797,7 @@ async function twShowStatus(saved,known){
   };
   if(!known) await refresh();
   clearInterval(twPoll);
-  twPoll=setInterval(refresh,2000);
+  twPoll=setInterval(refresh,5000);
 }
 
 async function boot(){
