@@ -1950,7 +1950,7 @@ function roleCan(action){
   const r=staffRole();
   if(r==='admin') return true;
   if(r==='cashier')
-    return ['orders','overview','dinein','takeaway','kitchen','closing','paid','cancel','modify','print']
+    return ['orders','overview','dinein','takeaway','kitchen','closing','paid','cancel','modify','print','return']
       .includes(action);
   if(r==='kitchen') return ['kitchen','status','print'].includes(action);
   return false;
@@ -3210,7 +3210,7 @@ const DB = {
       if(action==='pay'){ o.paid=true; o.paid_method='cash'; }
       if(action==='start'){ o.status='cooking'; o.accepted_at=new Date().toISOString(); }
       if(action==='ready') o.status='done';
-      if(action==='deliver') o.status='delivered';
+      if(action==='deliver'){if(staffRole()==='kitchen')throw flowError();o.status='delivered';}
       if(action==='cancel'){
         if(paid){ o.paid=false; o.paid_method=''; }
         o.status='cancelled';
@@ -7326,7 +7326,7 @@ function orderCardHTML(o,opts){
             ((!isPaid(o)&&o.status!=='cooking')?'<button type="button" class="btn-modify" data-merchant-modify="'+o.id+
               '">Modify 修改订单</button>':'')+
             '<button type="button" class="btn-modify" data-return-items="'+o.id+'">Return 退货</button>'+
-        ((o.return_items||[]).length?'<button type="button" class="ghost-btn" data-undo-return="'+o.id+'">Undo return 撤销退货</button>':'')+
+        ((o.return_items||[]).length&&staffRole()==='admin'?'<button type="button" class="ghost-btn" data-undo-return="'+o.id+'">Undo return 撤销退货</button>':'')+
             ('<button class="btn-cancel" data-tw-action="cancel" data-id="'+o.id+'">'+
             (o.status==='pending'?'Reject 拒绝接单'
              :isPaid(o)?'Refund & cancel 退款取消':'Cancel order 取消订单')+
@@ -9741,7 +9741,7 @@ function bindAdminTab(){
       if(action==='pay'){ o.paid=true; o.paid_method=o.paid_method||'cash'; }
       if(action==='start') o.status='cooking';
       if(action==='ready') o.status='done';
-      if(action==='deliver') o.status='delivered';
+      if(action==='deliver'){if(staffRole()==='kitchen')throw flowError();o.status='delivered';}
       if(action==='cancel'){ o.status='cancelled'; o.paid=false; o.paid_method=''; }
       logOperation('takeaway_transition',{id,action});
       toast('Updated 已更新 · '+(o.pickup_no||''));
