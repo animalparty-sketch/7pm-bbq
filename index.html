@@ -1873,7 +1873,7 @@ async function checkIdleLockProactive(){ if((idleLockActive()||idleExpired())&&t
   }else if(!locked) idleBannerShown=false;
   return locked;
 }
-setInterval(checkIdleLockProactive,5000);
+setInterval(checkIdleLockProactive,5000);setInterval(()=>{try{sb&&sb.rpc('expire_unpaid_takeaway')}catch(e){}},60000);
 document.addEventListener('visibilitychange',()=>{
   if(!document.hidden) checkIdleLockProactive(); });
 function lowStockThreshold(){
