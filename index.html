@@ -10723,7 +10723,7 @@ async function twShowStatus(saved,known){
     twBindMyOrders();
     const twOthersOpen=twMyOrders().some(x=>
       String(x.id)!==String(order&&order.id) &&
-      x.status!=='cancelled');
+      !['cancelled','delivered'].includes(x.status));
     if(order&&order.status==='delivered' && !twOthersOpen && !reviewPromptOpen &&
        !reviewPromptedIds().includes(String(order.id)))
       setTimeout(()=>{ if(!reviewPromptOpen &&
