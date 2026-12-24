@@ -5961,7 +5961,7 @@ function printReceiptParts(parts){
   pageStyle.textContent='@media print{@page{size:'+st.width+'mm auto;margin:2mm}}';
   return printViaFrame(area.innerHTML,st.width);
 }
-const printedBillIds=new Set();
+const printedBillIds=new Set(); const printCountMem={}; function printCountOf(id){return Math.max(Number(LS.get('qr_print_count_'+id,0))||0,printCountMem[id]||0);} function bumpPrintCount(id){printCountMem[id]=printCountOf(id)+1;LS.set('qr_print_count_'+id,printCountMem[id]);}
 function printQueue(){ const v=LS.get('qr_print_queue',[]);
   return Array.isArray(v)?v:[]; }
 function recordPrintJob(label,parts){
@@ -5993,7 +5993,7 @@ function printReceipts(orders,copies){
   if(!list.length) return false;
   const parts=[];
   list.forEach(o=>{
-    const _pc=Number(LS.get('qr_print_count_'+o.id,0))||0;
+    const _pc=printCountOf(o.id);
     if(_pc>0) parts.push('<div class="rc-center" style="font-weight:900;font-size:18px">REPRINT 补打 #'+(_pc+1)+'</div>');
     if(copies!=='customer'){
       if(receiptSettings().splitPrint)
@@ -6002,7 +6002,7 @@ function printReceipts(orders,copies){
     }
     if(copies!=='merchant') parts.push(customerReceiptHTML(o));
   });
-  const ok=printReceiptParts(parts); if(ok){ list.forEach(o=>{printedBillIds.add(String(o.id));LS.set('qr_print_count_'+o.id,(Number(LS.get('qr_print_count_'+o.id,0))||0)+1);});
+  const ok=printReceiptParts(parts); if(ok){ list.forEach(o=>{printedBillIds.add(String(o.id));bumpPrintCount(o.id);});
     recordPrintJob(list.map(o=>(isTakeawayOrder(o)?'Takeaway '+(takeawayNo(o)||''):'Table '+o.table_no)+' #'+shortOrderNo(o)).join(', '),parts); } return ok;
 }
 function printOrderReceipt(o){ return printReceipts([o],'both'); }
@@ -6011,7 +6011,7 @@ function printTableBill(orders,copies){
   const mode=copies || (receiptSettings().autoPrintCopies==='merchant'
     ? 'merchant' : 'both');
   const parts=[];
-  const _pc=Math.max(0,...orders.map(o=>Number(LS.get('qr_print_count_'+o.id,0))||0));
+  const _pc=Math.max(0,...orders.map(o=>printCountOf(o.id)));
   if(_pc>0) parts.push('<div class="rc-center" style="font-weight:900;font-size:18px">REPRINT 补打 #'+(_pc+1)+'</div>');
   if(mode!=='customer'){
     const h=tableBillReceiptHTML(orders,'merchant'); if(h) parts.push(h);
@@ -6019,7 +6019,7 @@ function printTableBill(orders,copies){
   if(mode!=='merchant'){
     const h=tableBillReceiptHTML(orders,'customer'); if(h) parts.push(h);
   }
-  const ok=parts.length ? printReceiptParts(parts) : false; if(ok){ orders.forEach(o=>{printedBillIds.add(String(o.id));LS.set('qr_print_count_'+o.id,(Number(LS.get('qr_print_count_'+o.id,0))||0)+1);});
+  const ok=parts.length ? printReceiptParts(parts) : false; if(ok){ orders.forEach(o=>{printedBillIds.add(String(o.id));bumpPrintCount(o.id);});
     recordPrintJob('Table bill 本桌账单 Table '+(orders[0]&&orders[0].table_no),parts); } return ok;
 }
 
