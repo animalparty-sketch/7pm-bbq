@@ -5775,8 +5775,12 @@ function saveReceiptSettings(v){ localStorage.setItem('qr_receipt',JSON.stringif
 function fmtDateTime(iso){ return fmtMYT(iso); }
 function shortOrderNo(o){ return String(o.id||'').replace(/-/g,'').slice(-6).toUpperCase(); }
 function rcDishHTML(it){
-  const en=dishEn(it);
-  return en ? esc(en)+' <span class="rc-zh">'+esc(it.name)+'</span>' : esc(it.name);
+  let en=it.name_en||'';
+  if(!en){ try{ const pool=((typeof menuCache!=='undefined'&&menuCache)||[]);
+    const hit=pool.find(m=>m&&(String(m.id)===String(it.menu_item_id||it.id)||m.name===it.name));
+    if(hit) en=hit.name_en||''; }catch(e){} }
+  if(!en) en=NAME_EN[it.name]||'';
+  return (en&&en!==it.name) ? esc(en)+' <span class="rc-zh">'+esc(it.name)+'</span>' : esc(it.name);
 }
 function merchantReceiptHTML(o,groupLabel){
   const n=(o.items||[]).reduce((s,i)=>s+Number(i.qty||0),0);
