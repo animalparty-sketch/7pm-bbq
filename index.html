@@ -7581,8 +7581,10 @@ function finishedOrderRowHTML(o){
       (it.remark?' <span class="r">'+esc(it.remark)+'</span>':'')+
       '</span><span>'+money(it.price*it.qty)+'</span></div>'+
       toppingsHTML(it,o.items)).join('')+'</div>'+
+    ((o.return_items||[]).map(r=>'<div class="order-line" style="color:#c0392b"><span>↩ 退货 '+esc(r.name||'')+' x'+r.qty+'</span><span>-'+money(r.amount||0)+'</span></div>').join(''))+
     '<div class="sum-row grand"><span>Total 合计</span><span>'+money(o.total)+'</span></div>'+
     '<div class="finished-actions no-print">'+
+    ((o.return_items||[]).length&&staffRole()==='admin'?'<button type="button" class="ghost-btn" style="color:#9c2b1e!important;background:#fff!important" data-undo-return="'+esc(o.id)+'">Undo return 撤销退货</button>':'')+
     '<button type="button" class="table-bill-btn" data-print="'+esc(o.id)+'">Print 打印小票</button>'+
     (o.status==='done'
       ? '<button type="button" class="table-paid-btn" data-paid-toggle="'+(!isPaid(o))+
