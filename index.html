@@ -1885,7 +1885,7 @@ async function checkIdleLockProactive(){ if(document.hidden)return idleExpired()
   return locked;
 }
 setInterval(checkIdleLockProactive,30000);document.addEventListener('pointerdown',()=>{if(idleLockActive())checkIdleLockProactive()},{passive:true});
-document.addEventListener('visibilitychange',()=>{ if(!document.hidden){ checkIdleLockProactive(); if(typeof refreshActiveOrderPill==='function')refreshActiveOrderPill(); if(document.getElementById('cust-main')&&typeof draw==='function')draw(); } });
+document.addEventListener('change',e=>{if(e.target&&e.target.id==='s-merchant-idle')localStorage.setItem('qr_merchant_idle_min',e.target.value)});document.addEventListener('visibilitychange',()=>{ if(!document.hidden){ checkIdleLockProactive(); if(typeof refreshActiveOrderPill==='function')refreshActiveOrderPill(); if(document.getElementById('cust-main')&&typeof draw==='function')draw(); } });
 function lowStockThreshold(){
   const n=parseInt(LS.get('qr_low_stock_threshold',5));
   return Number.isFinite(n)?Math.min(999,Math.max(0,n)):5;
@@ -2421,7 +2421,7 @@ function recoverScanArrival(){
 window.addEventListener('pageshow',e=>{
   if(e && e.persisted) recoverScanArrival();
 });
-document.addEventListener('visibilitychange',()=>{
+document.addEventListener('change',e=>{if(e.target&&e.target.id==='s-merchant-idle')localStorage.setItem('qr_merchant_idle_min',e.target.value)});document.addEventListener('visibilitychange',()=>{
   if(document.visibilityState==='hidden') window.__qrHiddenAt=Date.now();
   else if(document.visibilityState==='visible') recoverScanArrival();
 });
@@ -6892,7 +6892,7 @@ function renderAdmin(){
   refreshAdmin(true);
   DB.subscribe(()=>{if(document.hidden)return;clearTimeout(window.__rtAdmin);window.__rtAdmin=setTimeout(()=>{if(!document.hidden)refreshAdmin(false);},2000+Math.random()*2000);});
   clearInterval(adminPoll);
-  window.__lastAct=Date.now();['click','touchstart','keydown'].forEach(e=>document.addEventListener(e,()=>window.__lastAct=Date.now(),{passive:true}));adminPoll=setInterval(()=>{if(!kitchenMode&&Date.now()-window.__lastAct>600000){clearInterval(adminPoll);try{localStorage.removeItem('qr_admin_ok');sessionStorage.removeItem('qr_admin_ok')}catch(e){}location.reload();return}if(document.hidden)return;if(__fail>2&&Date.now()%30000>5000)return;refreshAdmin(false)},5000);
+  window.__lastAct=Date.now();['click','touchstart','keydown'].forEach(e=>document.addEventListener(e,()=>window.__lastAct=Date.now(),{passive:true}));adminPoll=setInterval(()=>{if(!kitchenMode&&Date.now()-window.__lastAct>(Number(localStorage.getItem('qr_merchant_idle_min')||10)*60000)){clearInterval(adminPoll);try{localStorage.removeItem('qr_admin_ok');sessionStorage.removeItem('qr_admin_ok')}catch(e){}location.reload();return}if(document.hidden)return;if(__fail>2&&Date.now()%30000>5000)return;refreshAdmin(false)},5000);
 }
 let __refreshing=false,__fail=0;window.__fail=0;
 async function refreshAdmin(first,force){ if(force)window.__menuCache=null;
@@ -9023,6 +9023,7 @@ function adminSettingsHTML(){
     [1,2,3,4,5].map(n=>'<option value="'+n+'"'+(Number(al.vibRepeat)===n?' selected':'')+'>'+n+'</option>').join('') +
     '</select></div>' +
     '<button type="button" class="big-btn" id="s-alert-test">Test play 试听 + 震动</button></div>' +
+    '<div class="card"><h3 style="margin-top:0">Merchant idle lock 商家闲置锁屏</h3><div class="field"><label>Minutes 分钟</label><select id="s-merchant-idle">'+[5,10,15,30].map(m=>'<option value="'+m+'"'+(Number(localStorage.getItem('qr_merchant_idle_min')||10)===m?' selected':'')+'>'+m+'</option>').join('')+'</select></div></div>' +
     '<div class="card"><h3 style="margin-top:0">Staff roles 员工角色</h3>' +
     '<p style="color:var(--mut);line-height:1.6;font-size:14px">Admin 管理员：全部。Cashier 收银：订单/后厨/结账/收款，不能改菜单库存设置。Kitchen 后厨：只能看后厨屏接单完成。留空保存即删除该角色密码。</p>' +
     '<div class="field"><label>Cashier PIN 收银密码（4–8 位数字）</label>' +
