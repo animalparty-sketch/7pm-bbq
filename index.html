@@ -6833,7 +6833,6 @@ function renderAdmin(){
       'Change the PIN in Settings after signing in. 登录后请在设置里修改。</p>' +
       '<input id="pin" type="password" inputmode="numeric" maxlength="8" placeholder="PIN" autocomplete="off">' +
       '<button class="big-btn pin-go-btn" id="pin-go">Enter 进入后台</button>' +
-      '<button class="ghost-btn" onclick="location.hash=\'\';location.search=\'\'">Back to customer 返回顾客端</button>' +
       '</div></main>';
     const tryPin = async ()=>{
       const v = document.getElementById('pin').value.trim();
