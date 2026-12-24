@@ -5152,7 +5152,7 @@ function reviewPromptedIds(){
 }
 function maybeReviewPrompt(order,tracked){
   if(!order || reviewPromptOpen) return;
-  if(order.status!=='done' || !isPaid(order)) return;
+  if(!['done','delivered'].includes(order.status) || !isPaid(order)) return;
   const paidAt=new Date(order.updated_at||order.created_at).getTime();
   if(!isNaN(paidAt) && Date.now()-paidAt>15*60000 &&
      !reviewCandidateIds(order.table_no).includes(String(order.id))) return;
@@ -7795,7 +7795,7 @@ function openReturnItems(orderId){if(document.querySelector('.confirm-mask'))ret
     try{
       const rpc=await merchantRpc('merchant_return_items',
         {p_order_id:orderId,p_items:items,p_reason:(mask.querySelector('#ret-reason')||{}).value||'',p_idem:(mask.dataset.idem||(mask.dataset.idem=crypto.randomUUID()))});
-      if(!rpc.data) throw new Error('RETURN_FAILED');
+      if(rpc.missing) throw new Error('RETURN_RPC_MISSING'); if(!rpc.data) throw new Error('RETURN_EMPTY');
       mask.remove(); toast('Return recorded 已退货退款'); refreshAdmin(false);
     }catch(e){ _sb.disabled=false; toast('Return failed 退货失败：'+e.message); }
   };
@@ -10385,7 +10385,7 @@ function twRememberOrder(saved,order){
 }
 function twMyOrdersHTML(currentId){
   const list=twMyOrders().filter(x=>
-    !['delivered','cancelled'].includes(x.status||''));
+    x.status!=='cancelled');
   if(list.length<2 && !currentId) return '';
   if(!list.length) return '';
   return '<div class="card" style="margin:12px 0"><b>My orders 我的订单（'+list.length+'）</b>'+
@@ -10723,7 +10723,7 @@ async function twShowStatus(saved,known){
     twBindMyOrders();
     const twOthersOpen=twMyOrders().some(x=>
       String(x.id)!==String(order&&order.id) &&
-      !['delivered','cancelled'].includes(x.status||''));
+      x.status!=='cancelled');
     if(order&&order.status==='delivered' && !twOthersOpen && !reviewPromptOpen &&
        !reviewPromptedIds().includes(String(order.id)))
       setTimeout(()=>{ if(!reviewPromptOpen &&
