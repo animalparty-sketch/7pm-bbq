@@ -5842,6 +5842,7 @@ function customerReceiptHTML(o){
     '<div class="rc-hr"></div>' +
     (o.return_items||[]).map(r=>'<div class="rc-row"><span>↩ RETURN 退货 '+esc(r.name||'')+' x'+r.qty+'</span><span>-'+money(r.amount||0)+'</span></div>').join('') +
     '<div class="rc-row rc-total"><span>TOTAL <span class="rc-zh">合计</span></span><span>'+money(o.total)+'</span></div>' +
+    (roundAdj(o.total)!==0?'<div class="rc-row"><span>Rounding 现金凑整</span><span>'+(roundAdj(o.total)>0?'+':'')+money(roundAdj(o.total))+'</span></div><div class="rc-row rc-total"><span>CASH 现金应付</span><span>'+money(cashRound(o.total))+'</span></div>':'') +
     '<div class="rc-hr"></div>' +
     '<div class="rc-center rc-meta">'+(o.status==='done' && isPaid(o)
       ? 'Paid <span class="rc-zh">已付款</span>'
@@ -5884,6 +5885,7 @@ function tableBillReceiptHTML(orders,copy){
     '<div class="rc-hr"></div>' +
     '<div class="rc-row rc-total"><span>TABLE TOTAL <span class="rc-zh">本桌合计</span></span>'+
     '<span>'+money(total)+'</span></div>' +
+    (roundAdj(unpaid)!==0?'<div class="rc-row"><span>Rounding 现金凑整</span><span>'+(roundAdj(unpaid)>0?'+':'')+money(roundAdj(unpaid))+'</span></div>':'') +
     '<div class="rc-row"><span>UNPAID <span class="rc-zh">未付</span></span><span><b>'+money(unpaid)+'</b></span></div>' +
     '<div class="rc-center rc-meta">'+(unpaid<=0.004
       ? 'Paid <span class="rc-zh">已付款</span>'
@@ -6004,7 +6006,7 @@ function printTableBill(orders,copies){
 
 
 /* ================= Closing 结账统计（马来西亚时间 MYT, UTC+8） ================= */
-function isPaid(o){ return !!o && (o.paid===true || !!o.paid_method); }
+function isPaid(o){ return !!o && (o.paid===true || !!o.paid_method); } function cashRound(t){ return Math.round(t*20)/20; } function roundAdj(t){ return Math.round((cashRound(t)-t)*100)/100; }
 function paidLabel(o){ return o && isPaid(o)
   ? 'Paid 已付款' : 'Unpaid 未付款'; }
 function mytDateStr(d){
