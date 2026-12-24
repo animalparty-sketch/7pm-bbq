@@ -5609,7 +5609,7 @@ async function renderOrderStatus(orderId){
   };
   await draw();
   /* 实时 + 5 秒轮询兜底 */
-  DB.unsubscribe(window.__custRt);window.__custRt=DB.subscribeBroadcast('table:'+tableNo,()=>draw(),st=>setRtConnected(st==='SUBSCRIBED'));window.__custRtTable=String(tableNo);custPoll=setInterval(()=>{if(document.hidden)return;draw()},60000);
+  DB.unsubscribe(window.__custRt);window.__custRt=DB.subscribeBroadcast('table:'+tableNo,()=>draw(),st=>setRtConnected(st==='SUBSCRIBED'));window.__custRtTable=String(tableNo);custPoll=setInterval(async()=>{if(document.hidden)return;try{const b=JSON.stringify(menuCache.map(m=>[m.id,m.available,m.stock]));menuCache=await DB.getMenu();if(JSON.stringify(menuCache.map(m=>[m.id,m.available,m.stock]))!==b){const r=Object.values(cart).filter(c=>{const m=menuCache.find(x=>String(x.id)===String(c.menu_item_id));return !m||!m.available}).map(c=>c.name||'');pruneCart();drawMenu();if(r.length)toast('已下架并移除购物车：'+r.join('、'));}}catch(e){}draw()},60000);
 }
 
 async function renderModifyOrder(orderId){
@@ -6617,7 +6617,8 @@ let dishFormImageUrl = '', dishImageUploading = false;
 let dishFormToppings = [];
 let dishFormCategory = '烤串', dishFormCategoryEn = 'Skewers',
     dishFormCategoryEmoji = 'skewers', newCatEmoji = 'seafood';
-let knownOrderIds = null, knownOrderStatus = null, adminPoll = null, audioCtx = null, kdsTimer = null;
+let knownOrderIds = (()=>{ try{ const k=JSON.parse(localStorage.getItem('qr_known_orders')||'null');
+  return k&&k.d===new Date().toDateString()?new Set(k.ids):null; }catch(e){ return null; } })(), knownOrderStatus = null, adminPoll = null, audioCtx = null, kdsTimer = null;
 let closingDate = null, closingOrders = null, closingSnapshot = null,
     closingLoading = false, showFinishedAfterClose = false;
 
@@ -6810,7 +6811,7 @@ function playRingOnce(cfg){
   const preset=RING_PRESETS[cfg.preset]||RING_PRESETS.bell;
   try{
     audioCtx = audioCtx || new (window.AudioContext||window.webkitAudioContext)();
-    if(audioCtx.state==='suspended') audioCtx.resume();
+    if(audioCtx.state==='suspended') audioCtx.resume().catch(()=>{});
     const vol=Math.min(1,Math.max(0,(Number(cfg.volume)||0)/100))*.3;
     preset.notes.forEach((f,i)=>{
       const o=audioCtx.createOscillator(), g=audioCtx.createGain();
@@ -6913,7 +6914,7 @@ function renderAdmin(){
   refreshAdmin(true);
   DB.subscribe(()=>refreshAdminDebounced());DB.unsubscribe(window.__merchantRt);window.__merchantRt=DB.subscribeBroadcast('merchant:orders',payload=>{window.__instantRung=window.__instantRung||new Set();if(payload&&payload.id&&payload.status==='pending'&&knownOrderIds&&!knownOrderIds.has(payload.id)&&!window.__instantRung.has(payload.id)){window.__instantRung.add(payload.id);beep();toast('新订单！'+(payload.pickup_no?('外带 '+payload.pickup_no):(payload.table_no||'')+'号桌'));}refreshAdminDebounced();},st=>setRtConnected(st==='SUBSCRIBED'));
   clearInterval(adminPoll);
-  window.__lastAct=Date.now();['click','touchstart','keydown'].forEach(e=>document.addEventListener(e,()=>window.__lastAct=Date.now(),{passive:true}));adminPoll=setInterval(()=>{if(!kitchenMode&&Date.now()-window.__lastAct>(Number(localStorage.getItem('qr_merchant_idle_min')||10)*60000)){clearInterval(adminPoll);try{localStorage.removeItem('qr_admin_ok');sessionStorage.removeItem('qr_admin_ok')}catch(e){}location.reload();return}if(document.hidden)return;if(__fail>2&&Date.now()%30000>5000)return;refreshAdmin(false)},45000);
+  window.__lastAct=Date.now();['click','touchstart','keydown'].forEach(e=>document.addEventListener(e,()=>window.__lastAct=Date.now(),{passive:true}));adminPoll=setInterval(()=>{if(!kitchenMode&&Date.now()-window.__lastAct>(Number(localStorage.getItem('qr_merchant_idle_min')||10)*60000)){clearInterval(adminPoll);try{localStorage.removeItem('qr_admin_ok');sessionStorage.removeItem('qr_admin_ok')}catch(e){}location.reload();return}if(document.hidden)return;if(__fail>2&&Date.now()%30000>5000)return;refreshAdmin(false)},45000);clearInterval(window.__pendingRering);window.__pendingRering=setInterval(()=>{const pend=(adminOrders||[]).filter(o=>o.status==='pending');if(pend.length&&!document.hidden){beep();toast('待接单 '+pend.length+' 单，请处理');}},60000);
 }
 let __refreshing=false,__fail=0;window.__fail=0;
 let refreshAdminTimer=null;function refreshAdminDebounced(){clearTimeout(refreshAdminTimer);refreshAdminTimer=setTimeout(()=>refreshAdmin(false),400);}async function refreshAdmin(first,force){ if(first&&window.__lastManual&&Date.now()-window.__lastManual<3000)return; if(first)window.__lastManual=Date.now(); if(force)window.__menuCache=null;
@@ -6933,7 +6934,7 @@ let refreshAdminTimer=null;function refreshAdminDebounced(){clearTimeout(refresh
     annotateTableSessions(orders); const _sc=document.getElementById('sess-count'); if(_sc&&sessCnt&&!sessCnt.missing)_sc.textContent=' · Logins 登录 '+sessCnt.data;
     const ids = new Set(orders.map(o=>o.id));
     if(knownOrderIds && !first){
-      const fresh = orders.filter(o=>(!knownOrderIds.has(o.id) && o.status==='pending') || (kitchenMode && o.order_type==='takeaway' && o.status==='cooking' && isPaid(o) && !(window.__twKitchenSeen||(window.__twKitchenSeen=new Set())).has(o.id) && (window.__twKitchenSeen.add(o.id),true)));
+      const fresh = orders.filter(o=>(!knownOrderIds.has(o.id) && ['pending','confirmed','cooking'].includes(o.status)) || (kitchenMode && o.order_type==='takeaway' && o.status==='cooking' && isPaid(o) && !(window.__twKitchenSeen||(window.__twKitchenSeen=new Set())).has(o.id) && (window.__twKitchenSeen.add(o.id),true)));
       if(fresh.length){
         if(fresh.some(o=>!(window.__instantRung||new Set()).has(o.id))) beep();
         fresh.forEach(o=>{ if(window.__instantRung) window.__instantRung.delete(o.id); });
@@ -6978,6 +6979,8 @@ let refreshAdminTimer=null;function refreshAdminDebounced(){clearTimeout(refresh
       JSON.stringify((o.items||[]).map(it=>[it.menu_item_id,it.qty-(o.return_items||[]).filter(r=>String(r.menu_item_id)===String(it.menu_item_id)).reduce((a,r)=>a+Number(r.qty||0),0),it.name||'']))]));
     knownOrderStatus = new Map(orders.map(o=>[o.id,o.status]));
     knownOrderIds = ids;
+    try{ localStorage.setItem('qr_known_orders',JSON.stringify(
+      {d:new Date().toDateString(),ids:[...ids].slice(-500)})); }catch(e){}
     adminOrders = orders; adminMenu = menu; adminTableSessions = sessions || [];
     adminDeviceBlocks = blocks || [];
     /* don't wipe a half-typed stock/menu form on the 5s poll */
