@@ -1585,7 +1585,10 @@ let toastT=null;
 function toast(msg){ const t=document.getElementById('toast');
   const hdr=document.querySelector('header.top');
   t.style.setProperty('--toast-top',((hdr?hdr.getBoundingClientRect().bottom:88)+8)+'px');
-  t.textContent=langTransformText(msg);
+  let _m=String(msg||'');
+  if(/[A-Z]{3,}_[A-Z_]+/.test(_m) && typeof customerErrorText==='function') _m=customerErrorText(new Error(_m));
+  _m=_m.replace(/[:：]\s*[A-Z][A-Z_]{2,}\b/g,'').replace(/\b(failed to fetch|networkerror|load failed)\b/gi,'网络不好');
+  t.textContent=langTransformText(_m);
   t.classList.add('show'); clearTimeout(toastT);
   toastT=setTimeout(()=>t.classList.remove('show'),2600); }
 function priceInputValue(n){ const v=Number(n); return isFinite(v)?v.toFixed(2):''; }
@@ -4365,7 +4368,9 @@ function customerHistory(table){
   const list=LS.get('qr_customer_history_'+(table||'x'),[]);
   if(!Array.isArray(list)) return [];
   /* stale open snapshots (yesterday's Pending) are not history */
+  const _today=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kuala_Lumpur'});
   return list.filter(o=>o&&o.id&&Array.isArray(o.items) &&
+    new Date(o.created_at||0).toLocaleDateString('en-CA',{timeZone:'Asia/Kuala_Lumpur'})===_today &&
     !(['pending','cooking','served'].includes(o.status) && !o.paid &&
       Date.now()-new Date(o.created_at||0).getTime()>24*3600000));
 }
@@ -5990,6 +5995,8 @@ function printReceipts(orders,copies){
   if(!list.length) return false;
   const parts=[];
   list.forEach(o=>{
+    const _pc=Number(LS.get('qr_print_count_'+o.id,0))||0;
+    if(_pc>0) parts.push('<div class="rc-center" style="font-weight:900;font-size:18px">REPRINT 补打 #'+(_pc+1)+'</div>');
     if(copies!=='customer'){
       if(receiptSettings().splitPrint)
         parts.push(...merchantSplitReceiptHTMLs(o));
@@ -5997,7 +6004,7 @@ function printReceipts(orders,copies){
     }
     if(copies!=='merchant') parts.push(customerReceiptHTML(o));
   });
-  const ok=printReceiptParts(parts); if(ok){ list.forEach(o=>printedBillIds.add(String(o.id)));
+  const ok=printReceiptParts(parts); if(ok){ list.forEach(o=>{printedBillIds.add(String(o.id));LS.set('qr_print_count_'+o.id,(Number(LS.get('qr_print_count_'+o.id,0))||0)+1);});
     recordPrintJob(list.map(o=>(isTakeawayOrder(o)?'Takeaway '+(takeawayNo(o)||''):'Table '+o.table_no)+' #'+shortOrderNo(o)).join(', '),parts); } return ok;
 }
 function printOrderReceipt(o){ return printReceipts([o],'both'); }
