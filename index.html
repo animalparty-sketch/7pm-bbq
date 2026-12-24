@@ -1607,7 +1607,7 @@ function customerErrorText(e){
   console.error(e);
   return 'Something went wrong 出了点问题，请重试或找店员';
 }
-const STATUS = {pending:'Pending 待接单',confirmed:'Confirmed 已确认',cooking:'Cooking 制作中',served:'Cooking 制作中',done:'Done 已完成',delivered:'Delivered 已交付',cancelled:'Cancelled 已取消'};
+const STATUS = {pending:'Dine-in pending 堂食待接单',confirmed:'Confirmed 已确认',cooking:'Cooking 制作中',served:'Cooking 制作中',done:'Done 已完成',delivered:'Delivered 已交付',cancelled:'Cancelled 已取消'};
 const STATUS_FLOW = ['pending','cooking','done'];
 const ORDER_FLOW_STEPS = [
   {key:'accept',en:'Accept',zh:'接单'},
@@ -1856,7 +1856,7 @@ function clearIdleLockByScanner(){
   document.addEventListener(ev,markCustomerActivity,{passive:true}));
 /* Polling/rerenders must never count as activity: check on a timer
    so an untouched open page locks itself when idle time passes. */
-function checkIdleLockProactive(){
+async function checkIdleLockProactive(){ if(idleLockActive()&&typeof tableNo!=='undefined'&&tableNo&&window.sb){try{const {data}=await sb.rpc('table_idle_unlocked_at',{p_table_no:String(tableNo)});if(data&&new Date(data).getTime()>lastCustomerActivity){clearIdleLockByScanner();if(typeof drawMenu==='function')drawMenu();}}catch(e){}}
   const locked=idleExpired();
   if(locked && !idleBannerShown){
     idleBannerShown=true;
@@ -4074,7 +4074,7 @@ let activeOrderRefreshSeq = 0, customerStickyResizeBound = false;
 const PAID_PILL_GRACE_MS = 3*60*1000;
 const CUSTOMER_ORDER_MAX_AGE_MS = 24*60*60*1000;
 const ACTIVE_ORDER_LABELS = {
-  pending:'Pending 待接单', cooking:'Cooking 制作中',
+  pending:'Dine-in pending 堂食待接单', cooking:'Cooking 制作中',
   done:'Done 已完成', paid:'Paid 已付款'
 };
 
@@ -7405,7 +7405,7 @@ function tableOverviewState(table,open){
   const mine=open.filter(o=>String(o.table_no)===String(table));
   const sess=tablePaidClosed(table,open) ? null : adminTableSession(table);
   let state='empty', label='Empty 空桌';
-  if(mine.some(o=>o.status==='pending')){ state='pending'; label='Pending 待接单'; }
+  if(mine.some(o=>o.status==='pending')){ state='pending'; label='Dine-in pending 堂食待接单'; }
   else if(mine.some(o=>['cooking','served'].includes(o.status))){
     state='cooking'; label='Cooking 制作中'; }
   else if(mine.length){ state='unpaid'; label='Done · Unpaid 完成未付'; }
@@ -7506,7 +7506,7 @@ function adminTableOverviewHTML(open){
     cooking:open.filter(o=>['cooking','served'].includes(o.status)).length,
     unpaid:open.filter(o=>o.status==='done'&&!isPaid(o)).length};
   const filters=[['all','All 全部'],['takeaway','🥡 Takeaway 外带'],
-    ['pending','Pending 待接单'],
+    ['pending','Dine-in pending 堂食待接单'],
     ['cooking','Cooking 制作中'],['unpaid','Done unpaid 完成未付']];
   const tablesPart='<div class="table-overview"><div class="table-tiles">'+tiles+'</div></div>';
   return '<div class="merchant-order-dock no-print" data-order-dock>'+tablesPart+
@@ -7800,7 +7800,7 @@ function openReturnItems(orderId){if(document.querySelector('.confirm-mask'))ret
     }catch(e){ _sb.disabled=false; toast('Return failed 退货失败：'+e.message); }
   };
 }
-document.addEventListener('click',async e=>{const ub=e.target.closest&&e.target.closest('#merchant-unlock-reset');if(ub){const t=prompt('Table no. to unlock 解锁桌号 (1-14)');if(t){try{await merchantRpc('staff_unlock_device',{p_table_no:parseInt(t)});toast('Unlocked 已解锁 Table '+t);refreshAdmin(false)}catch(err){toast('Unlock failed 解锁失败：'+err.message)}}return}const b=e.target.closest && e.target.closest('[data-return-items]');
+document.addEventListener('click',async e=>{const ub=e.target.closest&&e.target.closest('#merchant-unlock-reset');if(ub){const t=prompt('Table no. to unlock 解锁桌号');if(t){try{await merchantRpc('merchant_idle_unlock',{p_table_no:String(t)});toast('Unlocked 已解锁 Table '+t);refreshAdmin(false)}catch(err){toast('Unlock failed 解锁失败：'+err.message)}}return}const b=e.target.closest && e.target.closest('[data-return-items]');
   if(b) openReturnItems(b.dataset.returnItems);
   const u=e.target.closest && e.target.closest('[data-undo-return]');
   if(u) merchantRpc('merchant_undo_return',{p_order_id:u.dataset.undoReturn})
@@ -7929,7 +7929,7 @@ function kdsCardHTML(o){
         '<small>'+esc(o.table_no)+' 号桌 · #'+esc(shortOrderNo(o))+'</small>')+
     '</div>' +
     '<div class="kds-meta"><span class="kds-status">'+
-      (cooking?'Cooking 制作中':'Pending 待接单')+'</span>' +
+      (cooking?'Cooking 制作中':'Dine-in pending 堂食待接单')+'</span>' +
     (o._roundNo>1?'<br><span class="kds-addon-badge">Add-on Round '+o._roundNo+' 加菜第'+o._roundNo+'轮</span>'
       :'<br><span class="kds-addon-badge">Round 1 第一轮</span>') +
     '<div class="kds-timer '+kdsTimerClass(ms)+'" data-kds-timer="'+esc(o.created_at)+'">'+
