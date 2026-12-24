@@ -5576,7 +5576,7 @@ async function renderOrderStatus(orderId){
   await draw();
   /* 实时 + 5 秒轮询兜底 */
   DB.subscribe(()=>draw());
-  custPoll = setInterval(draw, 5000);
+  custPoll=setInterval(()=>{if(document.hidden)return;draw()},10000);
 }
 
 async function renderModifyOrder(orderId){
