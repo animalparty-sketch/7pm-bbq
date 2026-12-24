@@ -2031,7 +2031,12 @@ async function syncOfflineQueue(){
   if(done) toast('Offline queue synced 离线队列已同步 '+done+' 条');
   return done;
 }
-window.addEventListener('online',()=>{ updateOfflineIndicator(); syncOfflineQueue(); });
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden){
+  if(document.getElementById('admin-main') && typeof refreshAdmin==='function') refreshAdmin(false,true);
+  else if(typeof draw==='function') draw(); } });
+window.addEventListener('online',()=>{ updateOfflineIndicator(); syncOfflineQueue();
+  if(typeof refreshAdmin==='function' && document.getElementById('admin-main')) refreshAdmin(false,true);
+  if(typeof draw==='function') draw(); });
 window.addEventListener('offline',updateOfflineIndicator);
 document.addEventListener('DOMContentLoaded',updateOfflineIndicator);
 setInterval(()=>{ if(navigator.onLine) syncOfflineQueue(); },30000);
@@ -5952,7 +5957,8 @@ function printViaFrame(html,widthMm){
   f.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0';
   document.body.appendChild(f);
   const cleanup=()=>{ try{f.remove();}catch(e){} };
-  setTimeout(cleanup,60000);
+  setTimeout(cleanup,15000);
+  try{ f.contentWindow.addEventListener('afterprint',()=>setTimeout(cleanup,500)); }catch(e){}
   try{
     const d=f.contentWindow.document;
     d.open();
@@ -6943,10 +6949,15 @@ let refreshAdminTimer=null;function refreshAdminDebounced(){clearTimeout(refresh
           ? 'Add-on 加菜！'+addOns.map(o=>o.table_no+'号桌 · 本桌未付 '+money(o._tableUnpaidTotal)).join('、')
           : '新订单！'+fresh.map(o=>o.order_type==='takeaway'
               ? '外带 '+(o.pickup_no||'') : o.table_no+'号桌').join('、'));
-        fresh.forEach(o=>o._flash=true);
-        if(receiptSettings().autoPrint){
-          const ok=printReceipts(fresh,receiptSettings().autoPrintCopies==='merchant'?'merchant':'both');
-          if(!ok) toast('自动打印被浏览器拦截，请点订单上的「打印小票」');
+        fresh.forEach(o=>o._flash=true); window.__freshOrders=true;
+        if(receiptSettings().autoPrint && !window.__autoPrinting){
+          window.__autoPrinting=true;
+          const toPrint=fresh.slice();
+          setTimeout(()=>{ try{
+            const ok=printReceipts(toPrint,receiptSettings().autoPrintCopies==='merchant'?'merchant':'both');
+            if(!ok) toast('自动打印被浏览器拦截，请点订单上的「打印小票」');
+          }catch(e){ toast('自动打印失败，请点订单上的「打印小票」'); }
+          finally{ window.__autoPrinting=false; } },50);
         }
       }
     }
