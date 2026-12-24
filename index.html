@@ -3224,7 +3224,7 @@ const DB = {
       if(action==='pay'){ o.paid=true; o.paid_method='cash'; }
       if(action==='start'){ o.status='cooking'; o.accepted_at=new Date().toISOString(); }
       if(action==='ready') o.status='done';
-      if(action==='deliver'){if(staffRole()==='kitchen')throw flowError();o.status='delivered';}
+      if(action==='deliver'){o.status='delivered';}
       if(action==='cancel'){
         if(paid){ o.paid=false; o.paid_method=''; }
         o.status='cancelled';
@@ -5852,7 +5852,7 @@ function customerReceiptHTML(o){
       (isPlainSplitLine(it,o.items)
         ? '<div class="rc-remark">Plain <span class="rc-zh">原味</span></div>' : '') +
       normalizeToppings(it.toppings).filter(t=>t.qty>0).map(t=>
-        '<div class="rc-remark">+ '+rcDishHTML(t)+' × '+t.qty+' · '+money(t.price)+' each</div>').join('') +
+        '<div class="rc-remark">+ '+rcDishHTML(t)+' × '+(t.qty*Math.max(1,Number(it.qty)||1))+' · '+money(t.price)+' each</div>').join('') +
       (it.remark?'<div class="rc-remark">Note <span class="rc-zh">备注</span>: '+remarkHTML(it.remark)+'</div>':'')).join('') +
     '<div class="rc-hr"></div>' +
     (o.return_items||[]).map(r=>'<div class="rc-row"><span>↩ RETURN 退货 '+esc(r.name||'')+' x'+r.qty+'</span><span>-'+money(r.amount||0)+'</span></div>').join('') +
@@ -5892,7 +5892,7 @@ function tableBillReceiptHTML(orders,copy){
         (isPlainSplitLine(it,o.items)
           ? '<div class="rc-remark">Plain <span class="rc-zh">原味</span></div>' : '') +
         normalizeToppings(it.toppings).filter(t=>t.qty>0).map(t=>
-          '<div class="rc-remark">+ '+rcDishHTML(t)+' × '+t.qty+' · '+money(t.price)+' each</div>').join('') +
+          '<div class="rc-remark">+ '+rcDishHTML(t)+' × '+(t.qty*Math.max(1,Number(it.qty)||1))+' · '+money(t.price)+' each</div>').join('') +
         (it.remark?'<div class="rc-remark">Note <span class="rc-zh">备注</span>: '+remarkHTML(it.remark)+'</div>':'')).join('') +
       '<div class="rc-row rc-meta"><span>Round total <span class="rc-zh">本轮合计</span></span>'+
       '<span>'+money(o.total)+(isPaid(o)?' · Paid 已付款':'')+'</span></div>'
@@ -6164,7 +6164,7 @@ function closingCSV(orders){
       (o.items||[]).map(it=>((it.name_en||dishEn(it)||it.name)+' '+(it.name||''))
         .trim()+' x'+it.qty+(it.remark?' ('+it.remark+')':'')+
         ((it.toppings||[]).filter(t=>t.qty>0).map(t=>
-          ' +'+(t.name_en||t.name)+' x'+t.qty).join(''))).join('; '),
+          ' +'+(t.name_en||t.name)+' x'+(t.qty*Math.max(1,Number(it.qty)||1))).join(''))).join('; '),
       (o.items||[]).map(it=>it.remark).filter(Boolean).join('; '),
       (Number(o.total||0)+(o.return_items||[]).reduce((a,r)=>a+Number(r.amount||0),0)).toFixed(2),
       ((o.return_items||[]).reduce((a,r)=>a+Number(r.amount||0),0)+
@@ -9780,7 +9780,7 @@ function bindAdminTab(){
       if(action==='pay'){ o.paid=true; o.paid_method=o.paid_method||'cash'; }
       if(action==='start') o.status='cooking';
       if(action==='ready') o.status='done';
-      if(action==='deliver'){if(staffRole()==='kitchen')throw flowError();o.status='delivered';}
+      if(action==='deliver'){o.status='delivered';}
       if(action==='cancel'){ o.status='cancelled'; o.paid=false; o.paid_method=''; }
       logOperation('takeaway_transition',{id,action});
       toast('Updated 已更新 · '+(o.pickup_no||''));
