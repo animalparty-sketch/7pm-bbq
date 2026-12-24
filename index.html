@@ -7327,7 +7327,7 @@ function orderCardHTML(o,opts){
       (o.status==='done'?'':'<button class="btn-print" data-print="'+o.id+'">Print 打印小票</button>') +
       (tw&&o.addon_count?'<button class="btn-print" data-print-addon="'+o.id+'">补打加餐小票</button>':'') +
 
-      (!tw && (o.return_items||[]).length && staffRole()==='admin' ? '<button type="button" class="ghost-btn" data-undo-return="'+o.id+'">Undo return 撤销退货</button>' : '') +
+      (!tw && (o.return_items||[]).length && staffRole()==='admin' ? '<button type="button" class="ghost-btn" style="color:#9c2b1e!important;background:#fff!important" data-undo-return="'+o.id+'">Undo return 撤销退货</button>' : '') +
       '</div>' +
     (tw
       ? (['pending','confirmed','cooking','done','delivered'].includes(o.status)
@@ -7335,7 +7335,7 @@ function orderCardHTML(o,opts){
             ((!isPaid(o)&&o.status!=='cooking')?'<button type="button" class="btn-modify" data-merchant-modify="'+o.id+
               '">Modify 修改订单</button>':'')+
             '<button type="button" class="btn-modify" data-return-items="'+o.id+'">Return 退货</button>'+
-        ((o.return_items||[]).length&&staffRole()==='admin'?'<button type="button" class="ghost-btn" data-undo-return="'+o.id+'">Undo return 撤销退货</button>':'')+
+        ((o.return_items||[]).length&&staffRole()==='admin'?'<button type="button" class="ghost-btn" style="color:#9c2b1e!important;background:#fff!important" data-undo-return="'+o.id+'">Undo return 撤销退货</button>':'')+
             ('<button class="btn-cancel" data-tw-action="cancel" data-id="'+o.id+'">'+
             (o.status==='pending'?'Reject 拒绝接单'
              :isPaid(o)?'Refund & cancel 退款取消':'Cancel order 取消订单')+
@@ -10402,12 +10402,15 @@ function twMyOrdersHTML(currentId){
     x.status!=='cancelled'&&(x.status!=='delivered'||twIsTodayMYT(x.at)||String(x.id)===String(currentId||''))&&(twIsTodayMYT(x.at)||String(x.id)===String(currentId||'')));
   if(list.length<2 && !currentId) return '';
   if(!list.length) return '';
-  return '<div class="card" style="margin:12px 0"><b>My orders 我的订单（'+list.length+'）</b>'+
-    list.map(x=>'<button type="button" class="ghost-btn" data-tw-my="'+esc(x.id)+
+  const row=x=>'<button type="button" class="ghost-btn" data-tw-my="'+esc(x.id)+
       '" style="display:flex;justify-content:space-between;width:100%;margin-top:8px'+
       (String(x.id)===String(currentId)?';outline:3px solid #178a52':'')+'">'+
       '<span style="font-size:22px;font-weight:900">'+esc(x.pickup_no||'外带单')+'</span>'+
-      '<span>'+esc(x.status||'查看状态')+'</span></button>').join('')+'</div>';
+      '<span>'+esc(x.status==='delivered'?'delivered 已交付':x.status||'查看状态')+'</span></button>';
+  const active=list.filter(x=>x.status!=='delivered'),done=list.filter(x=>x.status==='delivered');
+  return '<div class="card" style="margin:12px 0"><b>My orders 我的订单（'+list.length+'）</b>'+
+    active.map(row).join('')+
+    (done.length?'<details style="margin-top:10px"><summary style="cursor:pointer;font-weight:700">已交付 Delivered（'+done.length+'）</summary>'+done.map(row).join('')+'</details>':'')+'</div>';
 }
 function twBindMyOrders(){
   document.querySelectorAll('[data-tw-my]').forEach(b=>b.onclick=()=>{
