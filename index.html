@@ -1206,7 +1206,7 @@ table.menu-tbl td:nth-child(3){white-space:nowrap}
 .receipt .rc-copy{display:inline-block;border:2px solid #333;border-radius:4px;padding:1px 10px;font-weight:900;margin:4px 0}
 .receipt .rc-table{font-size:30px;font-weight:900;text-align:center;line-height:1.15}
 .receipt .rc-meta{font-size:12px}.receipt .rc-hr{border-top:1.5px dashed #999;margin:6px 0}
-.receipt .rc-row{display:flex;justify-content:space-between;gap:10px}
+.receipt .rc-row{display:table;width:100%}.rc-row>span{display:table-cell}.rc-row>span:last-child{text-align:right;padding-left:12px;white-space:nowrap}
 .receipt .rc-row>span:first-child{min-width:0;overflow-wrap:anywhere}
 .receipt .rc-row>span:last-child{flex:0 0 auto;text-align:right}
 .receipt .rc-item{font-size:15px;font-weight:700}.receipt .rc-remark{font-weight:900;padding-left:14px}
@@ -1234,7 +1234,7 @@ flex:0 0 auto!important;padding-left:18px!important;padding-right:18px!important
  .receipt .rc-table{font-size:34px;font-weight:900;text-align:center;line-height:1.15;margin:2px 0}
  .receipt .rc-meta{font-size:12px}
  .receipt .rc-hr{border-top:1.5px dashed #000;margin:6px 0}
- .receipt .rc-row{display:flex;justify-content:space-between;gap:8px}
+ .receipt .rc-row{display:table;width:100%}
  .receipt .rc-item{font-size:16px;font-weight:700}
  .receipt .rc-remark{font-size:15px;font-weight:900;padding-left:14px}
  .receipt .rc-total{font-size:19px;font-weight:900}
