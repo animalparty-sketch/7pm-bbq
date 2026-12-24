@@ -965,7 +965,7 @@ aspect-ratio:1/1;margin:14px 0 10px}
 box-shadow:0 0 0 999px rgba(23,19,16,.45);pointer-events:none}
 .qr-scanner-status{color:var(--mut);line-height:1.55;margin:8px 0 14px;font-size:15px}
 .qr-scanner-status b{color:var(--ink)}
-.confirm-mask{position:fixed;inset:0;z-index:120;background:rgba(23,19,16,.55);
+.confirm-mask{position:fixed;inset:0;z-index:300;background:rgba(23,19,16,.55);
 display:flex;align-items:center;justify-content:center;padding:20px}
 .confirm-box{width:min(380px,100%);background:#fffdf9;border:1px solid #e3d9c8;border-radius:18px;
 box-shadow:0 24px 60px rgba(0,0,0,.35);padding:24px 22px 20px;text-align:center}
@@ -6898,12 +6898,17 @@ let __refreshing=false,__fail=0;window.__fail=0;
 async function refreshAdmin(first,force){
   if(__refreshing&&!first)return; __refreshing=true;
   try{
+    const _slow=window.__slowCache||(window.__slowCache={at:0});
+    const _slowFresh=Date.now()-_slow.at<60000 && _slow.val;
     const [orders,menu,sessions,blocks,_cd,_rs,_tc,sessCnt] = await Promise.all([
       DB.listOrders(), DB.getMenu(),
       DB.listTableSessions().catch(()=>[]),
       DB.listDeviceBlocks().catch(()=>[]),
-      DB.getDeviceCooldown().catch(()=>30),
-      DB.getRemarkSettings(), DB.getTableCount(), merchantRpc('merchant_session_count',{}).catch(()=>({missing:true}))]);
+      _slowFresh?Promise.resolve(_slow.val[0]):DB.getDeviceCooldown().catch(()=>30),
+      _slowFresh?Promise.resolve(_slow.val[1]):DB.getRemarkSettings(),
+      _slowFresh?Promise.resolve(_slow.val[2]):DB.getTableCount(),
+      _slowFresh?Promise.resolve(_slow.val[3]):merchantRpc('merchant_session_count',{}).catch(()=>({missing:true}))]);
+    if(!_slowFresh){_slow.at=Date.now();_slow.val=[_cd,_rs,_tc,sessCnt];}
     annotateTableSessions(orders); const _sc=document.getElementById('sess-count'); if(_sc&&sessCnt&&!sessCnt.missing)_sc.textContent=' · Logins 登录 '+sessCnt.data;
     const ids = new Set(orders.map(o=>o.id));
     if(knownOrderIds && !first){
