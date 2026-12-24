@@ -2789,7 +2789,7 @@ const DB = {
         x.toppings=normalizeToppings(x.toppings); x.combo_components=comboComponents(x); });
       return sortMenuItems(m);
     }
-    if(window.__menuCache&&Date.now()-window.__menuCache.t<60000)return window.__menuCache.d;
+    if(window.__menuCache&&Date.now()-window.__menuCache.t<15000)return window.__menuCache.d;
     const {data,error} = await sb.from('menu_items').select('*')
       .order('category').order('sort_order').order('created_at').order('name_en').order('name').order('id');
     if(error) throw error;
@@ -5588,7 +5588,6 @@ async function renderOrderStatus(orderId){
   };
   await draw();
   /* 实时 + 5 秒轮询兜底 */
-  DB.subscribe(()=>{if(document.hidden)return;clearTimeout(window.__rtDraw);window.__rtDraw=setTimeout(()=>{if(!document.hidden)draw();},2000+Math.random()*2000);});
   custPoll=setInterval(()=>{if(document.hidden)return;draw()},15000);
 }
 
@@ -6913,7 +6912,7 @@ async function refreshAdmin(first,force){ if(force)window.__menuCache=null;
     annotateTableSessions(orders); const _sc=document.getElementById('sess-count'); if(_sc&&sessCnt&&!sessCnt.missing)_sc.textContent=' · Logins 登录 '+sessCnt.data;
     const ids = new Set(orders.map(o=>o.id));
     if(knownOrderIds && !first){
-      const fresh = orders.filter(o=>!knownOrderIds.has(o.id) && o.status==='pending');
+      const fresh = orders.filter(o=>(!knownOrderIds.has(o.id) && o.status==='pending') || (kitchenMode && o.order_type==='takeaway' && o.status==='cooking' && isPaid(o) && !(window.__twKitchenSeen||(window.__twKitchenSeen=new Set())).has(o.id) && (window.__twKitchenSeen.add(o.id),true)));
       if(fresh.length){
         beep();
         const addOns=fresh.filter(o=>o._isAddOn);
