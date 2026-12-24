@@ -7315,6 +7315,7 @@ function orderCardHTML(o,opts){
        .map(p=>'<div class="order-line" style="color:#c0392b"><span><s>'+esc(p.name||'')+'</s> 已删除</span><span>x'+p.qty+'→x0</span></div>').join('')) +
      '<div class="sum-row grand"><span>'+(merged?'Round total 本轮合计':'Total 合计')+
     '</span><span>'+money(o.total)+'</span></div>' +
+    (!isPaid(o)&&roundAdj(o.total)!==0?'<div class="sum-row"><span>Cash due 现金应收 (rounding '+(roundAdj(o.total)>0?'+':'')+money(roundAdj(o.total))+')</span><span>'+money(cashRound(o.total))+'</span></div>':'') +
     (!merged && !tw && o.status==='done'
       ? '<div class="pay-row no-print"><button type="button" class="pay-print-btn" data-print="'+o.id+'">Print bill 打印账单</button><button type="button" class="pay-btn'+
         (isPaid(o)?' on':'')+'" data-paid-toggle="'+(!isPaid(o))+'" data-id="'+o.id+
