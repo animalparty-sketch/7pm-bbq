@@ -6895,7 +6895,7 @@ function renderAdmin(){
   window.__lastAct=Date.now();['click','touchstart','keydown'].forEach(e=>document.addEventListener(e,()=>window.__lastAct=Date.now(),{passive:true}));adminPoll=setInterval(()=>{if(!kitchenMode&&Date.now()-window.__lastAct>(Number(localStorage.getItem('qr_merchant_idle_min')||10)*60000)){clearInterval(adminPoll);try{localStorage.removeItem('qr_admin_ok');sessionStorage.removeItem('qr_admin_ok')}catch(e){}location.reload();return}if(document.hidden)return;if(__fail>2&&Date.now()%30000>5000)return;refreshAdmin(false)},10000);
 }
 let __refreshing=false,__fail=0;window.__fail=0;
-async function refreshAdmin(first,force){ if(force)window.__menuCache=null;
+async function refreshAdmin(first,force){ if(first&&window.__lastManual&&Date.now()-window.__lastManual<3000)return; if(first)window.__lastManual=Date.now(); if(force)window.__menuCache=null;
   if(__refreshing&&!first)return; __refreshing=true;
   try{
     const _slow=window.__slowCache||(window.__slowCache={at:0});
