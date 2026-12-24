@@ -4741,6 +4741,9 @@ async function renderCustomer(){
     return;
   }
   drawTableLockBanner(); drawMenu(); drawCartBar(); syncCustomerStickyOffsets();
+  if(!window.__menuPg) window.__menuPg=DB.subscribe(onMenuRealtimeChange);
+  if(!window.__menuRt) window.__menuRt=DB.subscribeBroadcast('menu',onMenuRealtimeChange);
+  clearInterval(window.__menuPoll); window.__menuPoll=setInterval(()=>{if(document.hidden||!document.getElementById('cust-main'))return;onMenuRealtimeChange();},60000);
   refreshActiveOrderPill();
   tableLockPoll=setInterval(()=>{ if(document.hidden)return;
     if(!document.getElementById('table-lock-slot')){ clearInterval(tableLockPoll); return; }
@@ -4794,6 +4797,7 @@ function bindSteppers(root){
     setQty(parts[0],parseInt(parts[1]));
   });
 }
+async function onMenuRealtimeChange(){try{window.__menuCache=null;const f=await DB.getMenu();const ch=JSON.stringify(f.map(m=>[m.id,m.available,m.stock]))!==JSON.stringify(menuCache.map(m=>[m.id,m.available,m.stock]));menuCache=f;if(ch){const r=Object.values(cart).filter(c=>{const m=menuCache.find(x=>String(x.id)===String(c.menu_item_id));return !m||!m.available}).map(c=>c.name||'');pruneCart();if(r.length)toast('已下架并移除购物车：'+r.join('、'));}}catch(e){}if(document.getElementById('cust-main')){drawMenu();drawCartBar();}}
 function drawMenu(){
   const main = document.getElementById('cust-main');
   if(!main) return;
@@ -5614,7 +5618,9 @@ async function renderOrderStatus(orderId){
   };
   await draw();
   /* 实时 + 5 秒轮询兜底 */
-  const __onMenuChange=async()=>{try{window.__menuCache=null;const f=await DB.getMenu();const ch=JSON.stringify(f.map(m=>[m.id,m.available,m.stock]))!==JSON.stringify(menuCache.map(m=>[m.id,m.available,m.stock]));menuCache=f;if(ch){const r=Object.values(cart).filter(c=>{const m=menuCache.find(x=>String(x.id)===String(c.menu_item_id));return !m||!m.available}).map(c=>c.name||'');pruneCart();if(r.length)toast('已下架并移除购物车：'+r.join('、'));}}catch(e){}drawMenu();draw();};DB.subscribe(__onMenuChange);if(DB.subscribeBroadcast&&!window.__menuRt)window.__menuRt=DB.subscribeBroadcast('menu',__onMenuChange);DB.unsubscribe(window.__custRt);window.__custRt=DB.subscribeBroadcast('table:'+tableNo,()=>draw(),st=>setRtConnected(st==='SUBSCRIBED'));window.__custRtTable=String(tableNo);custPoll=setInterval(async()=>{if(document.hidden)return;try{const b=JSON.stringify(menuCache.map(m=>[m.id,m.available,m.stock]));menuCache=await DB.getMenu();if(JSON.stringify(menuCache.map(m=>[m.id,m.available,m.stock]))!==b){const r=Object.values(cart).filter(c=>{const m=menuCache.find(x=>String(x.id)===String(c.menu_item_id));return !m||!m.available}).map(c=>c.name||'');pruneCart();drawMenu();if(r.length)toast('已下架并移除购物车：'+r.join('、'));}}catch(e){}draw()},60000);
+  if(!window.__menuPg) window.__menuPg=DB.subscribe(onMenuRealtimeChange);
+  if(!window.__menuRt) window.__menuRt=DB.subscribeBroadcast('menu',onMenuRealtimeChange);
+  DB.unsubscribe(window.__custRt);window.__custRt=DB.subscribeBroadcast('table:'+tableNo,()=>draw(),st=>setRtConnected(st==='SUBSCRIBED'));window.__custRtTable=String(tableNo);custPoll=setInterval(async()=>{if(document.hidden)return;try{const b=JSON.stringify(menuCache.map(m=>[m.id,m.available,m.stock]));menuCache=await DB.getMenu();if(JSON.stringify(menuCache.map(m=>[m.id,m.available,m.stock]))!==b){const r=Object.values(cart).filter(c=>{const m=menuCache.find(x=>String(x.id)===String(c.menu_item_id));return !m||!m.available}).map(c=>c.name||'');pruneCart();drawMenu();if(r.length)toast('已下架并移除购物车：'+r.join('、'));}}catch(e){}draw()},60000);
 }
 
 async function renderModifyOrder(orderId){
