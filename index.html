@@ -5944,8 +5944,7 @@ function printViaFrame(html,widthMm){
     const d=f.contentWindow.document;
     d.open();
     d.write('<!doctype html><html><head><meta charset="utf-8"><style>'+
-      '@page{size:'+widthMm+'mm auto;margin:2mm}body{font-family:monospace;'+
-      'width:'+widthMm+'mm;margin:0;color:#000}</style></head><body>'+
+      '@page{size:'+widthMm+'mm auto;margin:2mm}*{box-sizing:border-box}body{font-family:monospace;width:'+(widthMm-4)+'mm;margin:0 auto;color:#000;font-size:13px;line-height:1.45}.receipt{padding:2mm 1mm 4mm;page-break-after:always;break-after:page}.receipt:last-child{page-break-after:auto;break-after:auto}.rc-center{text-align:center}.rc-shop{font-size:19px;font-weight:900;letter-spacing:1px}.rc-copy{display:inline-block;border:2px solid #000;border-radius:4px;padding:1px 10px;font-weight:900;font-size:14px;margin:4px 0}.rc-table{font-size:34px;font-weight:900;text-align:center;line-height:1.15;margin:2px 0}.rc-meta{font-size:12px}.rc-hr{border-top:1.5px dashed #000;margin:6px 0}.rc-row{display:table;width:100%}.rc-row>span{display:table-cell}.rc-row>span:last-child{text-align:right;padding-left:12px;white-space:nowrap}.rc-row>span:first-child{min-width:0;overflow-wrap:anywhere}.rc-item{font-size:16px;font-weight:700}.rc-remark{font-size:15px;font-weight:900;padding-left:14px}.rc-total{font-size:19px;font-weight:900}.rc-cut{text-align:center;font-size:12px;letter-spacing:2px;margin:2px 0}.rc-thanks{text-align:center;font-size:14px;font-weight:700;margin-top:4px}.rc-round{font-size:15px;font-weight:900;margin-top:6px}.rc-zh{font-size:.72em;font-weight:600}.rc-table .rc-zh{font-size:18px}</style></head><body>'+
       html+'</body></html>');
     d.close();
     setTimeout(()=>{ try{ f.contentWindow.focus(); f.contentWindow.print();
