@@ -6010,19 +6010,19 @@ function escposOrderLines(o,copies,reprintNo){
   const hr=()=>push('- - - - - - - - - - - - - - - -',20,false,'center');
   if(reprintNo>0) push('REPRINT 补打 #'+reprintNo,28,true,'center');
   if(copies!=='customer'){
-    push('KITCHEN · 厨房联',26,true,'center');
+    push('KITCHEN · 厨房联',30,true,'center');
     if(isTakeawayOrder(o)){ push(takeawayNo(o)||'TAKEAWAY',56,true,'center');
       push('TAKEAWAY 外带',34,true,'center');
       push(takeawayStateLabel(o)+' · '+(isPaid(o)?'PAID 已付款':'UNPAID 未付款'),24,true,'center');
       if(takeawayContactText(o)) push(takeawayContactText(o),24,true,'center');
       if(o.customer_remark) push('Note 备注: '+o.customer_remark,26,true);
-    } else push('Table '+o.table_no+' '+o.table_no+'号桌',40,true,'center');
+    } else push('Table '+o.table_no+' '+o.table_no+'号桌',46,true,'center');
     push('Order No. 单号 '+shortOrderNo(o),22,false,'center');
     push(fmtDateTime(o.created_at),22,false,'center');
     if(o._isAddOn) push('ADD-ON 加菜',28,true,'center');
     hr();
     (o.items||[]).forEach(it=>{
-      push(rcDishText(it),30,true,'left','x '+it.qty);
+      push(rcDishText(it),34,true,'left','x '+it.qty);
       if(isPlainSplitLine(it,o.items)) push('  Plain 原味',26,true);
       normalizeToppings(it.toppings).filter(t=>t.qty>0).forEach(t=>
         push('  + '+rcDishText(t),26,true,'left','x '+(t.qty*Math.max(1,Number(it.qty)||1))));
@@ -6033,17 +6033,17 @@ function escposOrderLines(o,copies,reprintNo){
     push('',24); push('',24);
   }
   if(copies!=='merchant'){
-    push(CFG.shopName,30,true,'center');
+    push(CFG.shopName,36,true,'center');
     if(st.address) push(st.address,22,false,'center');
     if(st.phone) push('Tel 电话 '+st.phone,22,false,'center');
-    push('CUSTOMER COPY · 客户联',26,true,'center');
+    push('CUSTOMER COPY · 客户联',30,true,'center');
     if(isTakeawayOrder(o)){ push(takeawayNo(o)||'TAKEAWAY',56,true,'center');
       push('TAKEAWAY 外带',34,true,'center'); }
     push((isTakeawayOrder(o)?'Takeaway 外带':'Table '+o.table_no+' '+o.table_no+'号桌'),24,false,'left','单号 '+shortOrderNo(o));
     push(fmtDateTime(o.created_at),22,false);
     hr();
     (o.items||[]).forEach(it=>{
-      push(rcDishText(it)+' x '+it.qty,26,false,'left',money(it.price*it.qty));
+      push(rcDishText(it)+' x '+it.qty,30,true,'left',money(it.price*it.qty));
       if(isPlainSplitLine(it,o.items)) push('  Plain 原味',24,true);
       normalizeToppings(it.toppings).filter(t=>t.qty>0).forEach(t=>
         push('  + '+rcDishText(t)+' x '+(t.qty*Math.max(1,Number(it.qty)||1)),24,false,'left',money(t.price)+' each'));
@@ -6051,9 +6051,9 @@ function escposOrderLines(o,copies,reprintNo){
     });
     hr();
     (o.return_items||[]).forEach(r=>push('RETURN 退货 '+(r.name||'')+' x'+r.qty,24,false,'left','-'+money(r.amount||0)));
-    push('TOTAL 合计',30,true,'left',money(o.total));
+    push('TOTAL 合计',38,true,'left',money(o.total));
     if(roundAdj(o.total)!==0){ push('Rounding 现金凑整',24,false,'left',(roundAdj(o.total)>0?'+':'')+money(roundAdj(o.total)));
-      push('CASH 现金应付',30,true,'left',money(cashRound(o.total))); }
+      push('CASH 现金应付',38,true,'left',money(cashRound(o.total))); }
     hr();
     push(isPaid(o)?'Paid 已付款':'Unpaid 未付款 · Pay at counter 柜台付款',24,false,'center');
     push('Thank you! 谢谢光临，欢迎再来！',24,true,'center');
@@ -6072,22 +6072,22 @@ function escposTableBillLines(orders,mode,reprintNo){
   const copies=mode==='merchant'?['merchant']:mode==='customer'?['customer']:['merchant','customer'];
   copies.forEach(copy=>{
     if(reprintNo>0) push('REPRINT 补打 #'+reprintNo,28,true,'center');
-    push(CFG.shopName,30,true,'center');
+    push(CFG.shopName,36,true,'center');
     push('TABLE BILL 本桌账单 · '+(copy==='merchant'?'MERCHANT 商家联':'CUSTOMER 客户联'),24,true,'center');
     push('Table '+rounds[0].table_no+' '+rounds[0].table_no+'号桌',40,true,'center');
     hr();
     rounds.forEach((o,i)=>{
       push((i===0?'Round 1 第一轮':'Add-on Round '+(i+1)+' 加菜第'+(i+1)+'轮')+' · '+shortOrderNo(o),26,true);
       (o.items||[]).forEach(it=>{
-        push(rcDishText(it)+' x '+it.qty,26,false,'left',money(it.price*it.qty));
+        push(rcDishText(it)+' x '+it.qty,30,true,'left',money(it.price*it.qty));
         if(it.remark) push('  Note 备注: '+it.remark,24,true);
       });
       push('Round total 本轮合计',22,false,'left',money(o.total)+(isPaid(o)?' Paid':'' ));
     });
     hr();
-    push('TABLE TOTAL 本桌合计',30,true,'left',money(total));
+    push('TABLE TOTAL 本桌合计',38,true,'left',money(total));
     if(roundAdj(unpaid)!==0) push('Rounding 现金凑整',24,false,'left',(roundAdj(unpaid)>0?'+':'')+money(roundAdj(unpaid)));
-    push('UNPAID 未付',30,true,'left',money(unpaid));
+    push('UNPAID 未付',38,true,'left',money(unpaid));
     push(unpaid<=0.004?'Paid 已付款':'Pay at counter 柜台付款',24,false,'center');
     push('Thank you! 谢谢光临，欢迎再来！',24,true,'center');
     push('',24); push('',24);
