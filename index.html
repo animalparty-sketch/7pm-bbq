@@ -6006,11 +6006,11 @@ function rcDishText(it){
 }
 function escposOrderLines(o,copies,reprintNo){
   const L=[]; const st=receiptSettings();
-  const push=(t,size,bold,align,right)=>L.push({t:String(t||''),size:size||24,bold:!!bold,align:align||'left',right:right||''});
+  const push=(t,size,bold,align,right,box)=>L.push({t:String(t||''),size:size||24,bold:!!bold,align:align||'left',right:right||'',box:!!box});
   const hr=()=>push('- - - - - - - - - - - - - - - -',20,false,'center');
   if(reprintNo>0) push('REPRINT 补打 #'+reprintNo,28,true,'center');
   if(copies!=='customer'){
-    push('KITCHEN · 厨房联',30,true,'center');
+    push('KITCHEN · 厨房联',28,true,'center','',true);
     if(isTakeawayOrder(o)){ push(takeawayNo(o)||'TAKEAWAY',56,true,'center');
       push('TAKEAWAY 外带',34,true,'center');
       push(takeawayStateLabel(o)+' · '+(isPaid(o)?'PAID 已付款':'UNPAID 未付款'),24,true,'center');
@@ -6036,14 +6036,14 @@ function escposOrderLines(o,copies,reprintNo){
     push(CFG.shopName,36,true,'center');
     if(st.address) push(st.address,22,false,'center');
     if(st.phone) push('Tel 电话 '+st.phone,22,false,'center');
-    push('CUSTOMER COPY · 客户联',30,true,'center');
+    push('CUSTOMER COPY · 客户联',28,true,'center','',true);
     if(isTakeawayOrder(o)){ push(takeawayNo(o)||'TAKEAWAY',56,true,'center');
       push('TAKEAWAY 外带',34,true,'center'); }
     push((isTakeawayOrder(o)?'Takeaway 外带':'Table '+o.table_no+' '+o.table_no+'号桌'),24,false,'left','单号 '+shortOrderNo(o));
     push(fmtDateTime(o.created_at),22,false);
     hr();
     (o.items||[]).forEach(it=>{
-      push(rcDishText(it)+' x '+it.qty,30,true,'left',money(it.price*it.qty));
+      push(rcDishText(it)+' x '+it.qty,28,false,'left',money(it.price*it.qty));
       if(isPlainSplitLine(it,o.items)) push('  Plain 原味',24,true);
       normalizeToppings(it.toppings).filter(t=>t.qty>0).forEach(t=>
         push('  + '+rcDishText(t)+' x '+(t.qty*Math.max(1,Number(it.qty)||1)),24,false,'left',money(t.price)+' each'));
@@ -6065,7 +6065,7 @@ function escposTableBillLines(orders,mode,reprintNo){
   const rounds=(orders||[]).filter(o=>o&&o.status!=='cancelled')
     .slice().sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
   const L=[]; if(!rounds.length) return L;
-  const push=(t,size,bold,align,right)=>L.push({t:String(t||''),size:size||24,bold:!!bold,align:align||'left',right:right||''});
+  const push=(t,size,bold,align,right,box)=>L.push({t:String(t||''),size:size||24,bold:!!bold,align:align||'left',right:right||'',box:!!box});
   const hr=()=>push('- - - - - - - - - - - - - - - -',20,false,'center');
   const total=rounds.reduce((a,o)=>a+Number(o.total||0),0);
   const unpaid=rounds.filter(o=>!isPaid(o)).reduce((a,o)=>a+Number(o.total||0),0);
@@ -6079,7 +6079,7 @@ function escposTableBillLines(orders,mode,reprintNo){
     rounds.forEach((o,i)=>{
       push((i===0?'Round 1 第一轮':'Add-on Round '+(i+1)+' 加菜第'+(i+1)+'轮')+' · '+shortOrderNo(o),26,true);
       (o.items||[]).forEach(it=>{
-        push(rcDishText(it)+' x '+it.qty,30,true,'left',money(it.price*it.qty));
+        push(rcDishText(it)+' x '+it.qty,28,false,'left',money(it.price*it.qty));
         if(it.remark) push('  Note 备注: '+it.remark,24,true);
       });
       push('Round total 本轮合计',22,false,'left',money(o.total)+(isPaid(o)?' Paid':'' ));
@@ -6112,7 +6112,7 @@ function printRawBT(lines){
       cx.font=(l.bold?'bold ':'')+l.size+'px sans-serif';
       const rw=l.right?cx.measureText(l.right).width+8:0;
       const parts=wrap(l.t,l.size,l.bold,W-24-rw);
-      parts.forEach((t,i)=>rows.push({t,size:l.size,bold:l.bold,align:l.align,
+      parts.forEach((t,i)=>rows.push({t,size:l.size,bold:l.bold,align:l.align,box:l.box,
         right:i===0?l.right:'',lh}));
     });
     cv.height=rows.reduce((a,r)=>a+r.lh,0)+16;
@@ -6121,7 +6121,7 @@ function printRawBT(lines){
     let y=8;
     rows.forEach(r=>{
       cx.font=(r.bold?'bold ':'')+r.size+'px sans-serif';
-      if(r.align==='center'){ cx.textAlign='center'; cx.fillText(r.t,W/2,y); }
+      if(r.align==='center'){ cx.textAlign='center'; if(r.box){ const tw=cx.measureText(r.t).width; cx.strokeStyle='#000'; cx.lineWidth=3; cx.strokeRect(W/2-tw/2-14,y-4,tw+28,r.size+14); } cx.fillText(r.t,W/2,y+2); }
       else { cx.textAlign='left'; cx.fillText(r.t,4,y); }
       if(r.right){ cx.textAlign='right'; cx.fillText(r.right,W-4,y); }
       y+=r.lh;
