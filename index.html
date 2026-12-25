@@ -6096,7 +6096,7 @@ function escposTableBillLines(orders,mode,reprintNo){
 }
 function printRawBT(lines){
   try{
-    const W=receiptSettings().width===80?576:384;
+    const W=384; /* RawBT shop printer is 58mm/384dots; saved 80mm width clipped the left edge */
     const cv=document.createElement('canvas'); cv.width=W;
     const cx=cv.getContext('2d');
     const wrap=(text,size,bold,maxW)=>{
@@ -6111,7 +6111,7 @@ function printRawBT(lines){
       if(!l.t&&!l.right){ rows.push({t:'',size:l.size,bold:l.bold,align:l.align,lh}); return; }
       cx.font=(l.bold?'bold ':'')+l.size+'px sans-serif';
       const rw=l.right?cx.measureText(l.right).width+8:0;
-      const parts=wrap(l.t,l.size,l.bold,W-8-rw);
+      const parts=wrap(l.t,l.size,l.bold,W-24-rw);
       parts.forEach((t,i)=>rows.push({t,size:l.size,bold:l.bold,align:l.align,
         right:i===0?l.right:'',lh}));
     });
