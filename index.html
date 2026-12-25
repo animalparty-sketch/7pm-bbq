@@ -274,7 +274,12 @@ box-shadow:0 0 0 6px rgba(217,58,34,.12)}
 box-shadow:var(--shadow);padding:19px;margin-bottom:14px}
 .order-line{display:flex;justify-content:space-between;gap:12px;padding:7px 0;font-size:15.5px;
 font-variant-numeric:tabular-nums}
-.order-line .r{color:var(--warn);font-size:13.5px;font-weight:700}
+.order-line .r{color:var(--warn);font-size:13.5px;font-weight:700;overflow-wrap:anywhere;word-break:break-word}
+.order-line>span:first-child{min-width:0;flex:1;overflow-wrap:anywhere}
+.order-line>span:last-child{flex:none;white-space:nowrap}
+.sum-row>span:first-child{min-width:0;overflow-wrap:anywhere}
+.sum-row>span:last-child{flex:none;white-space:nowrap;padding-left:12px}
+.oc-time{overflow-wrap:anywhere}
 .toast{pointer-events:none;position:fixed;left:50%;top:calc(var(--toast-top,96px) + env(safe-area-inset-top));transform:translate(-50%,-10px);opacity:0;z-index:90;
 background:#2b2118;color:#fff8ec;padding:13px 22px;border-radius:18px;font-weight:800;font-size:15px;line-height:1.45;
 transition:transform .32s cubic-bezier(.3,1.2,.4,1),opacity .25s;box-shadow:0 14px 32px rgba(0,0,0,.32);
@@ -7362,13 +7367,14 @@ function drawAdmin(){
   requestAnimationFrame(()=>syncAdminHeaderH());
   const pending = adminOrders.filter(o=>o.status==='pending').length;
   const lowN = adminMenu.filter(m=>{const st=stockOf(m);return st!==null&&st<=lowStockThreshold();}).length;
-  const kdsActive = adminOrders.filter(o=>['pending','cooking','served'].includes(o.status)).length;
+  const kdsActive = adminOrders.filter(o=>['pending','cooking','served'].includes(o.status)&&(!isTakeawayOrder(o)||(o.status==='cooking'&&isPaid(o)))).length;
+  const twReady=adminOrders.filter(o=>isTakeawayOrder(o)&&o.status==='done').length;
   const unpaidDone = adminOrders.filter(o=>o.status==='done'&&!isPaid(o)).length;
   const dinePending=adminOrders.filter(o=>!isTakeawayOrder(o)&&o.status==='pending').length;
   const twPending=adminOrders.filter(o=>isTakeawayOrder(o)&&(o.status==='pending'||(o.status==='confirmed'&&!isPaid(o)))).length;
   const badge=n=>n?' <span style="background:#E5484D;color:#fff;border-radius:99px;padding:1px 8px;font-weight:900">'+n+'</span>':'';
-  const tabs = [['overview','总览 Overview'+badge(dinePending+twPending)],['dinein','堂食 Dine-in'+badge(dinePending)],
-['takeaway','🥡 外带 Takeaway'+badge(twPending)],
+  const tabs = [['overview','总览 Overview'+badge(dinePending+twPending+twReady)],['dinein','堂食 Dine-in'+badge(dinePending)],
+['takeaway','🥡 外带 Takeaway'+badge(twPending+twReady)],
 ['kitchen','Kitchen 后厨'+(kdsActive?' (To cook 待做 '+kdsActive+')':'')],
 ['menu','Menu 菜单管理'],['inventory','Inventory 库存'+(lowN?' (Low 低库存 '+lowN+')':'')],
 ['closing','Closing 结账'],['qr','QR 桌号二维码'],['settings','Settings 设置']];
@@ -7829,13 +7835,13 @@ function adminTableOverviewHTML(open){
       '</div></button>';
   }).join('');
   const twOpen=adminOrders.filter(o=>isTakeawayOrder(o)&&isOpenTableOrder(o));
-  const cnt={all:open.length+twOpen.length,takeaway:twOpen.length,
+  const cnt={all:open.length,takeaway:twOpen.length,
     pending:open.filter(o=>o.status==='pending').length,
     cooking:open.filter(o=>['cooking','served'].includes(o.status)).length,
     unpaid:open.filter(o=>o.status==='done'&&!isPaid(o)).length};
-  const filters=[['all','All 全部'],['takeaway','🥡 Takeaway 外带'],
+  const filters=[['all','All dine-in 堂食全部'],['takeaway','🥡 Takeaway 外带'],
     ['pending','Dine-in pending 堂食待接单'],
-    ['cooking','Cooking 制作中'],['unpaid','Done unpaid 完成未付']];
+    ['cooking','Dine-in cooking 堂食制作中'],['unpaid','Dine-in done unpaid 堂食完成未付']];
   const tablesPart='<div class="table-overview"><div class="table-tiles">'+tiles+'</div></div>';
   return '<div class="merchant-order-dock no-print" data-order-dock>'+tablesPart+
     '<div class="order-filters" role="group" aria-label="Filter 筛选">'+
@@ -7852,6 +7858,7 @@ function unitMatchesFilter(unit){
   if(adminTableFilter &&
      !rounds.some(o=>String(o.table_no)===String(adminTableFilter)))
     return false;
+  if(adminOrderFilter==='takeaway') return false;
   if(adminOrderFilter==='pending') return rounds.some(o=>o.status==='pending');
   if(adminOrderFilter==='cooking')
     return rounds.some(o=>['cooking','served'].includes(o.status));
@@ -8203,9 +8210,7 @@ function adminOrdersHTML(mode){
   const twOpen = openAll.filter(isTakeawayOrder);
   const open = openAll.filter(o=>!isTakeawayOrder(o));
   const modeOpen=mode==='takeaway'?twOpen:open;
-  const activeCount=modeOpen.filter(o=>mode==='takeaway'
-    ? ['pending','confirmed','cooking','served','done'].includes(o.status)
-    : ['pending','cooking','served'].includes(o.status)).length;
+  const activeCount=modeOpen.length;
   const unpaidDoneCount=modeOpen.filter(o=>
     o.status==='done'&&!isPaid(o)).length;
   const units=[], unitBySession=new Map(), displayed=new Set();
@@ -9543,7 +9548,10 @@ function bindAdminTab(){
   main.querySelectorAll('[data-board-mode]').forEach(b=>b.onclick=()=>{
     LS.set('qr_board_mode',b.dataset.boardMode); drawAdmin(); });
   main.querySelectorAll('[data-order-filter]').forEach(b=>b.onclick=()=>{
-    adminOrderFilter=b.dataset.orderFilter; adminTableFilter=null; drawAdmin(); });
+    adminOrderFilter=b.dataset.orderFilter; adminTableFilter=null;
+    if(adminOrderFilter==='takeaway') adminTab='takeaway';
+    else if(adminTab==='overview'||adminTab==='takeaway') adminTab='dinein';
+    drawAdmin(); });
   main.querySelectorAll('[data-clear-table-filter]').forEach(b=>b.onclick=()=>{
     adminTableFilter=null; drawAdmin(); });
   main.querySelectorAll('[data-finished-filter]').forEach(b=>b.onclick=()=>{
