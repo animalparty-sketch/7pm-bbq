@@ -11249,6 +11249,13 @@ function openManualTakeaway(){
       const remark='[手动单 Manual] '+(document.getElementById('mtw-remark').value||'').trim();
       let order;
       if(!LIVE){ order=twDemoPlace(items,'','',new Date(),remark,{id:twUuid(),token:twToken()}); }
+      else if(merchantToken()){
+        const rpc=await merchantRpc('merchant_create_manual_order',{
+          p_order_type:'takeaway',p_table_no:null,p_items:items,
+          p_remark:remark,p_order_id:twUuid()});
+        if(rpc.missing) throw rpcMissingError('merchant_create_manual_order');
+        order=rpc.data;
+      }
       else{
         const {data,error}=await sb.rpc('place_takeaway_order',{
           p_items:items,p_customer_name:null,p_customer_phone:null,
@@ -11327,7 +11334,16 @@ function openManualDineIn(){
       const order={id:uid(),table_no:manualDineTable,customer_name:'',phone:'',
         total,status:'pending',paid:false,paid_method:'',
         created_at:new Date().toISOString(),items,device_hash:'manual-'+twUuid()};
-      const saved=await DB.createOrder(order);
+      let saved;
+      if(LIVE && merchantToken()){
+        const rpc=await merchantRpc('merchant_create_manual_order',{
+          p_order_type:'dinein',p_table_no:String(manualDineTable),
+          p_items:items,p_remark:remark,p_order_id:order.id});
+        if(rpc.missing) throw rpcMissingError('merchant_create_manual_order');
+        saved=rpc.data;
+      }else{
+        saved=await DB.createOrder(order);
+      }
       closeActiveModalIf('manual-dine-modal');
       toast('堂食单已开 Table '+manualDineTable+' · '+money(saved.total||total));
       adminTab='dinein';
