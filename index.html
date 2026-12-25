@@ -7327,6 +7327,7 @@ function drawAdmin(){
     '</span>' + visibleTabs.map(t=>
     '<button class="cat'+(adminTab===t[0]?' on':'')+'" data-tab="'+t[0]+'">'+t[1]+'</button>').join('') +
     '<button class="cat" id="admin-manual-tw" style="background:#1d7a3a;color:#fff;font-weight:900">＋手动外卖单</button>' +
+    '<button class="cat" id="admin-manual-dine" style="background:#b3541e;color:#fff;font-weight:900">＋手动堂食单</button>' +
     '<button class="cat" id="admin-refresh">刷新</button>' +
     '<button class="cat" id="admin-lock">锁定</button></div>';
   if(offlineQueue().length || !navigator.onLine)
@@ -11269,6 +11270,79 @@ function openManualTakeaway(){
 }
 document.addEventListener('click',e=>{
   if(e.target&&e.target.id==='admin-manual-tw') openManualTakeaway();
+});
+
+/* ---- manual dine-in order 手动开堂食单 ---- */
+let manualDineCart={}, manualDineTable=1, manualDineBusy=false;
+function openManualDineIn(){
+  manualDineCart={};
+  const mask=document.createElement('div'); mask.className='confirm-mask'; mask.id='manual-dine-modal';
+  mask.innerHTML='<div class="confirm-box" style="max-width:640px;width:96vw;max-height:92vh;display:flex;flex-direction:column">'
+    +'<h3 style="margin:0 0 8px">🍽 手动开堂食单 Manual dine-in</h3>'
+    +'<div id="mdine-tables" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px"></div>'
+    +'<input id="mdine-search" placeholder="搜菜名 Search…" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'
+    +'<div id="mdine-list" style="overflow:auto;flex:1;margin:10px 0;min-height:180px"></div>'
+    +'<input id="mdine-remark" placeholder="备注 Remark（可选）" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'
+    +'<div style="display:flex;gap:10px;margin-top:12px;align-items:center">'
+    +'<b id="mdine-total" style="flex:1;font-size:20px">RM0.00</b>'
+    +'<button class="ghost-btn" id="mdine-cancel">取消 Cancel</button>'
+    +'<button class="primary-btn" id="mdine-submit" style="padding:12px 22px;font-size:17px">开单 Create</button></div></div>';
+  if(!openModal(mask,{priority:2})) return;
+  const drawTables=()=>{
+    const n=(typeof tableCount!=='undefined'&&tableCount)||14;
+    document.getElementById('mdine-tables').innerHTML=Array.from({length:n},(_,i)=>i+1).map(t=>
+      '<button class="mini-btn" data-mdine-table="'+t+'" style="min-width:46px;height:40px;font-size:16px;'
+      +(manualDineTable===t?'background:#1d1712;color:#fff;font-weight:900':'')+'">'+t+'桌</button>').join('');
+    mask.querySelectorAll('[data-mdine-table]').forEach(b=>b.onclick=()=>{manualDineTable=Number(b.dataset.mdineTable);drawTables();});
+  };
+  const draw=()=>{
+    const q=(document.getElementById('mdine-search').value||'').trim().toLowerCase();
+    const list=(adminMenu||[]).filter(m=>m.available!==false&&(!q||String(m.name||'').toLowerCase().includes(q)||String(m.name_en||'').toLowerCase().includes(q)));
+    document.getElementById('mdine-list').innerHTML=list.map(m=>{
+      const cnt=manualDineCart[m.id]||0;
+      return '<div style="display:flex;align-items:center;gap:8px;padding:7px 2px;border-bottom:1px solid #eee">'
+      +'<div style="flex:1"><b>'+esc(m.name)+'</b> <span style="color:#888">'+esc(m.name_en||'')+'</span><br>'+money(m.price)+'</div>'
+      +'<button class="mini-btn" data-mdine-dec="'+m.id+'" style="width:38px;height:38px;font-size:20px">−</button>'
+      +'<b style="min-width:26px;text-align:center;font-size:18px">'+cnt+'</b>'
+      +'<button class="mini-btn" data-mdine-inc="'+m.id+'" style="width:38px;height:38px;font-size:20px">＋</button></div>';
+    }).join('')||'<p style="color:#888">No items 无菜品</p>';
+    let total=0; Object.keys(manualDineCart).forEach(id=>{const m=(adminMenu||[]).find(x=>String(x.id)===String(id)); if(m)total+=m.price*manualDineCart[id];});
+    document.getElementById('mdine-total').textContent=money(total);
+    mask.querySelectorAll('[data-mdine-inc]').forEach(b=>b.onclick=()=>{manualDineCart[b.dataset.mdineInc]=(manualDineCart[b.dataset.mdineInc]||0)+1;draw();});
+    mask.querySelectorAll('[data-mdine-dec]').forEach(b=>b.onclick=()=>{const id=b.dataset.mdineDec; manualDineCart[id]=Math.max(0,(manualDineCart[id]||0)-1); if(!manualDineCart[id])delete manualDineCart[id]; draw();});
+  };
+  drawTables();
+  document.getElementById('mdine-search').oninput=draw; draw();
+  document.getElementById('mdine-cancel').onclick=()=>closeActiveModalIf('manual-dine-modal');
+  document.getElementById('mdine-submit').onclick=async()=>{
+    if(manualDineBusy) return;
+    const remark='[手动单 Manual] '+(document.getElementById('mdine-remark').value||'').trim();
+    const items=Object.keys(manualDineCart).map((id,i)=>{const m=(adminMenu||[]).find(x=>String(x.id)===String(id));
+      return m?{menu_item_id:m.id,name:m.name,name_en:m.name_en||'',price:m.price,qty:manualDineCart[id],remark:i===0?remark:'',toppings:[]}:null;}).filter(Boolean);
+    if(!items.length){ toast('先选菜 Pick items first'); return; }
+    manualDineBusy=true;
+    const btn=document.getElementById('mdine-submit'); btn.disabled=true; btn.textContent='开单中…';
+    try{
+      const total=Math.round(items.reduce((sum,it)=>sum+it.price*it.qty,0)*100)/100;
+      const order={id:uid(),table_no:manualDineTable,customer_name:'',phone:'',
+        total,status:'pending',paid:false,paid_method:'',
+        created_at:new Date().toISOString(),items,device_hash:'manual-'+twUuid()};
+      const saved=await DB.createOrder(order);
+      closeActiveModalIf('manual-dine-modal');
+      toast('堂食单已开 Table '+manualDineTable+' · '+money(saved.total||total));
+      adminTab='dinein';
+      try{ adminOrders=await DB.listOrders(); }catch(e){}
+      drawAdmin();
+      printReceipts(Object.assign({},saved,{table_no:manualDineTable,items:saved.items&&saved.items.length?saved.items:items}));
+    }catch(e){
+      const msg=String(e.message||e);
+      toast(msg.includes('TABLE_IN_USE')?'这桌使用中，手动单被服务器挡了 Table in use':('开单失败 Failed: '+msg));
+      btn.disabled=false; btn.textContent='开单 Create';
+    } finally{ manualDineBusy=false; }
+  };
+}
+document.addEventListener('click',e=>{
+  if(e.target&&e.target.id==='admin-manual-dine') openManualDineIn();
 });
 </script>
 </body>
