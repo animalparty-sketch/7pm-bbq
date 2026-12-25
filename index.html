@@ -7326,6 +7326,7 @@ function drawAdmin(){
       ({admin:'Admin 管理员',cashier:'Cashier 收银',kitchen:'Kitchen 后厨'}[staffRole()]||staffRole())+
     '</span>' + visibleTabs.map(t=>
     '<button class="cat'+(adminTab===t[0]?' on':'')+'" data-tab="'+t[0]+'">'+t[1]+'</button>').join('') +
+    '<button class="cat" id="admin-manual-tw" style="background:#1d7a3a;color:#fff;font-weight:900">＋手动外卖单</button>' +
     '<button class="cat" id="admin-refresh">刷新</button>' +
     '<button class="cat" id="admin-lock">锁定</button></div>';
   if(offlineQueue().length || !navigator.onLine)
@@ -11202,6 +11203,73 @@ boot();
     });
   }
 })();
+
+/* ---- manual takeaway order 手动开外卖单 (walk-in/phone, merchant only) ---- */
+let manualTwCart={}, manualTwBusy=false;
+function openManualTakeaway(){
+  manualTwCart={};
+  const mask=document.createElement('div'); mask.className='confirm-mask'; mask.id='manual-tw-modal';
+  mask.innerHTML='<div class="confirm-box" style="max-width:640px;width:96vw;max-height:92vh;display:flex;flex-direction:column">'
+    +'<h3 style="margin:0 0 8px">🥡 手动开外卖单 Manual takeaway</h3>'
+    +'<input id="mtw-search" placeholder="搜菜名 Search…" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'
+    +'<div id="mtw-list" style="overflow:auto;flex:1;margin:10px 0;min-height:200px"></div>'
+    +'<input id="mtw-remark" placeholder="备注 Remark（可选）" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'
+    +'<div style="display:flex;gap:10px;margin-top:12px;align-items:center">'
+    +'<b id="mtw-total" style="flex:1;font-size:20px">RM0.00</b>'
+    +'<button class="ghost-btn" id="mtw-cancel">取消 Cancel</button>'
+    +'<button class="primary-btn" id="mtw-submit" style="padding:12px 22px;font-size:17px">开单 Create</button></div></div>';
+  if(!openModal(mask,{priority:2})) return;
+  const draw=()=>{
+    const q=(document.getElementById('mtw-search').value||'').trim().toLowerCase();
+    const list=(adminMenu||[]).filter(m=>m.available!==false&&(!q||String(m.name||'').toLowerCase().includes(q)||String(m.name_en||'').toLowerCase().includes(q)));
+    document.getElementById('mtw-list').innerHTML=list.map(m=>{
+      const n=manualTwCart[m.id]||0;
+      return '<div style="display:flex;align-items:center;gap:8px;padding:7px 2px;border-bottom:1px solid #eee">'
+      +'<div style="flex:1"><b>'+esc(m.name)+'</b> <span style="color:#888">'+esc(m.name_en||'')+'</span><br>'+money(m.price)+'</div>'
+      +'<button class="mini-btn" data-mtw-dec="'+m.id+'" style="width:38px;height:38px;font-size:20px">−</button>'
+      +'<b style="min-width:26px;text-align:center;font-size:18px">'+n+'</b>'
+      +'<button class="mini-btn" data-mtw-inc="'+m.id+'" style="width:38px;height:38px;font-size:20px">＋</button></div>';
+    }).join('')||'<p style="color:#888">No items 无菜品</p>';
+    let total=0; Object.keys(manualTwCart).forEach(id=>{const m=(adminMenu||[]).find(x=>String(x.id)===String(id)); if(m)total+=m.price*manualTwCart[id];});
+    document.getElementById('mtw-total').textContent=money(total);
+    mask.querySelectorAll('[data-mtw-inc]').forEach(b=>b.onclick=()=>{manualTwCart[b.dataset.mtwInc]=(manualTwCart[b.dataset.mtwInc]||0)+1;draw();});
+    mask.querySelectorAll('[data-mtw-dec]').forEach(b=>b.onclick=()=>{const id=b.dataset.mtwDec; manualTwCart[id]=Math.max(0,(manualTwCart[id]||0)-1); if(!manualTwCart[id])delete manualTwCart[id]; draw();});
+  };
+  document.getElementById('mtw-search').oninput=draw; draw();
+  document.getElementById('mtw-cancel').onclick=()=>closeActiveModalIf('manual-tw-modal');
+  document.getElementById('mtw-submit').onclick=async()=>{
+    if(manualTwBusy) return;
+    const items=Object.keys(manualTwCart).map(id=>{const m=(adminMenu||[]).find(x=>String(x.id)===String(id));
+      return m?{menu_item_id:m.id,name:m.name,name_en:m.name_en||'',price:m.price,qty:manualTwCart[id],remark:'',toppings:[]}:null;}).filter(Boolean);
+    if(!items.length){ toast('先选菜 Pick items first'); return; }
+    manualTwBusy=true;
+    const btn=document.getElementById('mtw-submit'); btn.disabled=true; btn.textContent='开单中…';
+    try{
+      const remark='[手动单 Manual] '+(document.getElementById('mtw-remark').value||'').trim();
+      let order;
+      if(!LIVE){ order=twDemoPlace(items,'','',new Date(),remark,{id:twUuid(),token:twToken()}); }
+      else{
+        const {data,error}=await sb.rpc('place_takeaway_order',{
+          p_items:items,p_customer_name:null,p_customer_phone:null,
+          p_pickup_time:null,p_remark:remark,
+          p_order_id:twUuid(),p_status_token:twToken(),
+          p_device_hash:'manual-'+twUuid()});
+        if(error) throw error; order=data;
+      }
+      closeActiveModalIf('manual-tw-modal');
+      toast('外卖单已开 Takeaway '+(takeawayNo(order)||'')+' · '+money(order.total));
+      adminTab='takeaway';
+      try{ adminOrders=await DB.listOrders(); }catch(e){}
+      drawAdmin();
+      const full=Object.assign({},order,{items:order.items&&order.items.length?order.items:items});
+      printReceipts(full);
+    }catch(e){ toast('开单失败 Failed: '+(e.message||e)); btn.disabled=false; btn.textContent='开单 Create'; }
+    finally{ manualTwBusy=false; }
+  };
+}
+document.addEventListener('click',e=>{
+  if(e.target&&e.target.id==='admin-manual-tw') openManualTakeaway();
+});
 </script>
 </body>
 </html>
