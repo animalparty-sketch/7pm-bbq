@@ -6080,6 +6080,7 @@ function escposTableBillLines(orders,mode,reprintNo){
       push((i===0?'Round 1 第一轮':'Add-on Round '+(i+1)+' 加菜第'+(i+1)+'轮')+' · '+shortOrderNo(o),26,true);
       (o.items||[]).forEach(it=>{
         push(rcDishText(it)+' x '+it.qty,28,false,'left',money(it.price*it.qty));
+        normalizeToppings(it.toppings).filter(t=>t.qty>0).forEach(t=>push('  + '+rcDishText(t)+' x '+(t.qty*Math.max(1,Number(it.qty)||1)),24,false));
         if(it.remark) push('  Note 备注: '+it.remark,24,true);
       });
       push('Round total 本轮合计',22,false,'left',money(o.total)+(isPaid(o)?' Paid':'' ));
@@ -6088,6 +6089,7 @@ function escposTableBillLines(orders,mode,reprintNo){
     push('TABLE TOTAL 本桌合计',38,true,'left',money(total));
     if(roundAdj(unpaid)!==0) push('Rounding 现金凑整',24,false,'left',(roundAdj(unpaid)>0?'+':'')+money(roundAdj(unpaid)));
     push('UNPAID 未付',38,true,'left',money(unpaid));
+    if(unpaid>0.004) push('CASH 现金应付',38,true,'left',money(cashRound(unpaid)));
     push(unpaid<=0.004?'Paid 已付款':'Pay at counter 柜台付款',24,false,'center');
     push('Thank you! 谢谢光临，欢迎再来！',24,true,'center');
     push('',24); push('',24);
@@ -7326,8 +7328,8 @@ function drawAdmin(){
       ({admin:'Admin 管理员',cashier:'Cashier 收银',kitchen:'Kitchen 后厨'}[staffRole()]||staffRole())+
     '</span>' + visibleTabs.map(t=>
     '<button class="cat'+(adminTab===t[0]?' on':'')+'" data-tab="'+t[0]+'">'+t[1]+'</button>').join('') +
-    '<button class="cat" id="admin-manual-tw" style="background:#1d7a3a;color:#fff;font-weight:900">＋手动外卖单</button>' +
-    '<button class="cat" id="admin-manual-dine" style="background:#b3541e;color:#fff;font-weight:900">＋手动堂食单</button>' +
+    (['admin','cashier'].includes(staffRole())?'<button class="cat" id="admin-manual-tw" style="background:#1d7a3a;color:#fff;font-weight:900">＋手动外卖单</button>':'') +
+    (['admin','cashier'].includes(staffRole())?'<button class="cat" id="admin-manual-dine" style="background:#b3541e;color:#fff;font-weight:900">＋手动堂食单</button>':'') +
     '<button class="cat" id="admin-refresh">刷新</button>' +
     '<button class="cat" id="admin-lock">锁定</button></div>';
   if(offlineQueue().length || !navigator.onLine)
@@ -11206,9 +11208,9 @@ boot();
 })();
 
 /* ---- manual takeaway order 手动开外卖单 (walk-in/phone, merchant only) ---- */
-let manualTwCart={}, manualTwBusy=false;
+let manualTwCart={}, manualTwBusy=false, manualTwOrderId=null;
 function openManualTakeaway(){
-  manualTwCart={};
+  manualTwCart={}; manualTwOrderId=twUuid();
   const mask=document.createElement('div'); mask.className='confirm-mask'; mask.id='manual-tw-modal';
   mask.innerHTML='<div class="confirm-box" style="max-width:640px;width:96vw;max-height:92vh;display:flex;flex-direction:column">'
     +'<h3 style="margin:0 0 8px">🥡 手动开外卖单 Manual takeaway</h3>'
@@ -11222,14 +11224,14 @@ function openManualTakeaway(){
   if(!openModal(mask,{priority:2})) return;
   const draw=()=>{
     const q=(document.getElementById('mtw-search').value||'').trim().toLowerCase();
-    const list=(adminMenu||[]).filter(m=>m.available!==false&&(!q||String(m.name||'').toLowerCase().includes(q)||String(m.name_en||'').toLowerCase().includes(q)));
+    const list=(adminMenu||[]).filter(m=>m.available!==false&&effectiveStock(m,adminMenu)!==0&&(!q||String(m.name||'').toLowerCase().includes(q)||String(m.name_en||'').toLowerCase().includes(q)));
     document.getElementById('mtw-list').innerHTML=list.map(m=>{
       const n=manualTwCart[m.id]||0;
       return '<div style="display:flex;align-items:center;gap:8px;padding:7px 2px;border-bottom:1px solid #eee">'
       +'<div style="flex:1"><b>'+esc(m.name)+'</b> <span style="color:#888">'+esc(m.name_en||'')+'</span><br>'+money(m.price)+'</div>'
-      +'<button class="mini-btn" data-mtw-dec="'+m.id+'" style="width:38px;height:38px;font-size:20px">−</button>'
+      +'<button class="mini-btn" data-mtw-dec=\"'+esc(m.id)+'\" style="width:38px;height:38px;font-size:20px">−</button>'
       +'<b style="min-width:26px;text-align:center;font-size:18px">'+n+'</b>'
-      +'<button class="mini-btn" data-mtw-inc="'+m.id+'" style="width:38px;height:38px;font-size:20px">＋</button></div>';
+      +'<button class="mini-btn" data-mtw-inc=\"'+esc(m.id)+'\" style="width:38px;height:38px;font-size:20px">＋</button></div>';
     }).join('')||'<p style="color:#888">No items 无菜品</p>';
     let total=0; Object.keys(manualTwCart).forEach(id=>{const m=(adminMenu||[]).find(x=>String(x.id)===String(id)); if(m)total+=m.price*manualTwCart[id];});
     document.getElementById('mtw-total').textContent=money(total);
@@ -11252,7 +11254,7 @@ function openManualTakeaway(){
       else if(merchantToken()){
         const rpc=await merchantRpc('merchant_create_manual_order',{
           p_order_type:'takeaway',p_table_no:null,p_items:items,
-          p_remark:remark,p_order_id:twUuid()});
+          p_remark:remark,p_order_id:manualTwOrderId});
         if(rpc.missing) throw rpcMissingError('merchant_create_manual_order');
         order=rpc.data;
       }
@@ -11267,9 +11269,10 @@ function openManualTakeaway(){
       closeActiveModalIf('manual-tw-modal');
       toast('外卖单已开 Takeaway '+(takeawayNo(order)||'')+' · '+money(order.total));
       adminTab='takeaway';
-      try{ adminOrders=await DB.listOrders(); }catch(e){}
+      try{ adminOrders=await DB.listOrders(); annotateTableSessions(adminOrders); }catch(e){}
       drawAdmin();
       const full=Object.assign({},order,{items:order.items&&order.items.length?order.items:items});
+      try{ if(knownOrderIds&&order.id)knownOrderIds.add(order.id); }catch(e){}
       printReceipts(full);
     }catch(e){ toast('开单失败 Failed: '+(e.message||e)); btn.disabled=false; btn.textContent='开单 Create'; }
     finally{ manualTwBusy=false; }
@@ -11280,9 +11283,9 @@ document.addEventListener('click',e=>{
 });
 
 /* ---- manual dine-in order 手动开堂食单 ---- */
-let manualDineCart={}, manualDineTable=1, manualDineBusy=false;
+let manualDineCart={}, manualDineTable=1, manualDineBusy=false, manualDineOrderId=null;
 function openManualDineIn(){
-  manualDineCart={};
+  manualDineCart={}; manualDineTable=1; manualDineOrderId=uid();
   const mask=document.createElement('div'); mask.className='confirm-mask'; mask.id='manual-dine-modal';
   mask.innerHTML='<div class="confirm-box" style="max-width:640px;width:96vw;max-height:92vh;display:flex;flex-direction:column">'
     +'<h3 style="margin:0 0 8px">🍽 手动开堂食单 Manual dine-in</h3>'
@@ -11304,14 +11307,14 @@ function openManualDineIn(){
   };
   const draw=()=>{
     const q=(document.getElementById('mdine-search').value||'').trim().toLowerCase();
-    const list=(adminMenu||[]).filter(m=>m.available!==false&&(!q||String(m.name||'').toLowerCase().includes(q)||String(m.name_en||'').toLowerCase().includes(q)));
+    const list=(adminMenu||[]).filter(m=>m.available!==false&&effectiveStock(m,adminMenu)!==0&&(!q||String(m.name||'').toLowerCase().includes(q)||String(m.name_en||'').toLowerCase().includes(q)));
     document.getElementById('mdine-list').innerHTML=list.map(m=>{
       const cnt=manualDineCart[m.id]||0;
       return '<div style="display:flex;align-items:center;gap:8px;padding:7px 2px;border-bottom:1px solid #eee">'
       +'<div style="flex:1"><b>'+esc(m.name)+'</b> <span style="color:#888">'+esc(m.name_en||'')+'</span><br>'+money(m.price)+'</div>'
-      +'<button class="mini-btn" data-mdine-dec="'+m.id+'" style="width:38px;height:38px;font-size:20px">−</button>'
+      +'<button class="mini-btn" data-mdine-dec=\"'+esc(m.id)+'\" style="width:38px;height:38px;font-size:20px">−</button>'
       +'<b style="min-width:26px;text-align:center;font-size:18px">'+cnt+'</b>'
-      +'<button class="mini-btn" data-mdine-inc="'+m.id+'" style="width:38px;height:38px;font-size:20px">＋</button></div>';
+      +'<button class="mini-btn" data-mdine-inc=\"'+esc(m.id)+'\" style="width:38px;height:38px;font-size:20px">＋</button></div>';
     }).join('')||'<p style="color:#888">No items 无菜品</p>';
     let total=0; Object.keys(manualDineCart).forEach(id=>{const m=(adminMenu||[]).find(x=>String(x.id)===String(id)); if(m)total+=m.price*manualDineCart[id];});
     document.getElementById('mdine-total').textContent=money(total);
@@ -11331,7 +11334,7 @@ function openManualDineIn(){
     const btn=document.getElementById('mdine-submit'); btn.disabled=true; btn.textContent='开单中…';
     try{
       const total=Math.round(items.reduce((sum,it)=>sum+it.price*it.qty,0)*100)/100;
-      const order={id:uid(),table_no:manualDineTable,customer_name:'',phone:'',
+      const order={id:manualDineOrderId,table_no:manualDineTable,customer_name:'',phone:'',
         total,status:'pending',paid:false,paid_method:'',
         created_at:new Date().toISOString(),items,device_hash:'manual-'+twUuid()};
       let saved;
@@ -11347,8 +11350,9 @@ function openManualDineIn(){
       closeActiveModalIf('manual-dine-modal');
       toast('堂食单已开 Table '+manualDineTable+' · '+money(saved.total||total));
       adminTab='dinein';
-      try{ adminOrders=await DB.listOrders(); }catch(e){}
+      try{ adminOrders=await DB.listOrders(); annotateTableSessions(adminOrders); }catch(e){}
       drawAdmin();
+      try{ if(knownOrderIds&&saved.id)knownOrderIds.add(saved.id); }catch(e){}
       printReceipts(Object.assign({},saved,{table_no:manualDineTable,items:saved.items&&saved.items.length?saved.items:items}));
     }catch(e){
       const msg=String(e.message||e);
