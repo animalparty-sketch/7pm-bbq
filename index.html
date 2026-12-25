@@ -5787,7 +5787,7 @@ async function renderModifyOrder(orderId){
 
 /* ================= 小票打印（商家联 + 客户联） ================= */
 function receiptSettings(){
-  const d={width:80,autoPrint:false,autoPrintCopies:'both',splitPrint:false,address:'',phone:''};
+  const d={width:58,mode:(/Android/i.test(navigator.userAgent)?'rawbt':'system'),autoPrint:false,autoPrintCopies:'both',splitPrint:false,address:'',phone:''};
   try{ return Object.assign(d,JSON.parse(localStorage.getItem('qr_receipt')||'{}')); }
   catch(e){ return d; }
 }
@@ -5993,6 +5993,165 @@ function printQueueHTML(){
      'Preview: use Print test receipt below — the browser print dialog is the preview. '+
      '预览：点下方测试小票，浏览器打印弹窗即预览。</p>');
 }
+
+/* ---- RawBT direct print (Android): tap print -> paper out, no system dialog.
+   Receipt rendered to canvas bitmap -> ESC/POS raster, so Chinese prints correctly. ---- */
+function rcDishText(it){
+  let en=it.name_en||'';
+  if(!en){ try{ const pool=((typeof menuCache!=='undefined'&&menuCache)||[]);
+    const hit=pool.find(m=>m&&(String(m.id)===String(it.menu_item_id||it.id)||m.name===it.name));
+    if(hit) en=hit.name_en||''; }catch(e){} }
+  if(!en) en=NAME_EN[it.name]||'';
+  return (en&&en!==it.name) ? en+' '+it.name : String(it.name||'');
+}
+function escposOrderLines(o,copies,reprintNo){
+  const L=[]; const st=receiptSettings();
+  const push=(t,size,bold,align,right)=>L.push({t:String(t||''),size:size||24,bold:!!bold,align:align||'left',right:right||''});
+  const hr=()=>push('- - - - - - - - - - - - - - - -',20,false,'center');
+  if(reprintNo>0) push('REPRINT 补打 #'+reprintNo,28,true,'center');
+  if(copies!=='customer'){
+    push('KITCHEN · 厨房联',26,true,'center');
+    if(isTakeawayOrder(o)){ push(takeawayNo(o)||'TAKEAWAY',56,true,'center');
+      push('TAKEAWAY 外带',34,true,'center');
+      push(takeawayStateLabel(o)+' · '+(isPaid(o)?'PAID 已付款':'UNPAID 未付款'),24,true,'center');
+      if(takeawayContactText(o)) push(takeawayContactText(o),24,true,'center');
+      if(o.customer_remark) push('Note 备注: '+o.customer_remark,26,true);
+    } else push('Table '+o.table_no+' '+o.table_no+'号桌',40,true,'center');
+    push('Order No. 单号 '+shortOrderNo(o),22,false,'center');
+    push(fmtDateTime(o.created_at),22,false,'center');
+    if(o._isAddOn) push('ADD-ON 加菜',28,true,'center');
+    hr();
+    (o.items||[]).forEach(it=>{
+      push(rcDishText(it),30,true,'left','x '+it.qty);
+      if(isPlainSplitLine(it,o.items)) push('  Plain 原味',26,true);
+      normalizeToppings(it.toppings).filter(t=>t.qty>0).forEach(t=>
+        push('  + '+rcDishText(t),26,true,'left','x '+(t.qty*Math.max(1,Number(it.qty)||1))));
+      if(it.remark) push('  Note 备注: '+it.remark,26,true);
+    });
+    hr();
+    push((o.items||[]).reduce((a,i)=>a+Number(i.qty||0),0)+' items 共'+(o.items||[]).reduce((a,i)=>a+Number(i.qty||0),0)+'件',24,false);
+    push('',24); push('',24);
+  }
+  if(copies!=='merchant'){
+    push(CFG.shopName,30,true,'center');
+    if(st.address) push(st.address,22,false,'center');
+    if(st.phone) push('Tel 电话 '+st.phone,22,false,'center');
+    push('CUSTOMER COPY · 客户联',26,true,'center');
+    if(isTakeawayOrder(o)){ push(takeawayNo(o)||'TAKEAWAY',56,true,'center');
+      push('TAKEAWAY 外带',34,true,'center'); }
+    push((isTakeawayOrder(o)?'Takeaway 外带':'Table '+o.table_no+' '+o.table_no+'号桌'),24,false,'left','单号 '+shortOrderNo(o));
+    push(fmtDateTime(o.created_at),22,false);
+    hr();
+    (o.items||[]).forEach(it=>{
+      push(rcDishText(it)+' x '+it.qty,26,false,'left',money(it.price*it.qty));
+      if(isPlainSplitLine(it,o.items)) push('  Plain 原味',24,true);
+      normalizeToppings(it.toppings).filter(t=>t.qty>0).forEach(t=>
+        push('  + '+rcDishText(t)+' x '+(t.qty*Math.max(1,Number(it.qty)||1)),24,false,'left',money(t.price)+' each'));
+      if(it.remark) push('  Note 备注: '+it.remark,24,true);
+    });
+    hr();
+    (o.return_items||[]).forEach(r=>push('RETURN 退货 '+(r.name||'')+' x'+r.qty,24,false,'left','-'+money(r.amount||0)));
+    push('TOTAL 合计',30,true,'left',money(o.total));
+    if(roundAdj(o.total)!==0){ push('Rounding 现金凑整',24,false,'left',(roundAdj(o.total)>0?'+':'')+money(roundAdj(o.total)));
+      push('CASH 现金应付',30,true,'left',money(cashRound(o.total))); }
+    hr();
+    push(isPaid(o)?'Paid 已付款':'Unpaid 未付款 · Pay at counter 柜台付款',24,false,'center');
+    push('Thank you! 谢谢光临，欢迎再来！',24,true,'center');
+    push('',24); push('',24);
+  }
+  return L;
+}
+function escposTableBillLines(orders,mode,reprintNo){
+  const rounds=(orders||[]).filter(o=>o&&o.status!=='cancelled')
+    .slice().sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
+  const L=[]; if(!rounds.length) return L;
+  const push=(t,size,bold,align,right)=>L.push({t:String(t||''),size:size||24,bold:!!bold,align:align||'left',right:right||''});
+  const hr=()=>push('- - - - - - - - - - - - - - - -',20,false,'center');
+  const total=rounds.reduce((a,o)=>a+Number(o.total||0),0);
+  const unpaid=rounds.filter(o=>!isPaid(o)).reduce((a,o)=>a+Number(o.total||0),0);
+  const copies=mode==='merchant'?['merchant']:mode==='customer'?['customer']:['merchant','customer'];
+  copies.forEach(copy=>{
+    if(reprintNo>0) push('REPRINT 补打 #'+reprintNo,28,true,'center');
+    push(CFG.shopName,30,true,'center');
+    push('TABLE BILL 本桌账单 · '+(copy==='merchant'?'MERCHANT 商家联':'CUSTOMER 客户联'),24,true,'center');
+    push('Table '+rounds[0].table_no+' '+rounds[0].table_no+'号桌',40,true,'center');
+    hr();
+    rounds.forEach((o,i)=>{
+      push((i===0?'Round 1 第一轮':'Add-on Round '+(i+1)+' 加菜第'+(i+1)+'轮')+' · '+shortOrderNo(o),26,true);
+      (o.items||[]).forEach(it=>{
+        push(rcDishText(it)+' x '+it.qty,26,false,'left',money(it.price*it.qty));
+        if(it.remark) push('  Note 备注: '+it.remark,24,true);
+      });
+      push('Round total 本轮合计',22,false,'left',money(o.total)+(isPaid(o)?' Paid':'' ));
+    });
+    hr();
+    push('TABLE TOTAL 本桌合计',30,true,'left',money(total));
+    if(roundAdj(unpaid)!==0) push('Rounding 现金凑整',24,false,'left',(roundAdj(unpaid)>0?'+':'')+money(roundAdj(unpaid)));
+    push('UNPAID 未付',30,true,'left',money(unpaid));
+    push(unpaid<=0.004?'Paid 已付款':'Pay at counter 柜台付款',24,false,'center');
+    push('Thank you! 谢谢光临，欢迎再来！',24,true,'center');
+    push('',24); push('',24);
+  });
+  return L;
+}
+function printRawBT(lines){
+  try{
+    const W=receiptSettings().width===80?576:384;
+    const cv=document.createElement('canvas'); cv.width=W;
+    const cx=cv.getContext('2d');
+    const wrap=(text,size,bold,maxW)=>{
+      cx.font=(bold?'bold ':'')+size+'px sans-serif';
+      const out=[]; let cur='';
+      for(const ch of String(text)){ if(cx.measureText(cur+ch).width>maxW&&cur){out.push(cur);cur=ch;} else cur+=ch; }
+      out.push(cur); return out;
+    };
+    const rows=[];
+    lines.forEach(l=>{
+      const lh=Math.round(l.size*1.35);
+      if(!l.t&&!l.right){ rows.push({t:'',size:l.size,bold:l.bold,align:l.align,lh}); return; }
+      cx.font=(l.bold?'bold ':'')+l.size+'px sans-serif';
+      const rw=l.right?cx.measureText(l.right).width+8:0;
+      const parts=wrap(l.t,l.size,l.bold,W-8-rw);
+      parts.forEach((t,i)=>rows.push({t,size:l.size,bold:l.bold,align:l.align,
+        right:i===0?l.right:'',lh}));
+    });
+    cv.height=rows.reduce((a,r)=>a+r.lh,0)+16;
+    cx.fillStyle='#fff'; cx.fillRect(0,0,cv.width,cv.height);
+    cx.fillStyle='#000'; cx.textBaseline='top';
+    let y=8;
+    rows.forEach(r=>{
+      cx.font=(r.bold?'bold ':'')+r.size+'px sans-serif';
+      if(r.align==='center'){ cx.textAlign='center'; cx.fillText(r.t,W/2,y); }
+      else { cx.textAlign='left'; cx.fillText(r.t,4,y); }
+      if(r.right){ cx.textAlign='right'; cx.fillText(r.right,W-4,y); }
+      y+=r.lh;
+    });
+    const img=cx.getImageData(0,0,cv.width,cv.height).data;
+    const bytes=[0x1B,0x40];
+    const band=128;
+    for(let y0=0;y0<cv.height;y0+=band){
+      const h=Math.min(band,cv.height-y0), wb=W/8;
+      bytes.push(0x1D,0x76,0x30,0x00,wb&0xFF,(wb>>8)&0xFF,h&0xFF,(h>>8)&0xFF);
+      for(let yy=0;yy<h;yy++) for(let xb=0;xb<wb;xb++){
+        let b=0;
+        for(let bit=0;bit<8;bit++){
+          const px=((y0+yy)*W+xb*8+bit)*4;
+          if(img[px]<160) b|=(0x80>>bit);
+        }
+        bytes.push(b);
+      }
+    }
+    bytes.push(0x0A,0x0A,0x0A,0x1D,0x56,0x42,0x00);
+    let bin=''; const CH=8192;
+    for(let i=0;i<bytes.length;i+=CH)
+      bin+=String.fromCharCode.apply(null,bytes.slice(i,i+CH));
+    const url='intent:base64,'+btoa(bin)+'#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;end;';
+    const a=document.createElement('a'); a.href=url; document.body.appendChild(a);
+    a.click(); a.remove();
+    toast('Print sent 已发送到打印机');
+    return true;
+  }catch(e){ toast('Print failed 打印失败，请检查 RawBT 和打印机'); return false; }
+}
 function printReceipts(orders,copies){
   const list=(Array.isArray(orders)?orders:[orders]).filter(Boolean);
   if(!list.length) return false;
@@ -6007,7 +6166,12 @@ function printReceipts(orders,copies){
     }
     if(copies!=='merchant') parts.push(customerReceiptHTML(o));
   });
-  const ok=printReceiptParts(parts); if(ok){ list.forEach(o=>{printedBillIds.add(String(o.id));bumpPrintCount(o.id);});
+  let ok;
+  if(receiptSettings().mode==='rawbt'){
+    const lines=[]; list.forEach(o=>lines.push(...escposOrderLines(o,copies,printCountOf(o.id)>0?printCountOf(o.id)+1:0)));
+    ok=printRawBT(lines);
+  } else ok=printReceiptParts(parts);
+  if(ok){ list.forEach(o=>{printedBillIds.add(String(o.id));bumpPrintCount(o.id);});
     recordPrintJob(list.map(o=>(isTakeawayOrder(o)?'Takeaway '+(takeawayNo(o)||''):'Table '+o.table_no)+' #'+shortOrderNo(o)).join(', '),parts); } return ok;
 }
 function printOrderReceipt(o){ return printReceipts([o],'both'); }
@@ -6024,7 +6188,10 @@ function printTableBill(orders,copies){
   if(mode!=='merchant'){
     const h=tableBillReceiptHTML(orders,'customer'); if(h) parts.push(h);
   }
-  const ok=parts.length ? printReceiptParts(parts) : false; if(ok){ orders.forEach(o=>{printedBillIds.add(String(o.id));bumpPrintCount(o.id);});
+  const ok=receiptSettings().mode==='rawbt'
+    ? printRawBT(escposTableBillLines(orders,mode,_pc>0?_pc+1:0))
+    : (parts.length ? printReceiptParts(parts) : false);
+  if(ok){ orders.forEach(o=>{printedBillIds.add(String(o.id));bumpPrintCount(o.id);});
     recordPrintJob('Table bill 本桌账单 Table '+(orders[0]&&orders[0].table_no),parts); } return ok;
 }
 
@@ -9037,6 +9204,10 @@ function adminSettingsHTML(){
     '<div class="field"><label>Paper width 纸宽</label><select id="s-rc-width">' +
     '<option value="80"'+(rc.width===80?' selected':'')+'>80mm（常用）</option>' +
     '<option value="58"'+(rc.width===58?' selected':'')+'>58mm（小票机）</option></select></div>' +
+    '<div class="field"><label>Print mode 打印方式</label><select id="s-rc-mode">' +
+    '<option value="rawbt"'+(rc.mode==='rawbt'?' selected':'')+'>RawBT 直达（点打印直接出纸，不弹窗）</option>' +
+    '<option value="system"'+(rc.mode!=='rawbt'?' selected':'')+'>系统打印（每次弹确认页）</option></select>' +
+    '<span style="font-size:13px;color:var(--mut);display:block;margin-top:6px">RawBT 直达：平板先装 RawBT App，蓝牙配对小票机，在 RawBT 里选好打印机并打一张测试页。之后点打印直接出纸。</span></div>' +
     '<div class="field"><label>Address 店址（印在客户联，可留空）</label>' +
     '<input id="s-rc-address" placeholder="如：No. 12, Jalan SS2/24, PJ" value="'+esc(rc.address)+'"></div>' +
     '<div class="field"><label>Phone 电话（印在客户联，可留空）</label>' +
@@ -10213,7 +10384,8 @@ function bindAdminTab(){
     };
     document.getElementById('s-rc-save').onclick=()=>{
       saveReceiptSettings({
-        width:parseInt(document.getElementById('s-rc-width').value)||80,
+        width:parseInt(document.getElementById('s-rc-width').value)||58,
+        mode:document.getElementById('s-rc-mode').value,
         autoPrint:document.getElementById('s-rc-auto').checked,
         autoPrintCopies:document.getElementById('s-rc-auto-copies').value,
         splitPrint:document.getElementById('s-rc-split').checked,
@@ -10241,7 +10413,8 @@ function bindAdminTab(){
     };
     document.getElementById('s-rc-test').onclick=()=>{
       saveReceiptSettings({
-        width:parseInt(document.getElementById('s-rc-width').value)||80,
+        width:parseInt(document.getElementById('s-rc-width').value)||58,
+        mode:document.getElementById('s-rc-mode').value,
         autoPrint:document.getElementById('s-rc-auto').checked,
         autoPrintCopies:document.getElementById('s-rc-auto-copies').value,
         splitPrint:document.getElementById('s-rc-split').checked,
