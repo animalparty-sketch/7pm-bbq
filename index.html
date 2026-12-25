@@ -6145,7 +6145,7 @@ function printRawBT(lines){
     let bin=''; const CH=8192;
     for(let i=0;i<bytes.length;i+=CH)
       bin+=String.fromCharCode.apply(null,bytes.slice(i,i+CH));
-    const url='intent:base64,'+btoa(bin)+'#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;end;';
+    const url='rawbt:base64,'+btoa(bin); /* generic scheme: RawBT or free AndroidRawBT, no package lock */
     const a=document.createElement('a'); a.href=url; document.body.appendChild(a);
     a.click(); a.remove();
     toast('Print sent 已发送到打印机');
