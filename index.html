@@ -7536,11 +7536,11 @@ function drawAdmin(){
   const kdsActive = adminOrders.filter(o=>['pending','cooking','served'].includes(o.status)&&(!isTakeawayOrder(o)||(o.status==='cooking'&&isPaid(o)))).length;
   const twReady=adminOrders.filter(o=>isTakeawayOrder(o)&&o.status==='done').length;
   const unpaidDone = adminOrders.filter(o=>o.status==='done'&&!isPaid(o)).length;
-  const dinePending=adminOrders.filter(o=>!isTakeawayOrder(o)&&o.status==='pending').length;
-  const twPending=adminOrders.filter(o=>isTakeawayOrder(o)&&(o.status==='pending'||(o.status==='confirmed'&&!isPaid(o)))).length;
+  const dineActive=adminOrders.filter(o=>!isTakeawayOrder(o)&&isOpenTableOrder(o)).length;
+  const twActive=adminOrders.filter(o=>isTakeawayOrder(o)&&isOpenTableOrder(o)).length;
   const badge=n=>n?' <span style="background:#E5484D;color:#fff;border-radius:99px;padding:1px 8px;font-weight:900">'+n+'</span>':'';
-  const tabs = [['overview','总览 Overview'+badge(dinePending+twPending+twReady)],['dinein','堂食 Dine-in'+badge(dinePending)],
-['takeaway','🥡 外带 Takeaway'+badge(twPending+twReady)],
+  const tabs = [['overview','总览 Overview'+badge(dineActive+twActive)],['dinein','堂食 Dine-in'+badge(dineActive)],
+['takeaway','🥡 外带 Takeaway'+badge(twActive)],
 ['kitchen','Kitchen 后厨'+(kdsActive?' (To cook 待做 '+kdsActive+')':'')],
 ['menu','Menu 菜单管理'],['inventory','Inventory 库存'+(lowN?' (Low 低库存 '+lowN+')':'')],
 ['closing','Closing 结账'],['qr','QR 桌号二维码'],['settings','Settings 设置']];
