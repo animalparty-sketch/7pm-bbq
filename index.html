@@ -7779,6 +7779,39 @@ function annotateTableSessions(orders){
     o._tableOrderCount=1; o._tableOpenCount=1;
     o._tableTotal=Number(o.total||0); o._billGroupId=o.bill_group_id||'';
     o._tableUnpaidTotal=isPaid(o)?0:Number(o.total||0);
+    o._billGroupInferred=false;
+  });
+  /* deploy122: a NEW unpaid round on a merged table joins the bill
+     group. Backend trigger (deploy122.sql) assigns bill_group_id
+     at insert; this inference is the frontend safety net for
+     pre-SQL / stale-cache rows, so the round lands on the ONE
+     merged card (no duplicate card), the group total moves, and
+     Mark group paid includes it. Only rounds created at/after the
+     table's earliest grouped unpaid round are absorbed, and only
+     while that group still has a recent (36h) unpaid round -- a
+     forgotten group must not swallow a new sitting. Unmerge
+     refreshes from the server (bill_group_id=null, no grouped
+     round left on that table), so inference does not resurrect it. */
+  const groupByTable=new Map();
+  (orders||[]).forEach(o=>{
+    if(!o||!o.bill_group_id||!o.table_no||o.status==='cancelled'||
+       isTakeawayOrder(o)||isPaid(o)) return;
+    const at=new Date(o.created_at).getTime()||0;
+    if(Date.now()-at>36*3600*1000) return;
+    const t=String(o.table_no), cur=groupByTable.get(t);
+    if(!cur||at>cur.at)
+      groupByTable.set(t,{gid:o.bill_group_id,at,
+        first:(cur&&cur.gid===o.bill_group_id)?Math.min(cur.first,at):at});
+    else if(cur.gid===o.bill_group_id)
+      cur.first=Math.min(cur.first,at);
+  });
+  (orders||[]).forEach(o=>{
+    if(!o||o.bill_group_id||!o.table_no||o.status==='cancelled'||
+       isTakeawayOrder(o)||isPaid(o)) return;
+    const g=groupByTable.get(String(o.table_no)); if(!g) return;
+    if((new Date(o.created_at).getTime()||0)<g.first) return;
+    o.bill_group_id=g.gid; o._billGroupId=g.gid;
+    o._billGroupInferred=true;
   });
   const byTableDay=new Map();
   (orders||[]).filter(o=>o&&o.table_no&&o.status!=='cancelled'&&!isTakeawayOrder(o)).forEach(o=>{
@@ -7937,12 +7970,25 @@ if(!window.__mergeClickBound){ window.__mergeClickBound=true;
 }
 function openMergeModal(primary){
   primary=String(primary);
+  /* deploy122: annotate first so a post-merge round on the
+     secondary table is already in the group (not offered again
+     as a merge candidate, and counted in the group total). */
+  annotateTableSessions(adminOrders);
   const unpaidBy={}; let primaryUnpaid=0, primaryGroup=null, groupUnpaid=0;
   (adminOrders||[]).forEach(o=>{
     if(isTakeawayOrder(o)||isPaid(o)||o.status==='cancelled') return;
     const t=String(o.table_no||''); if(!t) return;
     if(t===primary){ primaryUnpaid+=Number(o.total||0);
-      if(o.bill_group_id) primaryGroup=o.bill_group_id; return; }
+      if(o.bill_group_id) primaryGroup=o.bill_group_id; }
+  });
+  const groupTables=new Set(primaryGroup?(adminOrders||[])
+    .filter(o=>o.bill_group_id===primaryGroup&&!isPaid(o)&&
+      o.status!=='cancelled'&&!isTakeawayOrder(o))
+    .map(o=>String(o.table_no)):[]);
+  (adminOrders||[]).forEach(o=>{
+    if(isTakeawayOrder(o)||isPaid(o)||o.status==='cancelled') return;
+    const t=String(o.table_no||''); if(!t||t===primary) return;
+    if(groupTables.has(t)) return; /* already merged into this group */
     unpaidBy[t]=(unpaidBy[t]||0)+Number(o.total||0);
   });
   if(primaryGroup) (adminOrders||[]).forEach(o=>{
