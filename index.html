@@ -1650,6 +1650,47 @@ padding:10px 16px!important;font-size:16px;white-space:nowrap}
 }
 
 @media print{.manual-entry-row{display:none!important}}
+/* deploy153 (hang): merchant labels pure ZH/EN + never truncated.
+   Tiles/buttons/steps wrap instead of nowrap/ellipsis/scroll-hide. */
+.admin-tabs{flex-wrap:wrap!important;overflow:visible!important}
+.admin-tabs>*{flex:0 1 auto;max-width:100%;white-space:normal;overflow-wrap:anywhere;line-height:1.3}
+.merchant-order-dock .table-tiles{grid-template-columns:repeat(7,minmax(0,1fr))}
+.merchant-order-dock .table-tile,.table-tile{min-width:0;overflow:visible;height:auto}
+.table-tile .tt-no,.table-tile .tt-state,.table-tile .tt-meta,
+.merchant-order-dock .table-tile .tt-state,.merchant-order-dock .table-tile .tt-meta{
+ white-space:normal!important;overflow:visible!important;text-overflow:clip!important;
+ overflow-wrap:anywhere;max-width:100%;line-height:1.3}
+.merchant-order-dock .order-filters{flex-wrap:wrap!important;overflow:visible!important}
+.merchant-order-dock .order-filters button,.order-filters button{
+ flex:1 1 auto;min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;line-height:1.3;height:auto}
+.merchant-order-dock .order-filters .dock-hint{white-space:normal;overflow-wrap:anywhere;flex:1 1 100%;margin-left:0;padding-left:0}
+.oc-actions button,.oc-cancel-row button,.pay-row button,.table-card-actions button,
+.manual-entry-btn,.merge-table-btn,.table-release-btn,.btn-modify,.btn-cancel,
+.finished-tools button,.finished-actions button,.kds-main,.kds-print,.kds-tool,
+.mp-chip,.mp-main,.confirm-actions button,.mini-btn,.ghost-btn,.primary-btn,.big-btn{
+ white-space:normal!important;overflow-wrap:anywhere;min-width:0;max-width:100%;line-height:1.3;height:auto}
+.oc-actions .table-session-info,.table-session-info{white-space:normal!important;overflow-wrap:anywhere;flex:1 1 100%}
+.order-flow,.order-flow.five{grid-template-columns:repeat(4,minmax(0,1fr))}
+.order-flow.five{grid-template-columns:repeat(5,minmax(0,1fr))}
+.flow-step,.order-flow.five .flow-step{white-space:normal!important;overflow-wrap:anywhere;min-width:0;line-height:1.3}
+.flow-step b{overflow-wrap:anywhere}
+.badge,.addon-badge,.stock-badge,.overdue-badge,.kds-addon-badge{white-space:normal!important;overflow-wrap:anywhere;line-height:1.3}
+.order-timer{flex-wrap:wrap;max-width:100%}
+.oc-head,.table-card-head,.kds-card-head,.kds-head,.kds-stats,.kds-tools{flex-wrap:wrap}
+.oc-head>*,.kds-card-head>*,.finished-head>*{min-width:0;overflow-wrap:anywhere}
+.finished-head{flex-wrap:wrap}
+.finished-head .fh-table{min-width:0}
+[data-queue-jump]{flex-wrap:wrap}
+[data-queue-jump]>*{min-width:0!important;overflow-wrap:anywhere}
+.mp-sel-chip .mp-sel-name{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;overflow-wrap:anywhere}
+.mp-row,.mp-main,.mp-sub{min-width:0;overflow-wrap:anywhere}
+.kds-stat,.kds-title,.kds-table{min-width:0;overflow-wrap:anywhere}
+.manual-entry-btn small{display:none}
+@media(max-width:640px){
+ .merchant-order-dock .table-tile{min-height:52px}
+ .merchant-order-dock .order-filters .dock-hint{display:block}
+}
+
 </style>
 </head>
 <body>
@@ -1676,7 +1717,7 @@ const LIVE = !!(CFG.supabaseUrl && CFG.supabaseAnonKey);
 const CUR = CFG.currency || 'RM';
 /* deploy142: count glued to 单 so zh lang-strip keeps the number
    ("51 orders 单" rendered as bare 单); en renders "51 orders". */
-const orderCountText = n => n+'单 order'+(Number(n)===1?'':'s');
+const orderCountText = n => (typeof uiLang!=='undefined'&&uiLang==='zh')?n+'单':(typeof uiLang!=='undefined'&&uiLang==='en')?n+' order'+(Number(n)===1?'':'s'):n+'单 order'+(Number(n)===1?'':'s'); /* deploy153 pure */
 const money = n => CUR + (Math.round(Number(n||0)*100)/100).toFixed(2);
 const r2price = n => Math.round((Number(n)||0)*100)/100;
 const esc = s => String(s==null||s==='null'||s==='undefined'?'':s).replace(/[&<>"']/g,
@@ -1721,11 +1762,11 @@ const LANG_ZH2EN={'商家后台':'Merchant','菜单管理':'Menu','新增 / 编�
  '正式模式 · 已连接 Supabase':'Live · Supabase connected','演示模式 · 本机数据':'Demo · local data',
  '正式模式（已连接）':'Live (connected)','演示模式（未连接）':'Demo (not connected)',
  '当前状态':'Current status','正在编辑':'Editing','已上架':'listed','已设为售罄':'marked sold out',
- '已删除':'Deleted','保存菜品':'Save dish','清空表单（新增）':'Clear form (new)'};
+ '已删除':'Deleted','保存菜品':'Save dish','清空表单（新增）':'Clear form (new)','接单':'Accept','制作中':'Cooking','已完成':'Done','已付款':'Paid','未付款':'Unpaid','未付':'Unpaid','空桌':'Empty','待接单':'Pending','已入座':'Occupied','手动开单':'Manual order','补打加餐小票':'Reprint add-on','退货':'Return','新增':'New','加餐':'Add-on','外带':'Takeaway','下单':'Ordered','全部出餐':'All clear','暂无后厨订单':'No kitchen orders','新订单到会响铃并闪烁':'New orders ring and flash','总览':'Overview','堂食':'Dine-in','完成制作':'Complete','打印小票':'Print','修改订单':'Modify','取消订单':'Cancel order','拼桌':'Merged','拆分':'Unmerge','换桌':'Move table','已修改':'Modified','本轮合计':'Round total'};
 const LANG_EN2ZH={'Merchant':'商家后台','Menu':'菜单','Order':'订单','Orders':'订单','Table':'桌',
  'Demo':'演示','Ready':'已完成','Total':'合计','Items':'明细','Print':'打印','Skip':'跳过',
  'Back':'返回','Save':'保存','Cancel':'取消','Modify':'修改','Kitchen':'后厨','Settings':'设置',
- 'Closing':'结账','Inventory':'库存','Refresh':'刷新','Lock':'锁定','All':'全部','Note':'备注'};
+ 'Closing':'结账','Inventory':'库存','Refresh':'刷新','Lock':'锁定','All':'全部','Note':'备注','Accept':'接单','Cooking':'制作中','Done':'已完成','Paid':'已付款','Unpaid':'未付款','Confirm':'确认','Pay':'付款','Delivered':'已交付','Ready':'可取餐','Pending':'待接单','Empty':'空桌','Occupied':'已入座','Overview':'总览','Dine-in':'堂食','Takeaway':'外带','Manual dine-in':'手动堂食','Manual takeaway':'手动外带','Manual':'手动开单','Queue':'队列','Complete':'完成制作','Print':'打印小票','Modify':'修改订单','Return':'退货','Merge':'拼桌','Unmerge':'拆分','Move table':'换桌','Add-on':'加菜','Modified':'已修改','Total':'合计','Round total':'本轮合计','Table total':'本桌合计','Group total':'拼桌合计'};
 const langOrigText=new WeakMap(), langOrigAttr=new WeakMap();
 function langTransformText(orig){
   if(uiLang==='bi' || !orig || !orig.trim()) return orig;
@@ -2009,14 +2050,14 @@ function orderFlowHTML(o,extraClass){
       o.status==='delivered'?5:-1;
     const completedThrough=o.status==='delivered'?4:current-1;
     return '<div class="order-flow five'+(extraClass?' '+extraClass:'')+
-      '" data-order-flow aria-label="Confirm 确认, Pay 付款, Cooking 制作, Done 完成, Delivered 交付">'+
+      '" data-order-flow aria-label="'+esc(steps.map(x=>langPick(x.zh,x.en)).join(', '))+'">'+
       steps.map((step,i)=>{
         const state=i<=completedThrough?'done':i===current?'now':'todo';
         return '<div class="flow-step '+state+'" data-flow-step="'+step.key+
           '" data-flow-state="'+state+'"'+
           (state==='now'?' aria-current="step"':'')+'><i>'+
-          (state==='done'?'✓':i+1)+'</i><b>'+step.en+'</b>'+step.zh+'</div>';
-      }).join('')+'</div>';
+          (state==='done'?'✓':i+1)+'</i><b>'+langPick(step.zh,step.en)+'</b></div>';
+      }).join('')+'</div>'; /* deploy153: one language per step */
   }
   const paidDone=o.status==='done' && isPaid(o);
   const current=o.status==='pending' ? 0 :
@@ -2026,13 +2067,13 @@ function orderFlowHTML(o,extraClass){
     o.status==='done' ? 2 :
     (o.status==='cooking'||o.status==='served') ? 0 : -1;
   return '<div class="order-flow'+(extraClass?' '+extraClass:'')+'" data-order-flow '+
-    'aria-label="Accept 接单, Cooking 制作, Done 完成, Paid 付款">' +
+    'aria-label="'+esc(ORDER_FLOW_STEPS.map(x=>langPick(x.zh,x.en)).join(', '))+'">' +
     ORDER_FLOW_STEPS.map((step,i)=>{
       const state=i<=completedThrough ? 'done' : i===current ? 'now' : 'todo';
       return '<div class="flow-step '+state+'" data-flow-step="'+step.key+'" '+
         'data-flow-state="'+state+'"'+(state==='now'?' aria-current="step"':'')+'>'+
-        '<i>'+(state==='done'?'✓':i+1)+'</i><b>'+step.en+'</b>'+step.zh+'</div>';
-    }).join('') + '</div>';
+        '<i>'+(state==='done'?'✓':i+1)+'</i><b>'+langPick(step.zh,step.en)+'</b></div>';
+    }).join('') + '</div>'; /* deploy153 */
 }
 /* Bilingual labels: English primary, Chinese secondary */
 const NAME_EN = {'椰浆饭':'Nasi Lemak','炒粿条':'Char Kway Teow','肉骨茶':'Bak Kut Teh',
@@ -8219,10 +8260,10 @@ function renderAdmin(){
   app.className='wide';
   if((localStorage.getItem('qr_admin_ok')!=='1'&&sessionStorage.getItem('qr_admin_ok')!=='1') &&
      (!kitchenMode || (LIVE && !merchantToken()))){
-    app.innerHTML = headerHTML('<span class="pill">Merchant 商家后台</span>') + demoBanner() +
+    app.innerHTML = headerHTML('<span class="pill">'+langPick('商家后台','Merchant')+'</span>') + demoBanner() +
       '<main class="no-cart"><div class="pin-wrap card">' +
       '<div class="dish-mono" style="font-size:20px;color:var(--brass);letter-spacing:2px">7PM</div><h2>'+
-      (kitchenMode?'Kitchen 后厨':'Merchant 商家后台')+'</h2>' +
+      (kitchenMode?langPick('后厨','Kitchen'):langPick('商家后台','Merchant'))+'</h2>' +
       '<p style="color:var(--mut)">Enter PIN (Admin / Cashier / Kitchen). 请输入密码。<br>'+
       'Change the PIN in Settings after signing in. 登录后请在设置里修改。</p>' +
       '<input id="pin" type="password" inputmode="numeric" maxlength="8" placeholder="PIN" autocomplete="off">' +
@@ -8251,8 +8292,8 @@ function renderAdmin(){
     document.getElementById('pin').focus();
     return;
   }
-  app.innerHTML = headerHTML('<span class="pill">Merchant 商家后台</span>'+
-       '<span>'+(LIVE?'Live 正式模式':'Demo 演示模式')+'</span><span id="sess-count"></span>') +
+  app.innerHTML = headerHTML('<span class="pill">'+langPick('商家后台','Merchant')+'</span>'+
+       '<span>'+(LIVE?langPick('正式模式','Live'):langPick('演示模式','Demo'))+'</span><span id="sess-count"></span>') +
     demoBanner() +
     '<main class="no-cart" id="admin-main"><div class="board">'+
     '<div class="skel" style="height:210px"></div><div class="skel" style="height:210px"></div>'+
@@ -8302,7 +8343,7 @@ let refreshAdminTimer=null;function refreshAdminDebounced(){clearTimeout(refresh
       _slowFresh?Promise.resolve(_slow.val[2]):DB.getTableCount().catch(()=>tableCount),
       _slowFresh?Promise.resolve(_slow.val[3]):merchantRpc('merchant_session_count',{}).catch(()=>({missing:true}))]);
     if(!_slowFresh){_slow.at=Date.now();_slow.val=[_cd,_rs,_tc,sessCnt];}
-    annotateTableSessions(orders); const _sc=document.getElementById('sess-count'); if(_sc&&sessCnt&&!sessCnt.missing)_sc.textContent=' · Logins 登录 '+sessCnt.data;
+    annotateTableSessions(orders); const _sc=document.getElementById('sess-count'); if(_sc&&sessCnt&&!sessCnt.missing)_sc.textContent=' · '+langPick('登录','Logins')+' '+sessCnt.data;
     const ids = new Set(orders.map(o=>o.id));
     if(knownOrderIds && !first){
       const fresh = orders.filter(o=>(!knownOrderIds.has(o.id) && ['pending','confirmed','cooking'].includes(o.status)) || (kitchenMode && o.order_type==='takeaway' && o.status==='cooking' && isPaid(o) && !(window.__twKitchenSeen||(window.__twKitchenSeen=new Set())).has(o.id) && (window.__twKitchenSeen.add(o.id),true)));
@@ -8400,7 +8441,7 @@ function fmtTime(iso){
   const d=parseDbTime(iso); if(isNaN(d)) return '';
   const hm=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kuala_Lumpur',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(d);
   const mins=Math.max(0,Math.round((Date.now()-d)/60000));
-  return hm+' MYT · '+(mins>=60?Math.floor(mins/60)+'h '+(mins%60)+'m ago 小时前':mins+' min ago 分钟前');
+  return hm+' MYT · '+(mins>=60?langPick(Math.floor(mins/60)+'小时'+(mins%60)+'分钟前',Math.floor(mins/60)+'h '+(mins%60)+'m ago'):langPick(mins+'分钟前',mins+' min ago'));
 }
 let adminHeaderRO=null;
 function syncAdminHeaderH(){
@@ -8421,8 +8462,8 @@ function ensureBackToTop(){
   if(!btn){
     btn=document.createElement('button');
     btn.type='button'; btn.id='back-to-top'; btn.className='back-to-top no-print';
-    btn.textContent='总览'; btn.title='Back to overview 回到总览';
-    btn.setAttribute('aria-label','Back to overview 回到总览');
+    btn.textContent=langPick('总览','Top'); btn.title=langPick('回到总览','Back to overview');
+    btn.setAttribute('aria-label',langPick('回到总览','Back to overview'));
     btn.onclick=()=>{ if(document.getElementById('admin-main')){ adminTab='overview'; drawAdmin(); window.scrollTo({top:0,behavior:'smooth'}); } else window.scrollTo({top:0,behavior:'smooth'}); };
     document.body.appendChild(btn);
     const onScroll=()=>{ syncAdminHeaderH();
@@ -8457,11 +8498,14 @@ function drawAdmin(){
   const kdsActive=_counts.kitchen;
   const dineActive=_counts.dineActive, twActive=_counts.twActive;
   const badge=n=>n?' <span style="background:#E5484D;color:#fff;border-radius:99px;padding:1px 8px;font-weight:900">'+n+'</span>':'';
-  const tabs = [['overview','总览 Overview'+badge(dineActive+twActive)],['dinein','堂食 Dine-in'+badge(dineActive)],
-['takeaway','🥡 外带 Takeaway'+badge(twActive)],
-['kitchen','Kitchen 后厨'+(kdsActive?' (Queue 队列 '+kdsActive+')':'')],
-['menu','Menu 菜单管理'],['inventory','Inventory 库存'+(lowN?' (Low 低库存 '+lowN+')':'')],
-['closing','Closing 结账'],['qr','QR 桌号二维码'],['settings','Settings 设置']];
+  const tabs = [['overview',langPick('总览','Overview')+badge(dineActive+twActive)],
+['dinein',langPick('堂食','Dine-in')+badge(dineActive)],
+['takeaway','🥡 '+langPick('外带','Takeaway')+badge(twActive)],
+['kitchen',langPick('后厨','Kitchen')+(kdsActive?' ('+langPick('队列','Queue')+' '+kdsActive+')':'')],
+['menu',langPick('菜单管理','Menu')],
+['inventory',langPick('库存','Inventory')+(lowN?' ('+langPick('低库存','Low')+' '+lowN+')':'')],
+['closing',langPick('结账','Closing')],['qr',langPick('桌号二维码','Table QR')],
+['settings',langPick('设置','Settings')]]; /* deploy153 pure tabs */
   if(kitchenMode || staffRole()==='kitchen') adminTab='kitchen';
   const visibleTabs=tabs.filter(t=>roleCan(t[0]) ||
     (staffRole()==='admin'));
@@ -8470,17 +8514,17 @@ function drawAdmin(){
   let html = kitchenMode ? '' :
     '<div class="admin-tabs no-print">' +
     '<span class="stock-badge ok" style="align-self:center">'+
-      ({admin:'Admin 管理员',cashier:'Cashier 收银',kitchen:'Kitchen 后厨'}[staffRole()]||staffRole())+
+      ({admin:langPick('管理员','Admin'),cashier:langPick('收银','Cashier'),kitchen:langPick('后厨','Kitchen')}[staffRole()]||staffRole())+
     '</span>' + visibleTabs.map(t=>
     '<button class="cat'+(adminTab===t[0]?' on':'')+'" data-tab="'+t[0]+'">'+t[1]+'</button>').join('') +
-    '<button class="cat" id="admin-refresh">刷新</button>' +
-    '<button class="cat" id="admin-lock">锁定</button></div>' +
+    '<button class="cat" id="admin-refresh">'+langPick('刷新','Refresh')+'</button>' +
+    '<button class="cat" id="admin-lock">'+langPick('锁定','Lock')+'</button></div>' +
     /* deploy128: bilingual labels survive EN/ZH stripping (the old
        Chinese-only tab buttons rendered as two bare "+" in EN). */
     (!kitchenMode && ['admin','cashier'].includes(staffRole())
       ? '<div class="manual-entry-row no-print">' +
-        '<button type="button" class="manual-entry-btn dine" id="admin-manual-dine" data-manual-entry="dinein" aria-label="手动堂食 Manual dine-in">＋ 手动堂食 <small>Manual dine-in</small></button>' +
-        '<button type="button" class="manual-entry-btn tw" id="admin-manual-tw" data-manual-entry="takeaway" aria-label="手动外带 Manual takeaway">＋ 手动外带 <small>Manual takeaway</small></button></div>'
+        '<button type="button" class="manual-entry-btn dine" id="admin-manual-dine" data-manual-entry="dinein" aria-label="'+langPick('手动堂食','Manual dine-in')+'">＋ '+langPick('手动堂食','Manual dine-in')+'</button>' +
+        '<button type="button" class="manual-entry-btn tw" id="admin-manual-tw" data-manual-entry="takeaway" aria-label="'+langPick('手动外带','Manual takeaway')+'">＋ '+langPick('手动外带','Manual takeaway')+'</button></div>'
       : '');
   if(offlineQueue().length || !navigator.onLine)
     html += '<div class="table-lock-banner" style="margin-bottom:12px" role="alert">'+
@@ -8536,14 +8580,14 @@ function orderTimerHTML(o){
   const stageStart=(o.status==='pending') ? created :
     (o.accepted_at ? new Date(o.accepted_at).getTime() :
      (o.updated_at ? new Date(o.updated_at).getTime() : created));
-  const stageLabel=o.status==='pending'?'Waiting 等待接单':o.status==='confirmed'?(isPaid(o)?'Paid · awaiting kitchen 已付款待制作':'Awaiting payment 待付款'):o.status==='done'?'Ready 可取餐':'Cooking 制作中';
+  const stageLabel=o.status==='pending'?langPick('等待接单','Waiting'):o.status==='confirmed'?(isPaid(o)?langPick('已付款待制作','Paid · awaiting kitchen'):langPick('待付款','Awaiting payment')):o.status==='done'?langPick('可取餐','Ready'):langPick('制作中','Cooking');
   return '<div><span class="order-timer '+timerClass(ms)+'" data-order-timer '+
     'data-created="'+esc(o.created_at)+'" data-stage-start="'+stageStart+'" '+
     'data-stage-label="'+stageLabel+'">'+
-    '<span>Elapsed 已等 <b data-elapsed>'+elapsedText(ms)+'</b></span>'+
+    '<span>'+langPick('已等','Elapsed')+' <b data-elapsed>'+elapsedText(ms)+'</b></span>'+
     '<span class="stage">'+stageLabel+' <b data-stage-elapsed>'+
       elapsedText(Math.max(0,Date.now()-stageStart))+'</b></span>'+
-    (ms>=10*60000?'<span class="overdue-badge" data-overdue>Overdue 超时</span>':'')+
+    (ms>=10*60000?'<span class="overdue-badge" data-overdue>'+langPick('超时','Overdue')+'</span>':'')+
     '</span></div>';
 }
 let adminTimerTick=null;
@@ -8571,7 +8615,7 @@ function startOrderTimerTick(){
       if(ms>=10*60000 && !badge){
         badge=document.createElement('span');
         badge.className='overdue-badge'; badge.dataset.overdue='';
-        badge.textContent='Overdue 超时'; el.appendChild(badge);
+        badge.textContent=(typeof langPick==='function'?langPick('超时','Overdue'):'超时'); el.appendChild(badge);
       }
     });
   },1000);
@@ -8764,6 +8808,20 @@ function orderCounts(list){
     dineCooking:dine.filter(isCookingOrder).length,
     dineUnpaidDone:dine.filter(o=>o.status==='done'&&!isPaid(o)).length};
 }
+function statusLabelPure(status){ const m={pending:['堂食待接单','Dine-in pending'],
+ confirmed:['已确认','Confirmed'],cooking:['制作中','Cooking'],served:['制作中','Cooking'],
+ done:['已完成','Done'],delivered:['已交付','Delivered'],cancelled:['已取消','Cancelled']};
+ const x=m[status]; return x?langPick(x[0],x[1]):(STATUS[status]||status); }
+function takeawayStateLabelPure(o){
+ if(o.status==='pending') return langPick('待确认','Pending');
+ if(o.status==='confirmed') return isPaid(o)
+   ?langPick('已付款待制作','Paid · awaiting kitchen')
+   :langPick('已确认待付款','Confirmed · awaiting payment');
+ if(o.status==='cooking'||o.status==='served') return langPick('制作中','Cooking');
+ if(o.status==='done') return langPick('🔔 可取餐','🔔 READY');
+ if(o.status==='delivered') return langPick('已交付','Delivered');
+ return statusLabelPure(o.status); }
+function paidLabelPure(o){ return isPaid(o)?langPick('已付款','Paid'):langPick('未付款','Unpaid'); }
 function takeawayStateLabel(o){
   if(o.status==='pending') return '待确认 Pending';
   if(o.status==='confirmed') return isPaid(o)
@@ -9080,8 +9138,9 @@ function openMergeModal(primary){
 }
 function mergeButtonHTML(table,cls){
   return '<button type="button" class="merge-table-btn '+(cls||'')+
-    '" data-merge-table="'+esc(table)+'" aria-label="Merge table '+
-    esc(table)+' 拼桌">Merge 拼桌</button>';
+    '" data-merge-table="'+esc(table)+'" aria-label="'+
+    esc(langPick('拼桌 '+table+'号桌','Merge table '+table))+'">'+
+    langPick('拼桌','Merge')+'</button>';
 }
 function tableSessionActionsHTML(table,total,groupId){
   /* deploy152: session/merge/release actions on a merged bill
@@ -9096,19 +9155,22 @@ function tableSessionActionsHTML(table,total,groupId){
   /* Merge must stay reachable for manual-order tables with no guest
      session (tester FAIL: button vanished entirely). Reopen/release
      still need a session. */
-  if(!sess) return '<span class="table-session-info">No active session 无会话 · New guests can order 新客可下单</span>'+
+  if(!sess) return '<span class="table-session-info">'+
+    langPick('无会话 · 新客可下单','No active session · New guests can order')+'</span>'+
     mergeButtonHTML(table);
   const open=sess.join_open ||
     parseDbTime(sess.join_window_until||0).getTime()>Date.now();
-  return '<span class="table-session-info">Devices 已加入 '+
-      Number(sess.device_count||1)+' 台 · Join window 加入窗口 '+
-      (open?'Open 开放 · '+joinWindowCountdownText(sess.join_window_until)
-           :'Closed 已关闭')+'</span>' +
+  return '<span class="table-session-info">'+
+      langPick('已加入 '+Number(sess.device_count||1)+' 台 · 加入窗口 '+
+        (open?'开放 · '+joinWindowCountdownText(sess.join_window_until):'已关闭'),
+        'Devices '+Number(sess.device_count||1)+' · Join window '+
+        (open?'Open · '+joinWindowCountdownText(sess.join_window_until):'Closed'))+'</span>' +
     '<button type="button" class="table-release-btn" data-reopen-join="'+esc(table)+
-      '">Reopen join 重新开放加入</button>' +
+      '">'+langPick('重新开放加入','Reopen join')+'</button>' +
     mergeButtonHTML(table) +
     '<button type="button" class="table-release-btn" data-release-table="'+esc(table)+
-      '" data-release-total="'+Number(total||0)+'">Release new table 释放开新桌</button>';
+      '" data-release-total="'+Number(total||0)+'">'+
+      langPick('释放开新桌','Release new table')+'</button>';
 }
 /* deploy151 (hang): ONE move-table button per table, in the
    table-card bottom actions -- not one per round. The anchor
@@ -9120,7 +9182,7 @@ function tableSessionActionsHTML(table,total,groupId){
 function moveTableButtonHTML(orderId){
   return '<button type="button" class="btn-modify" '+
     'style="color:#5a3d00!important;background:#ffe9a8!important" '+
-    'data-move-table="'+esc(orderId)+'">Move table 换桌</button>';
+    'data-move-table="'+esc(orderId)+'">'+langPick('换桌','Move table')+'</button>';
 }
 function orderCardHTML(o,opts){
   opts=opts||{};
@@ -9129,16 +9191,16 @@ function orderCardHTML(o,opts){
   const twBtn=(action,label,cls)=>'<button class="'+(cls||'btn-accept')+
     '" data-tw-action="'+action+'" data-id="'+o.id+'">'+label+'</button>';
   const nextBtn = tw
-    ? (o.status==='pending' ? twBtn('confirm','Confirm order 确认订单')
-      : o.status==='confirmed'&&!isPaid(o) ? twBtn('pay','Collect payment 收款')
-      : o.status==='confirmed' ? twBtn('start','Start cooking 开始制作')
-      : o.status==='cooking'||o.status==='served' ? twBtn('ready','Ready 可取餐','btn-serve')
-      : o.status==='done' ? twBtn('deliver','Confirm delivered 确认已交付','btn-done')
+    ? (o.status==='pending' ? twBtn('confirm',langPick('确认订单','Confirm order'))
+      : o.status==='confirmed'&&!isPaid(o) ? twBtn('pay',langPick('收款','Collect payment'))
+      : o.status==='confirmed' ? twBtn('start',langPick('开始制作','Start cooking'))
+      : o.status==='cooking'||o.status==='served' ? twBtn('ready',langPick('可取餐','Ready'),'btn-serve')
+      : o.status==='done' ? twBtn('deliver',langPick('确认已交付','Confirm delivered'),'btn-done')
       : '')
     : {
-    pending:'<button class="btn-accept" data-status="cooking" data-id="'+o.id+'">Accept 接单</button>',
-    cooking:'<button class="btn-serve" data-status="done" data-id="'+o.id+'">Complete 完成制作</button>',
-    served:'<button class="btn-done" data-status="done" data-id="'+o.id+'">Complete 完成制作</button>',
+    pending:'<button class="btn-accept" data-status="cooking" data-id="'+o.id+'">'+langPick('接单','Accept')+'</button>',
+    cooking:'<button class="btn-serve" data-status="done" data-id="'+o.id+'">'+langPick('完成制作','Complete')+'</button>',
+    served:'<button class="btn-done" data-status="done" data-id="'+o.id+'">'+langPick('完成制作','Complete')+'</button>',
     done:'', cancelled:''
   }[o.status]||'';
   const headTitle=merged
@@ -9155,63 +9217,63 @@ function orderCardHTML(o,opts){
             ?' '+groupRoleLabel(o.bill_group_id,o.table_no):'')
         :'')+'</span>'
    : tw ? '<span class="oc-table" style="font-size:30px;font-weight:900">🥡 '+
-        esc(takeawayNo(o)||'TAKEAWAY')+'</span> <span>外带</span>'
-   : '<span class="oc-table">Table '+esc(o.table_no)+' · '+esc(o.table_no)+' 号桌</span>';
+        esc(takeawayNo(o)||langPick('外带','TAKEAWAY'))+'</span> <span>'+langPick('外带','Takeaway')+'</span>'
+   : '<span class="oc-table">'+esc(tableLabel(o.table_no))+'</span>';
   return '<div class="order-card '+o.status+(merged?' round-card':'')+
     (o._isAddOn?' add-on':'')+
     (o.status==='done'?(isPaid(o)?' paid':' unpaid'):'')+(o._flash?' flash':'')+
     '" data-order-card="'+esc(o.id)+'" data-table-no="'+esc(o.table_no)+'"'+(merged?' data-round="'+round+'"':'')+'>' +
     '<div class="oc-head">'+headTitle +
-    '<span>'+(tw?'<span class="badge" style="background:#e85d1f;color:#fff">🥡 外带 TAKEAWAY</span> ':'')+
+    '<span>'+(tw?'<span class="badge" style="background:#e85d1f;color:#fff">🥡 '+langPick('外带','TAKEAWAY')+'</span> ':'')+
     '<span class="badge b-'+o.status+'"'+(tw&&o.status==='done'
       ?' style="background:#178a52;color:#fff;font-size:16px;padding:6px 14px"':'')+'>'+
-    (tw?takeawayStateLabel(o):STATUS[o.status])+'</span>'+
-    (tw&&o.addon_count?' <span class="badge" style="background:#f0a51c;color:#1c130e">加餐 Add-on ×'+o.addon_count+'</span>':'')+
-    (o._isAddOn?' <span class="badge addon-badge">Add-on 加菜</span>':'')+
-    (o.modified_at?' <span class="badge modified-badge">Modified 已修改</span>':'')+
-    (o.status==='done'?' <span class="badge '+(isPaid(o)?'b-served':'b-pending')+'">'+paidLabel(o)+'</span>':'')+
+    (tw?takeawayStateLabelPure(o):statusLabelPure(o.status))+'</span>'+
+    (tw&&o.addon_count?' <span class="badge" style="background:#f0a51c;color:#1c130e">'+langPick('加餐','Add-on')+' ×'+o.addon_count+'</span>':'')+
+    (o._isAddOn?' <span class="badge addon-badge">'+langPick('加菜','Add-on')+'</span>':'')+
+    (o.modified_at?' <span class="badge modified-badge">'+langPick('已修改','Modified')+'</span>':'')+
+    (o.status==='done'?' <span class="badge '+(isPaid(o)?'b-served':'b-pending')+'">'+paidLabelPure(o)+'</span>':'')+
     '</span></div>' +
     orderFlowHTML(o) + orderTimerHTML(o) +
     (tw&&(takeawayContactText(o)||o.customer_remark)
       ? '<div class="oc-time" style="font-size:15px;font-weight:800">'+
         esc([takeawayContactText(o),
-             o.customer_remark?'备注 '+o.customer_remark:''].filter(Boolean).join(' · '))+
+             o.customer_remark?langPick('备注 ','Note ')+o.customer_remark:''].filter(Boolean).join(' · '))+
         '</div>' : '') +
     '<div class="oc-time">'+fmtTime(o.created_at)+
-    (o.modified_at?' · Modified 已修改 '+esc(fmtDateTime(o.modified_at)):'')+'</div>' +
+    (o.modified_at?' · '+langPick('已修改','Modified')+' '+esc(fmtDateTime(o.modified_at)):'')+'</div>' +
     (!merged && o._tableOrderCount>1
-      ? '<div class="table-unpaid">Table unpaid 本桌未付 <b>'+money(o._tableUnpaidTotal)+
-        '</b> · '+o._tableOrderCount+(o._tableOrderCount===1?' round':' rounds')+'</div>' : '') +
+      ? '<div class="table-unpaid">'+langPick('本桌未付','Table unpaid')+' <b>'+money(o._tableUnpaidTotal)+
+        '</b> · '+langPick(o._tableOrderCount+'轮',o._tableOrderCount+(o._tableOrderCount===1?' round':' rounds'))+'</div>' : '') +
     '<div style="margin-top:8px">' + (o.items||[]).map(it=>
       '<div class="order-line"'+(tw&&String(it.remark||'').includes('加餐')
         ?' style="background:#fff3d6;border:2px solid #f0a51c;border-radius:10px;padding:6px 8px"':'')+
-      '><span>'+(tw&&String(it.remark||'').includes('加餐')?'➕ <b>加餐</b> ':'')+
+      '><span>'+(tw&&String(it.remark||'').includes('加餐')?'➕ <b>'+langPick('加餐','Add-on')+'</b> ':'')+
       '<b>'+dishNameHTML(it)+'</b> × '+
       (()=>{ const prev=(o.prev_items||[]).find(p=>String(p.menu_item_id)===String(it.menu_item_id));
-        if(!prev) return (o.prev_items&&o.prev_items.length?'新增 × ':'')+it.qty;
+        if(!prev) return (o.prev_items&&o.prev_items.length?langPick('新增','New')+' × ':'')+it.qty;
         return prev.qty!==it.qty
           ? '<s style="color:#c0392b">x'+prev.qty+'</s>→x'+it.qty : it.qty; })()+
       (it.remark?' <span class="r lang-keep">'+esc(it.remark)+'</span>':'')+
       '</span><span>'+itemAmountHTML(it)+'</span></div>'+toppingsHTML(it,o.items)).join('') + '</div>' +
-     ((o.return_items||[]).map(r=>'<div class="order-line" style="color:#c0392b"><span>↩ 退货 '+dishNameHTML(r)+' x'+r.qty+'</span><span>-'+money(r.amount||0)+'</span></div>').join('')) +
+     ((o.return_items||[]).map(r=>'<div class="order-line" style="color:#c0392b"><span>↩ '+langPick('退货','Return')+' '+dishNameHTML(r)+' x'+r.qty+'</span><span>-'+money(r.amount||0)+'</span></div>').join('')) +
      ((o.prev_items||[]).filter(p=>!(o.items||[]).some(it=>String(it.menu_item_id)===String(p.menu_item_id)))
-       .map(p=>'<div class="order-line" style="color:#c0392b"><span><s>'+dishNameHTML(p)+'</s> 已删除</span><span>x'+p.qty+'→x0</span></div>').join('')) +
-     '<div class="sum-row grand"><span>'+(merged?'Round total 本轮合计':'Total 合计')+
+       .map(p=>'<div class="order-line" style="color:#c0392b"><span><s>'+dishNameHTML(p)+'</s> '+langPick('已删除','Deleted')+'</span><span>x'+p.qty+'→x0</span></div>').join('')) +
+     '<div class="sum-row grand"><span>'+(merged?langPick('本轮合计','Round total'):langPick('合计','Total'))+
     '</span><span>'+money(o.total)+'</span></div>' +
-    (!isPaid(o)&&roundAdj(o.total)!==0?'<div class="sum-row"><span>Cash due 现金应收 (rounding '+(roundAdj(o.total)>0?'+':'')+money(roundAdj(o.total))+')</span><span>'+money(cashRound(o.total))+'</span></div>':'') +
+    (!isPaid(o)&&roundAdj(o.total)!==0?'<div class="sum-row"><span>'+langPick('现金应收','Cash due')+' ('+langPick('四舍五入','rounding')+' '+(roundAdj(o.total)>0?'+':'')+money(roundAdj(o.total))+')</span><span>'+money(cashRound(o.total))+'</span></div>':'') +
     (!merged && !tw && o.status==='done'
-      ? '<div class="pay-row no-print"><button type="button" class="pay-print-btn" data-print="'+o.id+'">Print bill 打印账单</button><button type="button" class="pay-btn'+
+      ? '<div class="pay-row no-print"><button type="button" class="pay-print-btn" data-print="'+o.id+'">'+langPick('打印账单','Print bill')+'</button><button type="button" class="pay-btn'+
         (isPaid(o)?' on':'')+'" data-paid-toggle="'+(!isPaid(o))+'" data-id="'+o.id+
         '" aria-pressed="'+isPaid(o)+'">'+
-        (isPaid(o)?'Mark unpaid 设为未付款':'Mark paid 标记已付款')+'</button></div>' : '') +
+        (isPaid(o)?langPick('设为未付款','Mark unpaid'):langPick('标记已付款','Mark paid'))+'</button></div>' : '') +
     '<div class="oc-actions no-print">'+nextBtn+
       /* deploy141 (hang): keep only the small merge in the bottom
          session row; the big merge beside Accept is removed.
          done+unpaid has no bottom row, so its sole merge stays. */
       (!tw && !merged && !isPaid(o) && o.status==='done'
         ? mergeButtonHTML(o.table_no) : '') +
-      (o.status==='done'?'':'<button class="btn-print" data-print="'+o.id+'">Print 打印小票</button>') +
-      (tw&&o.addon_count?'<button class="btn-print" data-print-addon="'+o.id+'">补打加餐小票</button>':'') +
+      (o.status==='done'?'':'<button class="btn-print" data-print="'+o.id+'">'+langPick('打印小票','Print')+'</button>') +
+      (tw&&o.addon_count?'<button class="btn-print" data-print-addon="'+o.id+'">'+langPick('补打加餐小票','Reprint add-on')+'</button>':'') +
 
       (!tw && (o.return_items||[]).length && staffRole()==='admin' ? '<button type="button" class="ghost-btn" style="color:#9c2b1e!important;background:#fff!important" data-undo-return="'+o.id+'">Undo return 撤销退货</button>' : '') +
       '</div>' +
@@ -9219,19 +9281,19 @@ function orderCardHTML(o,opts){
       ? (['pending','confirmed','cooking','done','delivered'].includes(o.status)||(o.status==='cancelled'&&(o.return_items||[]).length)
           ? '<div class="oc-cancel-row no-print">'+
             ((!isPaid(o)&&o.status!=='cooking')?'<button type="button" class="btn-modify" data-merchant-modify="'+o.id+
-              '">Modify 修改订单</button>':'')+
-            (o.status!=='cancelled'?'<button type="button" class="btn-modify" data-return-items="'+o.id+'">Return 退货</button>':'')+
+              '">'+langPick('修改订单','Modify')+'</button>':'')+
+            (o.status!=='cancelled'?'<button type="button" class="btn-modify" data-return-items="'+o.id+'">'+langPick('退货','Return')+'</button>':'')+
         ((o.return_items||[]).length&&staffRole()==='admin'?'<button type="button" class="ghost-btn" style="color:#9c2b1e!important;background:#fff!important" data-undo-return="'+o.id+'">Undo return 撤销退货</button>':'')+
             (o.status==='cancelled'?'':'<button class="btn-cancel" data-tw-action="cancel" data-id="'+o.id+'">'+
-            (o.status==='pending'?'Reject 拒绝接单'
-             :isPaid(o)?'Refund & cancel 退款取消':'Cancel order 取消订单')+
+            (o.status==='pending'?langPick('拒绝接单','Reject')
+             :isPaid(o)?langPick('退款取消','Refund & cancel'):langPick('取消订单','Cancel order'))+
             '</button>')+'</div>' : '')
       : (o.status==='pending'||o.status==='cooking'||o.status==='served')
       ? '<div class="oc-cancel-row no-print">'+
         ((!isPaid(o)||o.status==='cooking')&&o.status!=='served'
           ? '<button type="button" class="btn-modify" data-merchant-modify="'+o.id+
-            '">Modify 修改订单</button>' : '')+
-        '<button type="button" class="btn-modify" data-return-items="'+o.id+'">Return 退货</button>'+
+            '">'+langPick('修改订单','Modify')+'</button>' : '')+
+        '<button type="button" class="btn-modify" data-return-items="'+o.id+'">'+langPick('退货','Return')+'</button>'+
         /* deploy151: rounds inside a table card get NO move
            button (the card bottom has the one); only a lone
            single-round table card keeps it here. Grouped
@@ -9239,7 +9301,7 @@ function orderCardHTML(o,opts){
         (!merged&&!isPaid(o)&&!o.bill_group_id?moveTableButtonHTML(o.id):'')+
         (!merged && isOpenTableOrder(o)?tableSessionActionsHTML(o.table_no,o._tableUnpaidTotal||o.total,o.bill_group_id):'')+
         '<button class="btn-cancel" data-status="cancelled" data-id="'+
-        o.id+'">Cancel order 取消订单</button>'+
+        o.id+'">'+langPick('取消订单','Cancel order')+'</button>'+
         '</div>' : '') +
     '</div>';
 }
@@ -9273,7 +9335,7 @@ function tableCardHTML(rounds){
       :'<span class="lang-keep">'+(uiLang==='bi'
         ?'T'+esc(first.table_no)+' · '+esc(first.table_no)+'号桌'
         :esc(tableLabel(first.table_no)))+'</span>') +
-    '<small>'+sorted.length+' rounds 轮'+(isGroup?' · One bill 一张账单':' · Add-on 加菜合并')+'</small></div>' +
+    '<small>'+langPick(sorted.length+'轮',sorted.length+(sorted.length===1?' round':' rounds'))+(isGroup?' · '+langPick('一张账单','One bill'):' · '+langPick('加菜合并','Add-on'))+'</small></div>' +
     (isGroup
       /* deploy151: one breakdown ROW per table (label + its
          Unmerge button wrap inside the row) -- the old single
@@ -9310,21 +9372,21 @@ function tableCardHTML(rounds){
             '" data-unmerge-group="'+esc(groupId)+'">'+btn+
             '</button></div>';
         }).join('')+'</div>' : '') +
-    '<div class="table-card-totals">'+(isGroup?'Group total 拼桌合计':'Table total 本桌合计')+
+    '<div class="table-card-totals">'+(isGroup?langPick('拼桌合计','Group total'):langPick('本桌合计','Table total'))+
     ' <b>'+money(total)+'</b><br>' +
-    '<span class="unpaid">'+(isGroup?'Group unpaid 拼桌未付':'Unpaid 未付')+
+    '<span class="unpaid">'+(isGroup?langPick('拼桌未付','Group unpaid'):langPick('未付','Unpaid'))+
     ' <b>'+money(unpaid)+'</b></span></div></div>' +
     '<div class="table-rounds">' +
       sorted.map((o,i)=>orderCardHTML(o,{merged:true,round:i+1})).join('') +
     '</div>' +
     '<div class="table-card-actions no-print">' +
       '<button type="button" class="table-bill-btn" data-table-bill="'+esc(sessionId)+
-        '">'+(isGroup?'Print group bill 打印拼桌账单':'Print table bill 打印本桌账单')+'</button>' +
+        '">'+(isGroup?langPick('打印拼桌账单','Print group bill'):langPick('打印本桌账单','Print table bill'))+'</button>' +
       '<button type="button" class="table-paid-btn" data-table-paid="'+esc(sessionId)+
         '"'+(canPay?'':' aria-disabled="true" style="opacity:.42"')+'>'+(isGroup
-          ?'Mark group paid 整组标记已付款 '+money(unpaid)
-          :'Mark paid 标记已付款')+'</button>' +
-      (!allDone?'<span class="table-paid-note">Complete all rounds first 先完成全部轮次</span>':'') +
+          ?langPick('整组标记已付款','Mark group paid')+' '+money(unpaid)
+          :langPick('标记已付款','Mark paid'))+'</button>' +
+      (!allDone?'<span class="table-paid-note">'+langPick('先完成全部轮次','Complete all rounds first')+'</span>':'') +
       (canMove?moveTableButtonHTML(moveAnchor.id):'') +
       tableSessionActionsHTML(first.table_no,unpaid,groupId) +
     '</div></section>';
@@ -9349,8 +9411,8 @@ function adminIdleTableSessionsHTML(open){
   if(!idle.length) return '';
   return '<div class="board" style="margin-bottom:14px">'+idle.map(sess=>
     '<section class="table-card" data-idle-table-session="'+esc(sess.table_no)+'">'+
-    '<div class="table-card-head"><div class="table-card-title">Table '+esc(sess.table_no)+
-    ' · '+esc(sess.table_no)+' 号桌<small>Session active 本桌会话中</small></div></div>'+
+    '<div class="table-card-head"><div class="table-card-title">'+esc(tableLabel(sess.table_no))+
+    '<small>'+langPick('本桌会话中','Session active')+'</small></div></div>'+
     '<div class="table-card-actions no-print">'+
     tableSessionActionsHTML(sess.table_no,0)+'</div></section>').join('')+'</div>';
 }
@@ -9464,7 +9526,7 @@ function takeawayQueueHTML(list,stickyTop){
       'border:0;border-radius:10px;padding:8px 12px;cursor:pointer;'+
       'box-shadow:inset 4px 0 0 '+bar+'">'+
       '<span style="font-size:26px;font-weight:900;min-width:84px">'+esc(takeawayNo(o)||'—')+'</span>'+
-      '<span style="font-weight:900;flex:1">'+esc(takeawayStateLabel(o))+'</span>'+
+      '<span style="font-weight:900;flex:1">'+esc(takeawayStateLabelPure(o))+'</span>'+
       '<span style="font-weight:800">'+money(o.total)+'</span>'+
       '<span class="wait-time" data-queue-wait="'+esc(o.created_at)+'" style="font-weight:800;min-width:64px;text-align:right;color:'+
       (waitMs<600000?'#555':waitMs<1200000?'#B26A00':'#C62828')+'">⏱ '+
@@ -9509,16 +9571,16 @@ function adminTableOverviewHTML(open){
       ? '<span data-tile-elapsed data-created="'+esc(st.oldest.created_at)+'">'+
         elapsedText(Math.max(0,Date.now()-new Date(st.oldest.created_at).getTime()))+'</span>'
       : '—';
-    const short={pending:'Pending 待接单',cooking:'Cooking 制作中',
-      unpaid:'Unpaid 完成未付',occupied:'Occupied 已入座',
-      empty:'Empty 空桌'}[st.state]||st.label;
+    const short={pending:langPick('待接单','Pending'),cooking:langPick('制作中','Cooking'),
+      unpaid:langPick('完成未付','Unpaid'),occupied:langPick('已入座','Occupied'),
+      empty:langPick('空桌','Empty')}[st.state]||st.label;
     const sel=String(adminTableFilter)===String(t);
     return '<button type="button" class="table-tile '+st.state+(sel?' sel':'')+
       '" data-table-tile="'+esc(t)+'" data-tile-state="'+st.state+
-      '" aria-pressed="'+sel+'" title="Table '+esc(t)+' '+esc(st.label)+
-      (st.state==='empty'?' · Tap for manual order 点空桌手动开单':'')+
-      (st.unpaid>0.004?' · Unpaid 未付 '+money(st.unpaid):'')+
-      '" aria-label="Table '+esc(t)+' '+esc(st.label)+'">'+
+      '" aria-pressed="'+sel+'" title="'+esc(tableLabel(t))+' '+esc(short)+
+      (st.state==='empty'?' · '+langPick('点空桌手动开单','Tap for manual order'):'')+
+      (st.unpaid>0.004?' · '+langPick('未付','Unpaid')+' '+money(st.unpaid):'')+
+      '" aria-label="'+esc(tableLabel(t))+' '+esc(short)+'">'+
       '<div class="tt-no">T'+esc(t)+'</div>'+
       '<div class="tt-state">'+short+'</div>'+
       '<div class="tt-meta'+(st.groupTables.length>1?' tt-merged':'')+'">'+(st.groupTables.length>1
@@ -9526,8 +9588,8 @@ function adminTableOverviewHTML(open){
           esc(groupTablesLabel(st.groupId,st.groupTables,true))+'</span>'
         : st.state==='unpaid'&&st.unpaid>0.004
         ? money(st.unpaid)
-        : st.state==='empty' ? '＋ Manual 手动开单'
-        : (st.oldest?elapsed:'—')+(st.rounds>1?' · '+st.rounds+' rounds 轮':''))+
+        : st.state==='empty' ? '＋ '+langPick('手动开单','Manual')
+        : (st.oldest?elapsed:'—')+(st.rounds>1?' · '+langPick(st.rounds+'轮',st.rounds+' rounds'):''))+
       '</div></button>';
   }).join('');
   const twOpen=orderCounts(adminOrders).tw;
@@ -9535,18 +9597,19 @@ function adminTableOverviewHTML(open){
   const cnt={all:_dc.dineActive,takeaway:dedupeOrders(twOpen).length,
     pending:_dc.dinePending,cooking:_dc.dineCooking,
     unpaid:_dc.dineUnpaidDone};
-  const filters=[['all','All dine-in 堂食全部'],['takeaway','🥡 Takeaway 外带'],
-    ['pending','Dine-in pending 堂食待接单'],
-    ['cooking','Dine-in cooking 堂食制作中'],['unpaid','Dine-in done unpaid 堂食完成未付']];
+  const filters=[['all',langPick('堂食全部','All dine-in')],['takeaway','🥡 '+langPick('外带','Takeaway')],
+    ['pending',langPick('堂食待接单','Dine-in pending')],
+    ['cooking',langPick('堂食制作中','Dine-in cooking')],
+    ['unpaid',langPick('堂食完成未付','Dine-in done unpaid')]];
   const tablesPart='<div class="table-overview"><div class="table-tiles">'+tiles+'</div></div>';
   return '<div class="merchant-order-dock no-print" data-order-dock>'+tablesPart+
-    '<div class="order-filters" role="group" aria-label="Filter 筛选">'+
+    '<div class="order-filters" role="group" aria-label="'+langPick('筛选','Filter')+'">'+
     filters.map(([k,label])=>'<button type="button" data-order-filter="'+k+'"'+
       (adminOrderFilter===k&&!adminTableFilter&&adminTab!=='overview'?' class="on" aria-pressed="true"':' aria-pressed="false"')+
       '>'+label+' · '+orderCountText(cnt[k])+'</button>').join('')+
     (adminTableFilter?'<button type="button" class="on" data-clear-table-filter '+
       'aria-pressed="true">T'+esc(adminTableFilter)+' ✕</button>':'')+
-    '<span class="dock-hint">Tap empty table = manual order 点空桌手动开单 · Tap occupied to filter 点有单桌只看该桌</span>'+
+    '<span class="dock-hint">'+langPick('点空桌手动开单 · 点有单桌只看该桌','Tap empty table = manual order · Tap occupied to filter')+'</span>'+
     '</div></div>';
 }
 function unitMatchesFilter(unit){
@@ -9566,13 +9629,13 @@ function unitMatchesFilter(unit){
 
 function finishedOrderRowHTML(o){
   const open=expandedFinished.has(String(o.id));
-  const state=o.status==='cancelled' ? 'Cancelled 已取消'
-    : isPaid(o) ? 'Paid 已付款' : 'Done 已完成';
+  const state=o.status==='cancelled' ? langPick('已取消','Cancelled')
+    : isPaid(o) ? langPick('已付款','Paid') : langPick('已完成','Done');
   const badge=o.status==='cancelled'?'b-cancelled':isPaid(o)?'b-served':'b-done';
   return '<div class="finished-row'+(open?' open':'')+'" data-finished-row="'+esc(o.id)+'">'+
     '<button type="button" class="finished-head" data-finished-toggle="'+esc(o.id)+'" '+
     'aria-expanded="'+open+'">'+
-    '<span class="fh-table">'+(isTakeawayOrder(o)?'🥡 外带':'T'+esc(o.table_no))+'</span>'+
+    '<span class="fh-table">'+(isTakeawayOrder(o)?'🥡 '+langPick('外带','Takeaway'):'T'+esc(o.table_no))+'</span>'+
     '<span class="fh-time">'+esc(fmtDateTime(o.created_at).slice(0,16))+'</span>'+
     '<span class="badge '+badge+'">'+state+'</span>'+
     '<span class="fh-total">'+money(o.total)+'</span>'+
@@ -9580,24 +9643,24 @@ function finishedOrderRowHTML(o){
     '<div class="finished-detail" data-finished-detail="'+esc(o.id)+'"'+(open?'':' hidden')+'>'+
     '<div class="oc-time">#'+esc(shortOrderNo(o))+
     (isTakeawayOrder(o)
-      ? ' · 🥡 TAKEAWAY 外带'+(o.pickup_no?' '+esc(o.pickup_no):'')+
+      ? ' · 🥡 '+langPick('外带','TAKEAWAY')+(o.pickup_no?' '+esc(o.pickup_no):'')+
         (takeawayContactText(o)?' · '+esc(takeawayContactText(o)):'')
-      : ' · Table '+esc(o.table_no)+' · '+esc(o.table_no)+' 号桌')+
-    (o.modified_at?' · <span class="modified-badge">Modified 已修改</span>':'')+'</div>'+
+      : ' · '+esc(tableLabel(o.table_no)))+
+    (o.modified_at?' · <span class="modified-badge">'+langPick('已修改','Modified')+'</span>':'')+'</div>'+
     '<div style="margin-top:8px">'+(o.items||[]).map(it=>
       '<div class="order-line"><span><b>'+dishNameHTML(it)+'</b> × '+it.qty+
       (it.remark?' <span class="r lang-keep">'+esc(it.remark)+'</span>':'')+
       '</span><span>'+itemAmountHTML(it)+'</span></div>'+
       toppingsHTML(it,o.items)).join('')+'</div>'+
     ((o.return_items||[]).map(r=>'<div class="order-line" style="color:#c0392b"><span>↩ 退货 '+dishNameHTML(r)+' x'+r.qty+'</span><span>-'+money(r.amount||0)+'</span></div>').join(''))+
-    '<div class="sum-row grand"><span>Total 合计</span><span>'+money(o.total)+'</span></div>'+
+    '<div class="sum-row grand"><span>'+langPick('合计','Total')+'</span><span>'+money(o.total)+'</span></div>'+
     '<div class="finished-actions no-print">'+
     ((o.return_items||[]).length&&staffRole()==='admin'?'<button type="button" class="ghost-btn" style="color:#9c2b1e!important;background:#fff!important" data-undo-return="'+esc(o.id)+'">Undo return 撤销退货</button>':'')+
-    '<button type="button" class="table-bill-btn" data-print="'+esc(o.id)+'">Print 打印小票</button>'+
+    '<button class="table-bill-btn" data-print="'+esc(o.id)+'">'+langPick('打印小票','Print')+'</button>'+
     (o.status==='done'
       ? '<button type="button" class="table-paid-btn" data-paid-toggle="'+(!isPaid(o))+
         '" data-id="'+esc(o.id)+'">'+
-        (isPaid(o)?'Mark unpaid 设为未付款':'Mark paid 标记已付款')+'</button>' : '')+
+        (isPaid(o)?langPick('设为未付款','Mark unpaid'):langPick('标记已付款','Mark paid'))+'</button>' : '')+
     '</div></div></div>';
 }
 function adminFinishedHTML(finished){
@@ -9611,17 +9674,17 @@ function adminFinishedHTML(finished){
       ...(o.items||[]).flatMap(it=>[it.name,it.name_en])].join(' ').toLowerCase();
     return hay.includes(q);
   }).slice(0,50);
-  const filters=[['all','All 全部'],['paid','Paid 已付款'],
-    ['done','Done 已完成'],['cancelled','Cancelled 已取消']];
+  const filters=[['all',langPick('全部','All')],['paid',langPick('已付款','Paid')],
+    ['done',langPick('已完成','Done')],['cancelled',langPick('已取消','Cancelled')]];
   return '<div class="finished-tools no-print">'+
-    '<input type="search" id="finished-search" placeholder="Search 搜索" '+
-    'value="'+esc(adminFinishedQuery)+'" aria-label="Search finished orders 搜索已结束订单">'+
+    '<input type="search" id="finished-search" placeholder="'+langPick('搜索','Search')+'" '+
+    'value="'+esc(adminFinishedQuery)+'" aria-label="'+langPick('搜索已结束订单','Search finished orders')+'">'+
     filters.map(([k,label])=>'<button type="button" data-finished-filter="'+k+'"'+
       (adminFinishedFilter===k?' class="on" aria-pressed="true"':' aria-pressed="false"')+
       '>'+label+'</button>').join('')+'</div>'+
     (list.length
       ? '<div class="finished-list">'+list.map(finishedOrderRowHTML).join('')+'</div>'
-      : '<div class="empty">No finished orders 暂无已结束订单</div>');
+      : '<div class="empty">'+langPick('暂无已结束订单','No finished orders')+'</div>');
 }
 
 
@@ -9919,14 +9982,14 @@ function adminOverviewHTML(){
   const dinePending=_oc.dinePending, twPending=_oc.twPending;
   const twDone=_oc.twReady, cooking=_oc.cooking;
   return '<div style="display:flex;gap:14px;flex-wrap:wrap;font-weight:900;font-size:17px;margin:4px 0 12px">'+
-    '<span>Dine-in pending 堂食待接单'+boardBadge(dinePending)+'</span>'+
-    '<span>Takeaway pending 外带待确认/待付款'+boardBadge(twPending)+'</span>'+
-    '<span>Ready 可取餐'+boardBadge(twDone)+'</span><span>Cooking 制作中'+boardBadge(cooking)+'</span>'+
-    '<button type="button" class="mini-btn" id="merchant-unlock-reset" style="margin-left:auto;height:44px;border-radius:99px">🔓 Unlock/reset device lock 解锁/重置设备锁</button></div>'+
+    '<span>'+langPick('堂食待接单','Dine-in pending')+boardBadge(dinePending)+'</span>'+
+    '<span>'+langPick('外带待确认/待付款','Takeaway pending')+boardBadge(twPending)+'</span>'+
+    '<span>'+langPick('可取餐','Ready')+boardBadge(twDone)+'</span><span>'+langPick('制作中','Cooking')+boardBadge(cooking)+'</span>'+
+    '<button type="button" class="mini-btn" id="merchant-unlock-reset" style="margin-left:auto;min-height:44px;border-radius:99px">🔓 '+langPick('解锁/重置设备锁','Unlock/reset device lock')+'</button></div>'+
     adminTableOverviewHTML(open)+
-    '<h3 style="margin:16px 0 8px">🥡 Takeaway queue 外带排队（'+twOpen.length+'）</h3>'+
+    '<h3 style="margin:16px 0 8px">🥡 '+langPick('外带排队','Takeaway queue')+'（'+twOpen.length+'）</h3>'+
     (twOpen.length?takeawayQueueHTML(twOpen,'var(--admin-header-h,100px)')
-      :'<div class="empty">No takeaway orders 暂无外带订单</div>');
+      :'<div class="empty">'+langPick('暂无外带订单','No takeaway orders')+'</div>');
 }
 function adminOrdersHTML(mode){
   mode=mode||'dinein';
@@ -9971,9 +10034,9 @@ function adminOrdersHTML(mode){
       (mode==='takeaway'?isTakeawayOrder(o):!isTakeawayOrder(o)) &&
       !isOpenTableOrder(o) && !displayed.has(String(o.id)))
     .sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
-  let html = '<h3 style="margin:2px 0 8px;font-size:16px">In progress 进行中（'+activeCount+'）'+
-    (unpaidDoneCount?' · Done unpaid 已完成未付款（'+unpaidDoneCount+'）':'')+
-    ' · Oldest first 先到先做</h3>';
+  let html = '<h3 style="margin:2px 0 8px;font-size:16px">'+langPick('进行中','In progress')+'（'+activeCount+'）'+
+    (unpaidDoneCount?' · '+langPick('已完成未付款','Done unpaid')+'（'+unpaidDoneCount+'）':'')+
+    ' · '+langPick('先到先做','Oldest first')+'</h3>';
   if(mode==='dinein'){ html += adminTableOverviewHTML(open);
   html += adminIdleTableSessionsHTML(open); }
   const shownUnits=mode==='takeaway' ? [] : units.filter(unitMatchesFilter);
@@ -9983,8 +10046,8 @@ function adminOrdersHTML(mode){
     (adminOrderFilter==='cooking'&&['cooking','served'].includes(o.status))||
     (adminOrderFilter==='unpaid'&&o.status==='done'&&!isPaid(o)));
   if(mode==='takeaway' && twShown.length && !adminTableFilter)
-    html += '<h3 style="margin:14px 0 8px">🥡 Takeaway 外带（'+twShown.length+
-      '）· 确认→付款→制作→完成→交付，付款后才进厨房</h3>'+
+    html += '<h3 style="margin:14px 0 8px">🥡 '+langPick('外带','Takeaway')+'（'+twShown.length+
+      '）· '+langPick('确认→付款→制作→完成→交付，付款后才进厨房','Confirm → Pay → Cooking → Done → Delivered; kitchen after payment')+'</h3>'+
       '<div style="width:100%">'+takeawayQueueHTML(twShown)+'</div>'+
       '<div class="board" data-takeaway-board style="width:100%">'+
       twShown.map(o=>orderCardHTML(o)).join('')+'</div>';
@@ -9992,19 +10055,19 @@ function adminOrdersHTML(mode){
       unit.rounds.length>1 ? tableCardHTML(unit.rounds) : orderCardHTML(unit.rounds[0])
     ).join('')+'</div>'
     : '<div class="empty"><span class="big" aria-hidden="true">—</span>'+
-      (units.length?'No orders in this filter 此筛选暂无订单'
-        :'No active orders 暂无进行中的订单<br>New QR orders ring here 顾客扫码下单后这里会响铃提醒')+'</div>';
+      (units.length?langPick('此筛选暂无订单','No orders in this filter')
+        :langPick('暂无进行中的订单','No active orders')+'<br>'+langPick('顾客扫码下单后这里会响铃提醒','New QR orders ring here'))+'</div>';
   if(mode==='takeaway' && !twShown.length)
-    html += '<div class="empty">No takeaway orders 暂无外带订单</div>';
+    html += '<div class="empty">'+langPick('暂无外带订单','No takeaway orders')+'</div>';
   const closedToday = closingSnapshot &&
     closingSnapshot.business_date===businessDateStr();
   if(finished.length && closedToday && !showFinishedAfterClose)
-    html += '<h3 style="margin:22px 0 12px;color:var(--mut)">Finished 已结束（'+finished.length+
-      '）· Closed today 今日已结账</h3>' +
-      '<button class="mini-btn no-print" id="show-finished">Show 显示已结束订单</button>';
+    html += '<h3 style="margin:22px 0 12px;color:var(--mut)">'+langPick('已结束','Finished')+'（'+finished.length+
+      '）· '+langPick('今日已结账','Closed today')+'</h3>' +
+      '<button class="mini-btn no-print" id="show-finished">'+langPick('显示已结束订单','Show finished')+'</button>';
   else if(finished.length)
     html += '<section class="finished-section"><h3 style="margin:0 0 12px;color:var(--mut)">'+
-      'Finished 已结束（'+finished.length+'）</h3>'+adminFinishedHTML(finished)+'</section>';
+      langPick('已结束','Finished')+'（'+finished.length+'）</h3>'+adminFinishedHTML(finished)+'</section>';
   return html;
 }
 
@@ -10022,29 +10085,29 @@ function kdsCardHTML(o){
     '" data-kds-card="'+esc(o.id)+'">' +
     '<div class="kds-card-head"><div class="kds-table">'+
     (isTakeawayOrder(o)
-      ? '<span style="font-size:34px;font-weight:900">🥡 '+esc(takeawayNo(o)||'TAKEAWAY')+'</span>'+
-        '<small>外带'+(takeawayContactText(o)?' · '+esc(takeawayContactText(o)):'')+
-        (o.addon_count?' · 加餐×'+o.addon_count:'')+'</small>'
-      : 'Table '+esc(o.table_no)+
-        '<small>'+esc(o.table_no)+' 号桌 · #'+esc(shortOrderNo(o))+'</small>')+
+      ? '<span style="font-size:34px;font-weight:900">🥡 '+esc(takeawayNo(o)||langPick('外带','TAKEAWAY'))+'</span>'+
+        '<small>'+langPick('外带','Takeaway')+(takeawayContactText(o)?' · '+esc(takeawayContactText(o)):'')+
+        (o.addon_count?' · '+langPick('加餐','Add-on')+'×'+o.addon_count:'')+'</small>'
+      : esc(tableLabel(o.table_no))+
+        '<small>#'+esc(shortOrderNo(o))+'</small>')+
     '</div>' +
     '<div class="kds-meta"><span class="kds-status">'+
-      (awaiting?'Paid · awaiting kitchen 已付款待制作':cooking?'Cooking 制作中':'Dine-in pending 堂食待接单')+'</span>' +
-    (o._roundNo>1?'<br><span class="kds-addon-badge">Add-on Round '+o._roundNo+' 加菜第'+o._roundNo+'轮</span>'
-      :'<br><span class="kds-addon-badge">Round 1 第一轮</span>') +
+      (awaiting?langPick('已付款待制作','Paid · awaiting kitchen'):cooking?langPick('制作中','Cooking'):langPick('堂食待接单','Dine-in pending'))+'</span>' +
+    (o._roundNo>1?'<br><span class="kds-addon-badge">'+langPick('加菜第'+o._roundNo+'轮','Add-on Round '+o._roundNo)+'</span>'
+      :'<br><span class="kds-addon-badge">'+langPick('第一轮','Round 1')+'</span>') +
     '<div class="kds-timer '+kdsTimerClass(ms)+'" data-kds-timer="'+esc(o.created_at)+'">'+
       kdsElapsedText(ms)+'</div>' +
-    '<div class="kds-clock">'+esc(fmtDateTime(o.created_at).slice(11,16))+' 下单</div></div></div>' +
+    '<div class="kds-clock">'+esc(fmtDateTime(o.created_at).slice(11,16))+' '+langPick('下单','Ordered')+'</div></div></div>' +
     (o._tableOrderCount>1
-      ? '<div class="kds-table-unpaid">Table unpaid 本桌未付 '+money(o._sessionUnpaidTotal!=null?o._sessionUnpaidTotal:o._tableUnpaidTotal)+'</div>' : '') +
+      ? '<div class="kds-table-unpaid">'+langPick('本桌未付','Table unpaid')+' '+money(o._sessionUnpaidTotal!=null?o._sessionUnpaidTotal:o._tableUnpaidTotal)+'</div>' : '') +
     '<div class="kds-items">' + (o.items||[]).map(it=>
       '<div class="kds-line"'+(String(it.remark||'').includes('加餐')
         ?' style="background:#fff3d6;border:3px solid #f0a51c;border-radius:12px;padding:6px"':'')+
       '><span class="kds-qty">×'+esc(it.qty)+'</span>' +
-      '<div class="kds-dish">'+(String(it.remark||'').includes('加餐')?'➕ <b>加餐 ADD-ON</b> ':'')+
+      '<div class="kds-dish">'+(String(it.remark||'').includes('加餐')?'➕ <b>'+langPick('加餐','ADD-ON')+'</b> ':'')+
       dishNameHTML(it) +
       (isPlainSplitLine(it,o.items)
-        ? '<div class="kds-topping">Plain 原味</div>' : '') +
+        ? '<div class="kds-topping">'+langPick('原味','Plain')+'</div>' : '') +
       normalizeToppings(it.toppings).filter(t=>t.qty>0).map(t=>
         '<div class="kds-topping">+ '+toppingNameHTML(t)+' × '+(t.qty*Math.max(1,Number(it.qty)||1))+'</div>').join('') +
       (it.remark?'<div class="kds-remark lang-keep">'+langPick('备注：','Note: ')+remarkHTML(it.remark)+'</div>':'') +
@@ -10052,12 +10115,12 @@ function kdsCardHTML(o){
     '<div class="kds-actions no-print">' +
       (isTakeawayOrder(o)
         ? (awaiting
-          ? '<button class="kds-main" data-tw-action="start" data-id="'+esc(o.id)+'">Start 开始制作</button>'
-          : '<button class="kds-main" data-tw-action="ready" data-id="'+esc(o.id)+'">Ready 完成可取餐</button>')
+          ? '<button class="kds-main" data-tw-action="start" data-id="'+esc(o.id)+'">'+langPick('开始制作','Start')+'</button>'
+          : '<button class="kds-main" data-tw-action="ready" data-id="'+esc(o.id)+'">'+langPick('完成可取餐','Ready')+'</button>')
         : cooking
-        ? '<button class="kds-main" data-status="done" data-id="'+esc(o.id)+'">Done 完成出餐</button>'
-        : '<button class="kds-main" data-status="cooking" data-id="'+esc(o.id)+'">Start 开始制作</button>') +
-      '<button class="kds-print" data-kds-print="'+esc(o.id)+'" title="Print merchant copy 打印商家联">Print 商家联</button>' +
+        ? '<button class="kds-main" data-status="done" data-id="'+esc(o.id)+'">'+langPick('完成出餐','Done')+'</button>'
+        : '<button class="kds-main" data-status="cooking" data-id="'+esc(o.id)+'">'+langPick('开始制作','Start')+'</button>') +
+      '<button class="kds-print" data-kds-print="'+esc(o.id)+'" title="'+langPick('打印商家联','Print merchant copy')+'">'+langPick('商家联','Print')+'</button>' +
     '</div></article>';
 }
 function adminKitchenHTML(){
@@ -10079,9 +10142,9 @@ function adminKitchenHTML(){
     if(unit.rounds.length===1) return kdsCardHTML(unit.rounds[0]);
     const first=unit.rounds[0];
     return '<section class="kds-group" data-kds-table-group="'+esc(first.table_no)+'">' +
-      '<div class="kds-group-head"><span>Table '+esc(first.table_no)+' · '+
-      esc(first.table_no)+' 号桌 · '+unit.rounds.length+(unit.rounds.length===1?' round':' rounds')+'</span>' +
-      '<span>Table unpaid 本桌未付 '+money(first._sessionUnpaidTotal!=null?first._sessionUnpaidTotal:first._tableUnpaidTotal)+'</span></div>' +
+      '<div class="kds-group-head"><span>'+esc(tableLabel(first.table_no))+' · '+
+      langPick(unit.rounds.length+'轮',unit.rounds.length+(unit.rounds.length===1?' round':' rounds'))+'</span>' +
+      '<span>'+langPick('本桌未付','Table unpaid')+' '+money(first._sessionUnpaidTotal!=null?first._sessionUnpaidTotal:first._tableUnpaidTotal)+'</span></div>' +
       '<div class="kds-group-grid">'+unit.rounds.map(kdsCardHTML).join('')+'</div></section>';
   }).join('');
   /* deploy121: three distinct stages, no duplicate "To cook".
@@ -10096,10 +10159,10 @@ function adminKitchenHTML(){
     ['done','delivered'].includes(o.status) &&
     businessDateStr(o.updated_at||o.created_at)===today).length;
   const rc=receiptSettings();
-  const stat=(n,en,zh)=>'<div class="kds-stat"><b>'+n+'</b><span>'+en+' '+zh+'</span></div>';
-  return '<section class="kds" id="kds-panel" aria-label="Kitchen display 后厨屏">' +
-    '<div class="kds-head"><div class="kds-title">Kitchen 后厨' +
-    '<small>KITCHEN DISPLAY · OLDEST FIRST 先到先做</small></div>' +
+  const stat=(n,en,zh)=>'<div class="kds-stat"><b>'+n+'</b><span>'+langPick(zh,en)+'</span></div>';
+  return '<section class="kds" id="kds-panel" aria-label="'+langPick('后厨屏','Kitchen display')+'">' +
+    '<div class="kds-head"><div class="kds-title">'+langPick('后厨','Kitchen') +
+    '<small>'+langPick('先到先做','KITCHEN DISPLAY · OLDEST FIRST')+'</small></div>' +
     '<div class="kds-stats">'+stat(pending,'Pending','待接单')+
       stat(awaiting,'To cook','待制作')+stat(cooking,'Cooking','制作中')+
       stat(doneToday,'Done today','今日完成')+'</div>' +
@@ -10108,14 +10171,14 @@ function adminKitchenHTML(){
         ? '<button class="kds-tool" id="kds-exit-lock">Exit kitchen mode 退出后厨模式</button>' +
           '<button class="kds-tool" id="kds-to-merchant">Merchant 商家后台</button>'
         : '<button class="kds-tool'+(rc.autoPrint?' on':'')+'" id="kds-auto-print" '+
-          'aria-pressed="'+!!rc.autoPrint+'">Auto print 自动打印商家联 '+(rc.autoPrint?'ON 开':'OFF 关')+'</button>' +
-          '<button class="kds-tool" id="kds-lock">Kitchen mode 后厨模式</button>') +
-      '<button class="kds-tool" id="kds-fullscreen">Fullscreen 全屏</button>' +
+          'aria-pressed="'+!!rc.autoPrint+'">'+langPick('自动打印商家联','Auto print')+' '+(rc.autoPrint?langPick('开','ON'):langPick('关','OFF'))+'</button>' +
+          '<button class="kds-tool" id="kds-lock">'+langPick('后厨模式','Kitchen mode')+'</button>') +
+      '<button class="kds-tool" id="kds-fullscreen">'+langPick('全屏','Fullscreen')+'</button>' +
     '</div></div>' +
     (kitchenMode?'<p class="kds-note" style="color:var(--mut);font-size:12.5px;margin:0 0 10px">Kitchen mode stays on this tab until Exit with Admin PIN or the tab is closed — the Merchant link in this tab will still show this screen. 后厨模式留在本标签页，管理员密码退出或关标签页才解除；同标签打开商家链接仍是后厨屏。</p>':'') +
     (active.length
       ? '<div class="kds-grid">'+kdsUnitsHTML+'</div>'
-      : '<div class="kds-empty"><b>All clear 全部出餐</b>暂无后厨订单 No kitchen orders<br>新订单到会响铃并闪烁</div>') +
+      : '<div class="kds-empty"><b>'+langPick('全部出餐','All clear')+'</b>'+langPick('暂无后厨订单','No kitchen orders')+'<br>'+langPick('新订单到会响铃并闪烁','New orders ring and flash')+'</div>') +
     '</section>';
 }
 function bindKitchen(){
@@ -10766,13 +10829,13 @@ function adminClosingHTML(){
     '<div class="closing-actions no-print">' +
     '<span class="field"><label>Business date 营业日（开始日）</label>' +
     '<input type="date" id="closing-date" value="'+esc(closingDate)+'"></span>' +
-    '<button class="mini-btn" id="closing-csv">Export CSV 导出</button>' +
+    '<button class="mini-btn" id="closing-csv">'+langPick('导出 CSV','Export CSV')+'</button>' +
     '<span class="field"><label>From business day 起（营业日）</label>' +
     '<input type="date" id="csv-from" value="'+esc(closingDate)+'"></span>' +
     '<span class="field"><label>To business day 止（营业日）</label>' +
     '<input type="date" id="csv-to" value="'+esc(closingDate)+'"></span>' +
-    '<button class="mini-btn" id="closing-csv-range">Export CSV range 导出CSV区间</button>' +
-    '<button class="mini-btn" id="closing-csv-all">Export CSV all 导出CSV全部</button>' +
+    '<button class="mini-btn" id="closing-csv-range">'+langPick('导出 CSV 区间','Export CSV range')+'</button>' +
+    '<button class="mini-btn" id="closing-csv-all">'+langPick('导出 CSV 全部','Export CSV all')+'</button>' +
     '<button class="mini-btn" id="closing-print">Print closing 打印结账单</button>' +
     '<span class="field"><label>Business start 营业开始（之前不计营业额）</label>' +
     '<input type="time" id="closing-business-start" data-biz-start-input value="'+
@@ -10813,11 +10876,10 @@ function categoryTilesHTML(){
     'data-cat-tile="'+esc(c.cat)+'" data-cat-en="'+esc(c.en||'')+'" '+
     'data-cat-emoji="'+esc(c.icon||'all')+'">' +
     '<span class="ck">✓</span><span class="ci">'+iconSVG(c.icon)+'</span>' +
-    '<span class="ce">'+esc(c.en||c.cat)+'</span>' +
-    (c.en?'<span class="cz">'+esc(c.cat)+'</span>':'')+'</button>').join('') +
+    '<span class="ce lang-keep">'+esc(langPick(c.cat,c.en||c.cat))+'</span>' +
+    '</button>').join('') +
     '<button type="button" class="cat-tile new-cat" id="m-cat-new">' +
-    '<span class="ci">'+iconSVG('plus')+'</span><span class="ce">New category</span>' +
-    '<span class="cz">新分类</span></button>';
+    '<span class="ci">'+iconSVG('plus')+'</span><span class="ce">'+langPick('新分类','New category')+'</span></button>';
 }
 /* deploy138: menu price guard. Hard cap RM9999 (dish or topping);
    at/above RM1000 saving needs an explicit confirm, so a typo
@@ -11348,7 +11410,7 @@ function adminSettingsHTML(){
     '<input id="s-url" placeholder="https://xxxx.supabase.co" value="'+esc(conn.supabaseUrl||CFG.supabaseUrl||'')+'"></div>' +
     '<div class="field"><label>anon public key</label>' +
     '<input id="s-key" placeholder="eyJhbGciOi..." value="'+esc(conn.supabaseAnonKey||'')+'"></div>' +
-    '<button class="big-btn" id="s-conn-save">Save & switch to live 保存并切换到正式模式</button>' +
+    '<button class="big-btn" id="s-conn-save">'+langPick('保存并切换到正式模式','Save & switch to live')+'</button>' +
     '<button class="ghost-btn" id="s-conn-clear">Clear local connection 清除本机连接（回到演示模式）</button></div>';
 }
 function setDishFormImage(url){
@@ -13484,9 +13546,9 @@ function manualCommonIds(items){
 function manualPickerHTML(prefix){
   return '<div class="mp-search-wrap">'
     +'<input id="'+prefix+'-search" class="mp-search" type="search" '
-    +'placeholder="🔍 搜菜名 / Search dish…" autocomplete="off">'
+    +'placeholder="🔍 '+langPick('搜菜名','Search dish')+'…" autocomplete="off">'
     +'<button type="button" class="mp-clear" id="'+prefix+'-clear" '
-    +'aria-label="Clear search 清除搜索" hidden>×</button></div>'
+    +'aria-label="'+langPick('清除搜索','Clear search')+'" hidden>×</button></div>'
     +'<div id="'+prefix+'-cats" class="mp-cats" role="tablist"></div>'
     +'<div id="'+prefix+'-list" class="manual-order-list"></div>'
     +'<div id="'+prefix+'-tray" class="mp-tray"></div>';
@@ -13514,7 +13576,7 @@ function setupManualPicker(mask,prefix,cart,totalId,submitId){
     const n=cart[m.id]||0;
     const st=effectiveStock(m,adminMenu);
     const low=(st!==null && st<=lowStockThreshold())
-      ?'<span class="mp-low">剩 '+st+' left</span>':'';
+      ?'<span class="mp-low">'+langPick('剩 '+st,st+' left')+'</span>':'';
     return '<div class="mp-row'+(n?' sel':'')+'">'
       +'<button type="button" class="mp-main" data-mp-inc="'+esc(m.id)+'" '
       +'aria-label="+1 '+esc(dishAltText(m))+'">'
@@ -13544,7 +13606,7 @@ function setupManualPicker(mask,prefix,cart,totalId,submitId){
       +esc(key)+'">'+label+'<small>'+count+'</small></button>';
     document.getElementById(prefix+'-cats').innerHTML=
       chip('__all',catLabelHTML('全部'),items.length)
-      +chip('__common','⭐ 常用 Common',common.size)
+      +chip('__common','⭐ '+langPick('常用','Common'),common.size)
       +cats.map(c=>chip(c,catLabelHTML(c),
           items.filter(m=>String(m.category||'').trim()===c).length)).join('');
     /* list */
@@ -13561,16 +13623,15 @@ function setupManualPicker(mask,prefix,cart,totalId,submitId){
               ? common.has(String(m.id))
               : String(m.category||'').trim()===state.cat)));
       html=list.length
-        ? '<div class="mp-sec">'+(q?'搜索结果 Results':'菜品 Dishes')
+        ? '<div class="mp-sec">'+(q?langPick('搜索结果','Results'):langPick('菜品','Dishes'))
           +'<small>'+list.length+'</small></div>'+list.map(rowHTML).join('')
-        : '<div class="mp-empty">无符合菜品，换个关键词或分类<br>'
-          +'No matching dish — try another search / category</div>';
+        : '<div class="mp-empty">'+langPick('无符合菜品，换个关键词或分类','No matching dish — try another search / category')+'</div>';
     }else{
       const top=items.filter(m=>common.has(String(m.id)));
       const rest=items.filter(m=>!common.has(String(m.id)));
-      html='<div class="mp-sec">⭐ 常用 Common<small>点整行 +1 · tap row = +1</small></div>'
+      html='<div class="mp-sec">⭐ '+langPick('常用','Common')+'<small>'+langPick('点整行 +1','tap row = +1')+'</small></div>'
         +top.map(rowHTML).join('')
-        +(rest.length?'<div class="mp-sec">全部菜品 All dishes<small>'
+        +(rest.length?'<div class="mp-sec">'+langPick('全部菜品','All dishes')+'<small>'
           +rest.length+'</small></div>'+rest.map(rowHTML).join(''):'');
     }
     document.getElementById(prefix+'-list').innerHTML=html;
@@ -13579,10 +13640,10 @@ function setupManualPicker(mask,prefix,cart,totalId,submitId){
     const count=entries.reduce((a,e)=>a+e.qty,0);
     const total=entries.reduce((a,e)=>a+e.m.price*e.qty,0);
     document.getElementById(prefix+'-tray').innerHTML=
-      '<div class="mp-tray-head"><span>已选 Selected '
-      +'<small>'+count+' 件 items</small></span>'
+      '<div class="mp-tray-head"><span>'+langPick('已选','Selected')+' '
+      +'<small>'+langPick(count+' 件',count+' items')+'</small></span>'
       +(count?'<button type="button" class="mp-clear-all" data-mp-clearall>'
-        +'清空 Clear</button>':'')
+        +langPick('清空','Clear')+'</button>':'')
       +'</div>'
       +(count
         ? '<div class="mp-selected">'+entries.map(e=>
@@ -13593,10 +13654,10 @@ function setupManualPicker(mask,prefix,cart,totalId,submitId){
             +'<button type="button" data-mp-dec="'+esc(e.m.id)+'" '
             +'aria-label="-1 '+esc(dishAltText(e.m))+'">−</button></span>'
           ).join('')+'</div>'
-        : '<div class="mp-none">未选菜 · 点菜品整行 +1 / Nothing selected</div>');
+        : '<div class="mp-none">'+langPick('未选菜 · 点菜品整行 +1','Nothing selected · tap a dish row +1')+'</div>');
     const totalEl=document.getElementById(totalId);
     if(totalEl) totalEl.innerHTML='<span class="mp-foot-total">'
-      +'<small>合计 Total · '+count+' 件</small>'+money(total)+'</span>';
+      +'<small>'+langPick('合计','Total')+' · '+langPick(count+' 件',count+' items')+'</small>'+money(total)+'</span>';
     const submitEl=document.getElementById(submitId);
     if(submitEl) submitEl.classList.toggle('mp-empty-cart',!count);
     /* bind (list + tray are re-rendered each draw; search/chips keep focus) */
@@ -13639,13 +13700,13 @@ function openManualTakeaway(){
   manualTwCart={}; manualTwOrderId=twUuid();
   const mask=document.createElement('div'); mask.className='confirm-mask manual-mask'; mask.id='manual-tw-modal';
   mask.innerHTML='<div class="confirm-box manual-order-box">'
-    +'<h3 style="margin:0 0 8px">🥡 手动外带 Manual takeaway</h3>'
+    +'<h3 style="margin:0 0 8px">🥡 '+langPick('手动外带','Manual takeaway')+'</h3>'
     +manualPickerHTML('mtw')
-    +'<input id="mtw-remark" class="mp-remark" maxlength="180" placeholder="备注 Remark（可选，max 180）" oninput="updateRemarkCount(this)" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'+remarkCountHTML(0,180)
+    +'<input id="mtw-remark" class="mp-remark" maxlength="180" placeholder="'+langPick('备注（可选，最多180字）','Remark (optional, max 180)')+'" oninput="updateRemarkCount(this)" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'+remarkCountHTML(0,180)
     +'<div class="manual-order-foot">'
     +'<b id="mtw-total" style="font-size:20px">RM0.00</b>'
-    +'<button class="ghost-btn" id="mtw-cancel">取消 Cancel</button>'
-    +'<button class="primary-btn" id="mtw-submit" style="padding:12px 22px;font-size:17px">开单 Create</button></div></div>';
+    +'<button class="ghost-btn" id="mtw-cancel">'+langPick('取消','Cancel')+'</button>'
+    +'<button class="primary-btn" id="mtw-submit" style="padding:12px 22px;font-size:17px">'+langPick('开单','Create')+'</button></div></div>';
   if(!openModal(mask,{priority:2})) return;
   setupManualPicker(mask,'mtw',manualTwCart,'mtw-total','mtw-submit');
   document.getElementById('mtw-cancel').onclick=()=>closeActiveModalIf('manual-tw-modal');
@@ -13655,7 +13716,7 @@ function openManualTakeaway(){
       return m?{menu_item_id:m.id,name:m.name,name_en:m.name_en||'',price:m.price,qty:manualTwCart[id],remark:'',toppings:[]}:null;}).filter(Boolean);
     if(!items.length){ toast('先选菜 Pick items first'); return; }
     manualTwBusy=true;
-    const btn=document.getElementById('mtw-submit'); btn.disabled=true; btn.textContent='开单中…';
+    const btn=document.getElementById('mtw-submit'); btn.disabled=true; btn.textContent=langPick('开单中…','Creating…');
     try{
       const remark='[手动单 Manual] '+(document.getElementById('mtw-remark').value||'').trim().slice(0,180);
       let order;
@@ -13683,7 +13744,7 @@ function openManualTakeaway(){
       const full=Object.assign({},order,{items:order.items&&order.items.length?order.items:items});
       try{ if(knownOrderIds&&order.id)knownOrderIds.add(order.id); }catch(e){}
       printReceipts(full);
-    }catch(e){ toast('开单失败 Failed: '+(e.message||e)); btn.disabled=false; btn.textContent='开单 Create'; }
+    }catch(e){ toast('开单失败 Failed: '+(e.message||e)); btn.disabled=false; btn.textContent=langPick('开单','Create'); }
     finally{ manualTwBusy=false; }
   };
 }
@@ -13704,21 +13765,21 @@ function openManualDineIn(presetTable){
   manualDineOrderId=uid();
   const mask=document.createElement('div'); mask.className='confirm-mask manual-mask'; mask.id='manual-dine-modal';
   mask.innerHTML='<div class="confirm-box manual-order-box">'
-    +'<h3 id="mdine-title" style="margin:0 0 8px">🍽 手动堂食 Manual dine-in'+(manualDineTable?' · T'+manualDineTable:' · 请选择桌号 Select table')+'</h3>'
+    +'<h3 id="mdine-title" style="margin:0 0 8px">🍽 '+langPick('手动堂食','Manual dine-in')+(manualDineTable?' · '+esc(tableLabel(manualDineTable)):' · '+langPick('请选择桌号','Select table'))+'</h3>'
     +'<div id="mdine-tables"></div>'
     +manualPickerHTML('mdine')
-    +'<input id="mdine-remark" class="mp-remark" maxlength="180" placeholder="备注 Remark（可选，max 180）" oninput="updateRemarkCount(this)" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'+remarkCountHTML(0,180)
+    +'<input id="mdine-remark" class="mp-remark" maxlength="180" placeholder="'+langPick('备注（可选，最多180字）','Remark (optional, max 180)')+'" oninput="updateRemarkCount(this)" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'+remarkCountHTML(0,180)
     +'<div class="manual-order-foot">'
     +'<b id="mdine-total" style="font-size:20px">RM0.00</b>'
-    +'<button class="ghost-btn" id="mdine-cancel">取消 Cancel</button>'
-    +'<button class="primary-btn" id="mdine-submit" style="padding:12px 22px;font-size:17px">开单 Create</button></div></div>';
+    +'<button class="ghost-btn" id="mdine-cancel">'+langPick('取消','Cancel')+'</button>'
+    +'<button class="primary-btn" id="mdine-submit" style="padding:12px 22px;font-size:17px">'+langPick('开单','Create')+'</button></div></div>';
   if(!openModal(mask,{priority:2})) return;
   const drawTables=()=>{
     const n=(typeof tableCount!=='undefined'&&tableCount)||14;
     document.getElementById('mdine-tables').innerHTML=Array.from({length:n},(_,i)=>i+1).map(t=>
       '<button class="mini-btn mdine-table-btn" data-mdine-table="'+t+'" style="'
       +(manualDineTable===t?'background:#1d1712;color:#fff;font-weight:900':'')+'">T'+t+'</button>').join('');
-    mask.querySelectorAll('[data-mdine-table]').forEach(b=>b.onclick=()=>{manualDineTable=Number(b.dataset.mdineTable);const _t=document.getElementById('mdine-title');if(_t)_t.textContent='🍽 手动堂食 Manual dine-in · T'+manualDineTable;drawTables();});
+    mask.querySelectorAll('[data-mdine-table]').forEach(b=>b.onclick=()=>{manualDineTable=Number(b.dataset.mdineTable);const _t=document.getElementById('mdine-title');if(_t)_t.textContent='🍽 '+langPick('手动堂食','Manual dine-in')+' · '+tableLabel(manualDineTable);drawTables();});
   };
   drawTables();
   setupManualPicker(mask,'mdine',manualDineCart,'mdine-total','mdine-submit');
@@ -13731,7 +13792,7 @@ function openManualDineIn(presetTable){
     if(!manualDineTable){ toast('请选择桌号 Select a table first'); return; }
     if(!items.length){ toast('先选菜 Pick items first'); return; }
     manualDineBusy=true;
-    const btn=document.getElementById('mdine-submit'); btn.disabled=true; btn.textContent='开单中…';
+    const btn=document.getElementById('mdine-submit'); btn.disabled=true; btn.textContent=langPick('开单中…','Creating…');
     try{
       const total=Math.round(items.reduce((sum,it)=>sum+it.price*it.qty,0)*100)/100;
       const order={id:manualDineOrderId,table_no:manualDineTable,customer_name:'',phone:'',
@@ -13757,7 +13818,7 @@ function openManualDineIn(presetTable){
     }catch(e){
       const msg=String(e.message||e);
       toast(msg.includes('TABLE_IN_USE')?'这桌使用中，手动单被服务器挡了 Table in use':('开单失败 Failed: '+msg));
-      btn.disabled=false; btn.textContent='开单 Create';
+      btn.disabled=false; btn.textContent=langPick('开单','Create');
     } finally{ manualDineBusy=false; }
   };
 }
