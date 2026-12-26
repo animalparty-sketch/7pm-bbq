@@ -1061,6 +1061,11 @@ display:flex;flex-direction:column;justify-content:center;overflow:hidden}
 .merchant-order-dock .table-tile .tt-state{font-size:11px;margin-top:1px;white-space:nowrap}
 .merchant-order-dock .table-tile .tt-meta{font-size:10.5px;margin-top:1px;line-height:1.25;
 white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* deploy121: merged label (Merged 拼桌 T15+T16) must wrap, not
+   ellipsis-truncate, in the narrow compact-dock tiles */
+.merchant-order-dock .table-tile .tt-meta.tt-merged{white-space:normal;
+overflow:visible;text-overflow:clip;overflow-wrap:anywhere;font-weight:800}
+.table-tile .tt-meta.tt-merged{overflow-wrap:anywhere;font-weight:800}
 .merchant-order-dock .table-tile.sel{outline:3px solid #1d1712;outline-offset:-3px}
 .merchant-order-dock .order-filters{margin:0;gap:6px;flex-wrap:nowrap;overflow-x:auto;
 scrollbar-width:none;padding-bottom:1px}
@@ -1093,7 +1098,7 @@ font-size:12px;color:var(--mut);white-space:nowrap;padding-left:8px}
  .merchant-order-dock .table-tiles{gap:4px}
  .merchant-order-dock .table-tile{min-height:48px;padding:4px 4px;text-align:center;align-items:center}
  .merchant-order-dock .table-tile .tt-no{font-size:14.5px}
- .merchant-order-dock .table-tile .tt-state{font-size:10px}
+ .merchant-order-dock .table-tile .tt-state{font-size:10px;white-space:normal}
  .merchant-order-dock .table-tile .tt-meta{font-size:9.5px;max-width:100%}
  .merchant-order-dock .order-filters .dock-hint{display:none}
  .board,.table-rounds{grid-template-columns:1fr}
@@ -1836,15 +1841,25 @@ function adminThumbHTML(m){
       mono.replace(/"/g,'&quot;').replace(/'/g,"\\'")+'\'">'
     : mono;
 }
+function catOptionLabel(c){
+  /* deploy121: plain-text category label for <select>/<option> and
+     chips. English first, Chinese kept; when no English name exists
+     the Chinese name is the fallback (never blank in EN mode). */
+  if(c==='全部') return 'All 全部';
+  const en=catMeta(c).en||CAT_EN[c]||'';
+  return en&&en!==c ? en+' '+c : String(c||'');
+}
 function catLabelHTML(c){
-  if(c==='全部') return '<span class="cat-icon">'+iconSVG('all')+'</span>'+
-    (uiLang==='zh'?'全部':uiLang==='en'?'All':'All<span class="cat-zh">全部</span>');
+  /* lang-keep: unknown categories have no English name; without it
+     the EN language stripper blanked the Chinese category label. */
+  if(c==='全部') return '<span class="lang-keep"><span class="cat-icon">'+iconSVG('all')+'</span>'+
+    (uiLang==='zh'?'全部':uiLang==='en'?'All':'All<span class="cat-zh">全部</span>')+'</span>';
   const m=catMeta(c);
   const en=m.en||CAT_EN[c];
-  return '<span class="cat-icon">'+iconSVG(m.icon)+'</span>'+
+  return '<span class="lang-keep"><span class="cat-icon">'+iconSVG(m.icon)+'</span>'+
     (uiLang==='en' ? esc(en||c)
      : uiLang==='zh' ? esc(c)
-     : en ? esc(en)+'<span class="cat-zh">'+esc(c)+'</span>' : esc(c));
+     : en ? esc(en)+'<span class="cat-zh">'+esc(c)+'</span>' : esc(c))+'</span>';
 }
 /* ---- inventory helpers: stock null/undefined = unlimited 不限量 ---- */
 const LOW_STOCK = 5;
@@ -3021,10 +3036,16 @@ const DB = {
     return {ok:false,status:await DB.getTableSessionStatus(table)};
   },
   async tableSessionOrders(table){
-    if(!LIVE) return null;
+    if(!LIVE) return {table_no:String(table||''),orders:[],unpaid_total:0};
+    /* deploy121: throw on RPC error so the UI can tell a real
+       failure apart from "no orders / not joined yet" (the old
+       code collapsed error, null and empty into "unavailable",
+       e.g. after reload on a manual-order table with no guest
+       session). deviceToken() is persisted, so reload reuses it. */
     const {data,error}=await sb.rpc('table_session_orders',
       {p_table_no:String(table||''),p_session_token:deviceToken()});
-    if(error) return null; return data;
+    if(error) throw error;
+    return data;
   },
   async mergeTables(primary,secondary){
     const r=await merchantRpc('merchant_merge_tables',
@@ -4383,6 +4404,10 @@ async function refreshTableSessionStatus(redraw){
      document.getElementById('cust-main')){
     drawTableLockBanner(); drawMenu(); drawCartBar();
   }else drawTableLockBanner();
+  /* deploy121: session/token may have just changed (rescan rotation,
+     join window opened) — reload read-only table orders with it. */
+  if(typeof queueTableOrders==='function' &&
+     document.getElementById('table-orders')) queueTableOrders();
   return tableSessionStatus;
 }
 function demoBanner(){
@@ -4770,7 +4795,7 @@ async function refreshActiveOrderPill(){ if(document.hidden)return;
     if(activeOrderOrders.length) startActiveOrderTimers();
   }
 }
-let tableOrdersCache=null,tableOrdersBusy=false,tableOrdersTimer=null,tableOrdersLoaded=false,tableOrdersError=false;
+let tableOrdersCache=null,tableOrdersBusy=false,tableOrdersTimer=null,tableOrdersLoaded=false,tableOrdersError=false,tableOrdersPending=false;
 function drawTableOrders(){
   const el=document.getElementById('table-orders'); if(!el) return;
   if(!tableNo||orderingMode!=='dinein'){el.innerHTML='';return;}
@@ -4780,8 +4805,11 @@ function drawTableOrders(){
     el.innerHTML=head+'<div style="color:var(--mut)">'+
       (!tableOrdersLoaded
         ? '正在加载本桌订单… Loading table orders…'
-        : tableOrdersError||!d
-        ? '本桌订单暂时无法显示，请刷新重试 Table orders unavailable — please refresh'
+        : tableOrdersError
+        ? '本桌订单暂时无法显示 Table orders unavailable '+
+          '<button type="button" class="mini-btn" onclick="refreshTableOrders()">重试 Retry</button>'
+        : d&&d.restricted
+        ? '加入本桌后可看本桌订单（加入窗口已关闭，请重扫桌码或找店员）Table orders show after joining this table — join window closed, rescan the table QR or ask staff'
         : '本桌暂无未付订单（已付/已结清不显示）No unpaid orders at this table (paid/settled hidden)')+
       '</div></div>';
     return;
@@ -4798,12 +4826,30 @@ function drawTableOrders(){
     money(d.unpaid_total)+'</span></div></div>';
 }
 async function refreshTableOrders(){
-  if(tableOrdersBusy||!tableNo||orderingMode!=='dinein') return;
+  if(!tableNo||orderingMode!=='dinein') return;
+  /* deploy121: a refresh requested while one is in flight (reload
+     skeleton call vs post-session-status call) must rerun, not be
+     dropped — dropping it left the stale "unavailable" on screen. */
+  if(tableOrdersBusy){ tableOrdersPending=true; return; }
   tableOrdersBusy=true;
-  try{ tableOrdersCache=await DB.tableSessionOrders(tableNo); tableOrdersError=!tableOrdersCache; }
-  catch(e){ tableOrdersCache=null; tableOrdersError=true; }
+  try{
+    let data=null,lastErr=null;
+    for(let attempt=0;attempt<2;attempt++){
+      try{ data=await DB.tableSessionOrders(tableNo); lastErr=null; break; }
+      catch(e){ lastErr=e;
+        if(attempt===0) await new Promise(r=>setTimeout(r,800)); }
+    }
+    if(lastErr) throw lastErr;
+    /* Old backend returned null for no-session/manual-only tables;
+       treat that as restricted/empty, never "unavailable". New
+       backend (deploy121.sql) returns the manual unpaid rounds. */
+    tableOrdersCache=data||{table_no:String(tableNo),orders:[],
+      unpaid_total:0,restricted:true};
+    tableOrdersError=false;
+  }catch(e){ tableOrdersError=true; }
   finally{ tableOrdersBusy=false; tableOrdersLoaded=true; }
   drawTableOrders();
+  if(tableOrdersPending){ tableOrdersPending=false; refreshTableOrders(); }
 }
 function queueTableOrders(){
   clearTimeout(tableOrdersTimer);
@@ -5895,8 +5941,8 @@ async function renderModifyOrder(orderId){
       'placeholder="Search 搜索菜名" style="width:100%;padding:11px 13px;'+
       'border:1px solid var(--line);border-radius:10px;margin-bottom:8px">'+
       '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">'+
-      ['全部'].concat(modCats).map(c=>'<button type="button" class="cat'+
-        (c===modCatState?' on':'')+'" data-mod-cat="'+esc(c)+'">'+esc(c)+'</button>').join('')+
+      ['全部'].concat(modCats).map(c=>'<button type="button" class="cat lang-keep'+
+        (c===modCatState?' on':'')+'" data-mod-cat="'+esc(c)+'">'+esc(catOptionLabel(c))+'</button>').join('')+
       '</div><div id="modify-selected" style="color:var(--mut);font-size:13px;margin-bottom:6px"></div></div><div id="modify-rows">';
     menu.forEach(m=>{ html+=rowHTML('m:'+m.id,edit['m:'+m.id],m)
       .replace('data-edit-row=','data-mod-cat-row="'+esc(String(m.category||'').trim())+
@@ -7604,7 +7650,7 @@ function drawAdmin(){
   const badge=n=>n?' <span style="background:#E5484D;color:#fff;border-radius:99px;padding:1px 8px;font-weight:900">'+n+'</span>':'';
   const tabs = [['overview','总览 Overview'+badge(dineActive+twActive)],['dinein','堂食 Dine-in'+badge(dineActive)],
 ['takeaway','🥡 外带 Takeaway'+badge(twActive)],
-['kitchen','Kitchen 后厨'+(kdsActive?' (To cook 待做 '+kdsActive+')':'')],
+['kitchen','Kitchen 后厨'+(kdsActive?' (Queue 队列 '+kdsActive+')':'')],
 ['menu','Menu 菜单管理'],['inventory','Inventory 库存'+(lowN?' (Low 低库存 '+lowN+')':'')],
 ['closing','Closing 结账'],['qr','QR 桌号二维码'],['settings','Settings 设置']];
   if(kitchenMode || staffRole()==='kitchen') adminTab='kitchen';
@@ -7907,12 +7953,12 @@ function openMergeModal(primary){
   const mask=document.createElement('div');
   mask.className='confirm-mask'; mask.id='merge-modal';
   mask.setAttribute('role','dialog'); mask.setAttribute('aria-modal','true');
-  mask.innerHTML='<div class="confirm-box"><h3>Merge 拼桌 · Table '+esc(primary)+' 号桌</h3>'+
-    '<div class="confirm-meta">选副桌，未付单并入主桌账单组；原桌号保留，副桌释放。<br>Pick the secondary table to merge into Table '+esc(primary)+'.</div>'+
+  mask.innerHTML='<div class="confirm-box"><h3>Merge 拼桌 · T'+esc(primary)+' Table '+esc(primary)+'号桌</h3>'+
+    '<div class="confirm-meta">选副桌，未付单并入主桌账单组；原桌号保留，副桌释放。<br>Pick the secondary table to merge into T'+esc(primary)+'.</div>'+
     '' +
     '<label style="display:block;margin:14px 0 6px;font-weight:800">副桌 Secondary table</label>'+
     '<select id="merge-secondary" style="width:100%;padding:13px;font-size:18px;border:1px solid var(--line);border-radius:10px">'+
-    (tables.length?tables.map(t=>'<option value="'+esc(t)+'">Table '+esc(t)+' · '+esc(t)+' 号桌 · 未付 '+money(unpaidBy[t])+'</option>').join('')
+    (tables.length?tables.map(t=>'<option value="'+esc(t)+'">T'+esc(t)+' · Table '+esc(t)+' '+esc(t)+'号桌 · Unpaid 未付 '+money(unpaidBy[t])+'</option>').join('')
       :'<option value="">无可拼的桌 No table with unpaid orders</option>')+
     '</select>'+
     '<div id="merge-total" class="confirm-meta" style="margin-top:12px;font-weight:800"></div>'+
@@ -7955,8 +8001,11 @@ function openMergeModal(primary){
   const selEl=mask.querySelector('#merge-secondary');
   const totalEl=mask.querySelector('#merge-total');
   const drawTotal=()=>{ const sec=selEl.value;
-    totalEl.textContent=sec?('拼桌后合计 Group total：'+money(baseTotal+(unpaidBy[sec]||0))+
-      '（主桌 '+money(baseTotal)+' + '+sec+' 号桌 '+money(unpaidBy[sec]||0)+'）'):'';
+    /* deploy121: T-number format on both sides (T15 + T16), and an
+       already-merged primary is labelled as the group, not one table. */
+    totalEl.textContent=sec?('Group total 拼桌后合计：'+money(baseTotal+(unpaidBy[sec]||0))+
+      '（'+(primaryGroup?'已拼组 Group':'T'+primary+' 主桌')+' '+money(baseTotal)+
+      ' + T'+sec+' 副桌 '+money(unpaidBy[sec]||0)+'）'):'';
   };
   selEl.onchange=drawTotal; drawTotal();
   if(!tables.length) mask.querySelector('#merge-go').disabled=true;
@@ -8181,7 +8230,8 @@ function tableOverviewState(table,open){
   const groupId=(mine.find(o=>o.bill_group_id)||{}).bill_group_id||'';
   const groupTables=groupId?[...new Set(adminOrders
     .filter(o=>o.bill_group_id===groupId&&o.status!=='cancelled'&&!isPaid(o))
-    .map(o=>String(o.table_no)))]:[];
+    .map(o=>String(o.table_no)))]
+    .sort((a,b)=>Number(a)-Number(b)||String(a).localeCompare(String(b))):[];
   const counts={pending:mine.filter(o=>o.status==='pending').length,
     cooking:mine.filter(o=>['cooking','served'].includes(o.status)).length,
     unpaidDone:mine.filter(o=>o.status==='done'&&!isPaid(o)).length};
@@ -8263,8 +8313,8 @@ function adminTableOverviewHTML(open){
       '" aria-label="Table '+esc(t)+' '+esc(st.label)+'">'+
       '<div class="tt-no">T'+esc(t)+'</div>'+
       '<div class="tt-state">'+short+'</div>'+
-      '<div class="tt-meta">'+(st.groupTables.length>1
-        ? '拼桌 Merged '+st.groupTables.map(esc).join('+')
+      '<div class="tt-meta'+(st.groupTables.length>1?' tt-merged':'')+'">'+(st.groupTables.length>1
+        ? '<span class="lang-keep">Merged 拼桌 T'+st.groupTables.map(esc).join('+T')+'</span>'
         : st.state==='unpaid'&&st.unpaid>0.004
         ? money(st.unpaid)
         : (st.oldest?elapsed:'—')+(st.rounds>1?' · '+st.rounds+' rounds 轮':''))+
@@ -8446,9 +8496,12 @@ function drawMerchantModify(){
     '<div id="merchant-edit-rows">'+rows+'</div>'+
     orderRemarkHTML(enabledRemarkPresets().map(remarkValue).filter(v=>String(merchantEdit.remark||'').split(/[、；;]/).map(x=>x.trim()).includes(v)),merchantEdit.remark,'data-mer-order-chip','data-mer-order-remark')+'<div class="merchant-edit-add"><input id="mer-add-search" type="search" value="'+esc(merchantEdit.addSearch||'')+'" '+
     'placeholder="Search 搜索" style="padding:10px;border:1px solid var(--line);border-radius:10px">'+
-    '<select id="mer-add-cat"><option value="">全部 All</option>'+
-    merCats.map(c=>'<option value="'+esc(c)+'"'+(merchantEdit.addCat===c?' selected':'')+'>'+esc(c)+'</option>').join('')+'</select>'+
-    '<select id="mer-add-dish">'+addOptions+'</select>' +
+    /* deploy121: category options were Chinese-only, so EN mode
+       stripped them blank. Bilingual label + lang-keep on both
+       selects (dish label may also lack an English name). */
+    '<select id="mer-add-cat" class="lang-keep"><option value="">All 全部</option>'+
+    merCats.map(c=>'<option value="'+esc(c)+'"'+(merchantEdit.addCat===c?' selected':'')+'>'+esc(catOptionLabel(c))+'</option>').join('')+'</select>'+
+    '<select id="mer-add-dish" class="lang-keep">'+addOptions+'</select>' +
     '<button type="button" class="ghost-btn" id="mer-add-btn">+ Add dish 加菜</button></div>'+
     '<div class="sum-row grand"><span>Total 合计</span><span id="mer-total">'+
     money(merchantEditTotal())+'</span></div>'+
@@ -8820,8 +8873,13 @@ function adminKitchenHTML(){
       '<span>Table unpaid 本桌未付 '+money(first._tableUnpaidTotal)+'</span></div>' +
       '<div class="kds-group-grid">'+unit.rounds.map(kdsCardHTML).join('')+'</div></section>';
   }).join('');
+  /* deploy121: three distinct stages, no duplicate "To cook".
+     Pending 待接单 = dine-in not accepted yet; To cook 待制作 =
+     paid takeaway awaiting kitchen; Cooking 制作中 = on the stove.
+     The tab badge is the whole queue (sum of the three). */
   const pending=active.filter(o=>o.status==='pending').length;
-  const cooking=active.length-pending;
+  const awaiting=active.filter(o=>o.status==='confirmed').length;
+  const cooking=active.length-pending-awaiting;
   const today=businessDateStr();
   const doneToday=dedupeOrders(adminOrders).filter(o=>
     ['done','delivered'].includes(o.status) &&
@@ -8832,7 +8890,8 @@ function adminKitchenHTML(){
     '<div class="kds-head"><div class="kds-title">Kitchen 后厨' +
     '<small>KITCHEN DISPLAY · OLDEST FIRST 先到先做</small></div>' +
     '<div class="kds-stats">'+stat(pending,'Pending','待接单')+
-      stat(cooking,'To cook','待制作')+stat(doneToday,'Done today','今日完成')+'</div>' +
+      stat(awaiting,'To cook','待制作')+stat(cooking,'Cooking','制作中')+
+      stat(doneToday,'Done today','今日完成')+'</div>' +
     '<div class="kds-tools no-print">' +
       (kitchenMode
         ? '<button class="kds-tool" id="kds-exit-lock">Exit kitchen mode 退出后厨模式</button>' +
@@ -8845,7 +8904,7 @@ function adminKitchenHTML(){
     (kitchenMode?'<p class="kds-note" style="color:var(--mut);font-size:12.5px;margin:0 0 10px">Kitchen mode stays on this tab until Exit with Admin PIN or the tab is closed — the Merchant link in this tab will still show this screen. 后厨模式留在本标签页，管理员密码退出或关标签页才解除；同标签打开商家链接仍是后厨屏。</p>':'') +
     (active.length
       ? '<div class="kds-grid">'+kdsUnitsHTML+'</div>'
-      : '<div class="kds-empty"><b>All clear 全部出餐</b>暂无待制作订单<br>新订单到会响铃并闪烁</div>') +
+      : '<div class="kds-empty"><b>All clear 全部出餐</b>暂无后厨订单 No kitchen orders<br>新订单到会响铃并闪烁</div>') +
     '</section>';
 }
 function bindKitchen(){
