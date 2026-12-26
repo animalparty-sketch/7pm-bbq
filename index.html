@@ -3402,9 +3402,14 @@ const DB = {
     invalidateOpenOrdersCache();
     return paid.map(String);
   },
-  async unmergeTable(secondary){
+  async unmergeTable(secondary,groupId){
+    /* deploy148 (Gemini P1): pass the card's bill_group_id so a
+       release table sitting in an old group G1 and a new group
+       G2 splits the group on the card clicked, never the latest.
+       SQL deploy148 must run first (3-arg signature). */
     const r=await merchantRpc('merchant_unmerge_table',
-      {p_secondary_table:String(secondary)});
+      {p_secondary_table:String(secondary),
+       p_bill_group_id:groupId||null});
     if(r.missing) throw new Error('MERGE_NOT_READY');
     return r.data;
   },
@@ -8647,6 +8652,7 @@ function mergeErrorText(e){
   if(m.includes('MERGE_PRIMARY_EMPTY')||m.includes('MERGE_PRIMARY_NOT_OPEN')) return '主桌无未付单 No unpaid orders on primary';
   if(m.includes('MERGE_SECONDARY_EMPTY')) return '副桌无未付单 No unpaid orders';
   if(m.includes('MERGE_SECONDARY_GROUPED')) return '副桌已在其他账单组,先拆分 Already grouped';
+  if(m.includes('UNMERGE_GROUP_CHANGED')) return '账单组已变化,已刷新 Group changed, refreshed';
   if(m.includes('MERGE_NOT_READY')) return '拼桌未就绪(后端未更新) Not ready';
   if(m.includes('MERCHANT_AUTH')) return '请重新登录 Please re-login';
   return '操作失败 Failed：'+m;
@@ -8892,7 +8898,9 @@ function orderCardHTML(o,opts){
           ? '<button type="button" class="btn-modify" data-merchant-modify="'+o.id+
             '">Modify 修改订单</button>' : '')+
         '<button type="button" class="btn-modify" data-return-items="'+o.id+'">Return 退货</button>'+
-        (!isPaid(o)?'<button type="button" class="btn-modify" style="color:#5a3d00!important;background:#ffe9a8!important" data-move-table="'+o.id+'">Move 换桌</button>':'')+
+        /* deploy148: grouped rounds cannot move (backend
+           MOVE_GROUPED guard); unmerge first. */
+        (!isPaid(o)&&!o.bill_group_id?'<button type="button" class="btn-modify" style="color:#5a3d00!important;background:#ffe9a8!important" data-move-table="'+o.id+'">Move 换桌</button>':'')+
         (!merged && isOpenTableOrder(o)?tableSessionActionsHTML(o.table_no,o._tableUnpaidTotal||o.total):'')+
         '<button class="btn-cancel" data-status="cancelled" data-id="'+
         o.id+'">Cancel order 取消订单</button>'+
@@ -8904,6 +8912,7 @@ function tableCardHTML(rounds){
   const first=sorted[0], sessionId=unitKeyOf(sorted);
   const groupTables=[...new Set(sorted.map(o=>String(o.table_no)))];
   const isGroup=sorted.some(o=>o.bill_group_id)&&groupTables.length>1;
+  const groupId=(sorted.find(o=>o.bill_group_id)||{}).bill_group_id||'';
   const total=sorted.reduce((sum,o)=>sum+Number(o.total||0),0);
   const unpaid=sorted.filter(o=>!isPaid(o))
     .reduce((sum,o)=>sum+Number(o.total||0),0);
@@ -8924,6 +8933,7 @@ function tableCardHTML(rounds){
           'T'+esc(t)+' 未付 '+money(sorted.filter(o=>String(o.table_no)===t&&!isPaid(o))
             .reduce((a,o)=>a+Number(o.total||0),0))+
           ' <button type="button" class="merge-table-btn" data-unmerge-table="'+esc(t)+
+          '" data-unmerge-group="'+esc(groupId)+
           '">Unmerge T'+esc(t)+' 拆分</button>'
         ).join(' · ')+'</div>' : '') +
     '<div class="table-card-totals">'+(isGroup?'Group total 拼桌合计':'Table total 本桌合计')+
@@ -9457,7 +9467,7 @@ function openReturnItems(orderId){if(__activeModal && __activeModal.priority>2)r
 document.addEventListener('click',async e=>{const ub=e.target.closest&&e.target.closest('#merchant-unlock-reset');if(ub){const ov=document.createElement('div');ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:9999;display:flex;align-items:center;justify-content:center';ov.innerHTML='<div style="background:#1c1710;color:#fff;padding:20px;border-radius:12px;width:280px"><div style="margin-bottom:12px">解锁桌号 Table no. (1-'+tableCount+')</div><input id="unlock-table-input" type="number" min="1" max="'+tableCount+'" style="width:100%;padding:10px;font-size:18px;box-sizing:border-box"><div style="display:flex;gap:10px;margin-top:14px"><button id="unlock-cancel" style="flex:1;padding:10px">取消</button><button id="unlock-ok" style="flex:1;padding:10px;background:#d4a017;border:0">解锁</button></div></div>';document.body.appendChild(ov);ov.querySelector('#unlock-cancel').onclick=()=>ov.remove();ov.querySelector('#unlock-ok').onclick=async()=>{const t=ov.querySelector('#unlock-table-input').value;if(!t)return;try{const rpc=await merchantRpc('merchant_idle_unlock',{p_table_no:String(t)});if(rpc.missing||!rpc.data||rpc.data.ok!==true)throw new Error('UNLOCK_EMPTY');toast('Unlocked 已解锁 Table '+t);ov.remove();refreshAdmin(false)}catch(err){toast('Unlock failed 解锁失败：'+err.message)}};return}const b=e.target.closest && e.target.closest('[data-return-items]');
   if(b) openReturnItems(b.dataset.returnItems);
   const mv=e.target.closest && e.target.closest('[data-move-table]');
-   if(mv){const ov=document.createElement('div');ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:9999;display:flex;align-items:center;justify-content:center';ov.innerHTML='<div style="background:#1c1710;color:#fff;padding:20px;border-radius:12px;width:280px"><div style="margin-bottom:12px">Move to table 换到几号桌 (1-'+tableCount+')</div><input id="move-table-input" type="number" min="1" max="'+tableCount+'" style="width:100%;padding:10px;font-size:18px;box-sizing:border-box"><div style="display:flex;gap:10px;margin-top:14px"><button id="move-cancel" style="flex:1;padding:10px">取消</button><button id="move-ok" style="flex:1;padding:10px;background:#d4a017;border:0">换桌</button></div></div>';document.body.appendChild(ov);ov.querySelector('#move-cancel').onclick=()=>ov.remove();ov.querySelector('#move-ok').onclick=async()=>{const t=ov.querySelector('#move-table-input').value;if(!t)return;try{const n=parseInt(t,10);if(!isValidTableNo(n))throw new Error('BAD_TABLE');const rpc=await merchantRpc('merchant_move_table',{p_order_id:mv.dataset.moveTable,p_new_table:n});if(rpc.missing||!rpc.data||rpc.data.ok!==true)throw new Error('MOVE_EMPTY');toast('Moved 已换桌');ov.remove();invalidateOpenOrdersCache();refreshAdmin(false)}catch(err){const m=String(err.message||err);toast('Move failed 换桌失败：'+(/TARGET_TABLE_OCCUPIED/.test(m)?'目标桌有人 Target occupied':/BAD_TABLE/.test(m)?'桌号无效 Invalid table':/MOVE_NOT_ALLOWED/.test(m)?'已付款/已取消不能换 Paid/cancelled cannot move':/MERCHANT_AUTH/.test(m)?'登录过期，请重新登录 Session expired':'请重试 Please retry'))}}}
+   if(mv){const ov=document.createElement('div');ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:9999;display:flex;align-items:center;justify-content:center';ov.innerHTML='<div style="background:#1c1710;color:#fff;padding:20px;border-radius:12px;width:280px"><div style="margin-bottom:12px">Move to table 换到几号桌 (1-'+tableCount+')</div><input id="move-table-input" type="number" min="1" max="'+tableCount+'" style="width:100%;padding:10px;font-size:18px;box-sizing:border-box"><div style="display:flex;gap:10px;margin-top:14px"><button id="move-cancel" style="flex:1;padding:10px">取消</button><button id="move-ok" style="flex:1;padding:10px;background:#d4a017;border:0">换桌</button></div></div>';document.body.appendChild(ov);ov.querySelector('#move-cancel').onclick=()=>ov.remove();ov.querySelector('#move-ok').onclick=async()=>{const t=ov.querySelector('#move-table-input').value;if(!t)return;try{const n=parseInt(t,10);if(!isValidTableNo(n))throw new Error('BAD_TABLE');const rpc=await merchantRpc('merchant_move_table',{p_order_id:mv.dataset.moveTable,p_new_table:n});if(rpc.missing||!rpc.data||rpc.data.ok!==true)throw new Error('MOVE_EMPTY');toast('Moved 已换桌');ov.remove();invalidateOpenOrdersCache();refreshAdmin(false)}catch(err){const m=String(err.message||err);toast('Move failed 换桌失败：'+(/TARGET_TABLE_OCCUPIED/.test(m)?'目标桌有人 Target occupied':/BAD_TABLE/.test(m)?'桌号无效 Invalid table':/MOVE_GROUPED/.test(m)?'已拼桌不能换桌,先拆分 Merged table cannot move, unmerge first':/MOVE_CHANGED/.test(m)?'订单已变化,已刷新 Order changed, refreshed':/MOVE_NOT_ALLOWED/.test(m)?'已付款/已取消不能换 Paid/cancelled cannot move':/MERCHANT_AUTH/.test(m)?'登录过期，请重新登录 Session expired':'请重试 Please retry'))}}}
    const u=e.target.closest && e.target.closest('[data-undo-return]');
   if(u){if(u.disabled)return;u.disabled=true;merchantRpc('merchant_undo_return',{p_order_id:u.dataset.undoReturn})
     .then(rpc=>{if(rpc.missing||rpc.data===false||rpc.data===null)throw new Error('UNDO_EMPTY');invalidateOpenOrdersCache();toast('Return undone 已撤销退货');refreshAdmin(false);})
@@ -11099,11 +11109,11 @@ function bindAdminTab(){
     if(o && !printOrderReceipt(o)) toast('打印被浏览器拦截，请再点一次');
   });
   main.querySelectorAll('[data-unmerge-table]').forEach(b=>b.onclick=async()=>{
-    const sec=b.dataset.unmergeTable;
+    const sec=b.dataset.unmergeTable, gid=b.dataset.unmergeGroup||null;
     if(!await confirmDialog('Unmerge 拆分',
       'Table '+sec+' 未付单拆出账单组?','Unmerge 拆分')) return;
     b.disabled=true;
-    try{ await DB.unmergeTable(sec); toast('已拆分 Unmerged');
+    try{ await DB.unmergeTable(sec,gid); toast('已拆分 Unmerged');
       invalidateOpenOrdersCache(); refreshAdmin(true);
     }catch(e){ toast(mergeErrorText(e)); }
     finally{ if(document.body.contains(b)) b.disabled=false; }
@@ -11252,8 +11262,21 @@ function bindAdminTab(){
       freshIds=freshUnpaid.map(o=>String(o.id));
       if(freshIds.some(id=>orderActionBusy.has(id))){ toast('处理中，请稍等 Processing…'); return; }
       freshIds.forEach(id=>orderActionBusy.add(id)); locked=true; b.disabled=true;
-      for(const o of freshUnpaid){
-        await DB.setPaid(o.id,true,false); paidIds.push(String(o.id));
+      /* deploy148 (Gemini P1): the group card's main Mark group
+         paid button must use the atomic RPC like data-paid-toggle
+         (deploy136 only wired the toggle). Loop+rollback below is
+         only the pre-SQL fallback when the RPC is missing. */
+      const groupId=String(b.dataset.tablePaid).startsWith('bg:')
+        ? String(b.dataset.tablePaid).slice(3) : null;
+      const atomic=groupId ? await DB.payBillGroup(groupId,freshIds) : null;
+      if(atomic!==null){
+        paidIds.push(...atomic);
+        if(atomic.length!==freshIds.length)
+          throw new Error('GROUP_PAY_CHANGED');
+      }else{
+        for(const o of freshUnpaid){
+          await DB.setPaid(o.id,true,false); paidIds.push(String(o.id));
+        }
       }
       [adminOrders,closingOrders||[]].forEach(list=>list.forEach(o=>{
         if(freshIds.includes(String(o.id))){ o.paid=true; o.paid_method='cash'; }
@@ -11268,7 +11291,8 @@ function bindAdminTab(){
       for(const id of paidIds){
         try{ await DB.setPaid(id,false,true); }catch(e2){}
       }
-      toast('Table paid failed 本桌付款标记失败：'+e.message);
+      toast('Table paid failed 本桌付款标记失败：'+e.message+
+        (paidIds.length?' · 已尝试回滚 rollback attempted,重试前先核对 check before retrying':''));
       refreshAdmin(false);
     }finally{
       /* Release exactly what was locked (freshIds), incl. rounds
