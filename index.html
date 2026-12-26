@@ -7216,6 +7216,18 @@ function printReceipts(orders,copies){
     recordPrintJob(list.map(o=>(isTakeawayOrder(o)?'Takeaway '+(takeawayNo(o)||''):'Table '+o.table_no)+' #'+shortOrderNo(o)).join(', '),parts); } return ok;
 }
 function printOrderReceipt(o){ return printReceipts([o],'both'); }
+/* deploy155: manual orders printed unconditionally since
+   deploy106/107 (before deploy109 opening), ignoring the
+   auto-print switch — every manual order landed in the print
+   queue / fired RawBT even with auto-print OFF. Manual create
+   now follows the same switch + copies setting as new-order
+   auto-print; OFF = no print, no queue record (staff can still
+   tap Print on the order card). */
+function maybeAutoPrintManual(order){
+  if(!receiptSettings().autoPrint) return false;
+  return printReceipts(order,
+    receiptSettings().autoPrintCopies==='merchant'?'merchant':'both');
+}
 function printTableBill(orders,copies){
   /* combined table bill, copies per receipt settings (both/merchant) */
   const mode=copies || (receiptSettings().autoPrintCopies==='merchant'
@@ -13772,7 +13784,7 @@ function openManualTakeaway(){
       drawAdmin();
       const full=Object.assign({},order,{items:order.items&&order.items.length?order.items:items});
       try{ if(knownOrderIds&&order.id)knownOrderIds.add(order.id); }catch(e){}
-      printReceipts(full);
+      maybeAutoPrintManual(full);
     }catch(e){ toast('开单失败 Failed: '+(e.message||e)); btn.disabled=false; btn.textContent=langPick('开单','Create'); }
     finally{ manualTwBusy=false; }
   };
@@ -13843,7 +13855,7 @@ function openManualDineIn(presetTable){
       try{ adminOrders=await DB.listOrders(); annotateTableSessions(adminOrders); }catch(e){}
       drawAdmin();
       try{ if(knownOrderIds&&saved.id)knownOrderIds.add(saved.id); }catch(e){}
-      printReceipts(Object.assign({},saved,{table_no:manualDineTable,items:saved.items&&saved.items.length?saved.items:items}));
+      maybeAutoPrintManual(Object.assign({},saved,{table_no:manualDineTable,items:saved.items&&saved.items.length?saved.items:items}));
     }catch(e){
       const msg=String(e.message||e);
       toast(msg.includes('TABLE_IN_USE')?'这桌使用中，手动单被服务器挡了 Table in use':('开单失败 Failed: '+msg));
