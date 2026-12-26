@@ -1828,10 +1828,12 @@ function stockBadgeHTML(m){
 function parseStockInput(v){ v=String(v==null?'':v).trim();
   if(v==='') return null; const n=parseInt(v); return isNaN(n)?null:Math.max(0,n); }
 function remarkHTML(r){
-  return String(r||'').split(/[；;]/).map(part=>part.trim()).filter(Boolean).map(part=>{
+  /* lang-keep: free-text remark (allergy/punctuation) must survive
+     en/zh language stripping verbatim */
+  return '<span class="lang-keep">'+String(r||'').split(/[；;]/).map(part=>part.trim()).filter(Boolean).map(part=>{
     const bits=part.split('、').map(b=>b.trim()).filter(Boolean);
     return bits.map(b=>{const en=remarkEnOf(b);return en&&en!==b?esc(en)+' '+esc(b):esc(b);}).join(', ');
-  }).join('; ');
+  }).join('; ')+'</span>';
 }
 /* ---- low-stock threshold 商家可调低库存提醒线 ---- */
 function deviceCooldownMinutes(){
@@ -2167,6 +2169,11 @@ function portionGroupText(g){
     (uiLang==='zh'?(t.name||t.name_en):(t.name_en||t.name))+
     (t.qty>1?' ×'+t.qty:'')).join(' + ');
 }
+function allocAmountHTML(baseTotal,top,total){
+  if(top<=0||top>=total) return money(total);
+  return '<span class="amt-split">'+money(baseTotal)+' + '+money(top)+
+    ' = <b>'+money(total)+'</b></span>';
+}
 function allocSummaryHTML(it){
   const groups=portionGroups(it);
   if(!groups.some(g=>g.toppings.length)) return '';
@@ -2238,13 +2245,27 @@ function remarkEnOf(zh){
   const hit=remarkSettings.presets.find(x=>x.name===zh||x.name_en===zh);
   return (hit&&hit.name_en)||REMARK_EN[zh]||'';
 }
+function remarkCountHTML(len,max){
+  max=max||200;
+  const warn=len>=max?' · Max reached, extra text will not be saved 已达上限，多余文字不会保存':'';
+  return '<div data-remark-count style="font-size:12px;margin-top:4px;color:'+
+    (len>=max?'#c0392b;font-weight:800':len>=max-20?'#b26a00;font-weight:700':'var(--mut)')+
+    '">'+len+'/200'+warn+'</div>';
+}
+function updateRemarkCount(inp){
+  const box=inp.closest('.order-remark')||inp.parentElement;
+  const el=box&&box.querySelector('[data-remark-count]');
+  if(el) el.outerHTML=remarkCountHTML(inp.value.length,inp.maxLength>0?inp.maxLength:200);
+}
 function orderRemarkHTML(chips,text,chipAttr,inputAttr){
   if(remarkSettings.mode==='off') return '';
+  const len=remarkSettings.mode==='presets'
+    ? (chips||[]).join('、').length : String(text||'').length;
   return '<div class="order-remark"><div style="font-weight:700;margin:14px 0 6px">Note 备注</div>'+
     (remarkSettings.mode==='presets'
       ? '<div class="chips">'+remarkChipsHTML(chips||[],chipAttr,'order')+'</div>'
       : '<input class="remark-input" maxlength="200" placeholder="Note (max 200 chars) 备注" value="'+esc(text||'')+
-        '" '+inputAttr+'="order">')+'</div>';
+        '" '+inputAttr+'="order">')+remarkCountHTML(len)+'</div>';
 }
 function remarkChipsHTML(selected,attr,id){
   return enabledRemarkPresets().map(x=>{
@@ -4863,7 +4884,7 @@ function openToppingSheet(menuId,existingKey){
           }).join('')+'</div>';
       }).join('')+
       '<div class="alloc-summary"><b>Summary 汇总</b><br>'+
-      groups.map(g=>esc(portionGroupText(g))).join('<br>')+'</div>'+
+      groups.map(g=>'<span class="lang-keep">'+esc(portionGroupText(g))+'</span>').join('<br>')+'</div>'+
       '<button class="big-btn" id="save-toppings">Done 完成 · '+money(lineTotal)+'</button>'+
       '<button class="ghost-btn" id="alloc-back">Back 返回购物车</button>';
     const setTop=(i,topId,n)=>{
@@ -4999,7 +5020,7 @@ function drawDrawer(){
     html += '<div class="cart-line"><div class="row">' +
       '<span class="nm">'+dishNameHTML(it)+'</span>' +
       stepperHTML(it.cart_key,it.qty) +
-      '<span class="amt">'+money(it.line_total)+'</span></div>' + allocSummaryHTML(it) +
+      '<span class="amt">'+allocAmountHTML(it.base_price*it.qty,allocTotalOf(it),it.line_total)+'</span></div>' + allocSummaryHTML(it) +
       (dishToppings(menuCache.find(m=>String(m.id)===String(it.menu_item_id))).length
         ? '<button type="button" class="topping-btn" data-edit-toppings="'+esc(it.cart_key)+'">Toppings 加料</button>' : '') +
       (it.category==='烤串'
@@ -5048,7 +5069,7 @@ function drawDrawer(){
     drawDrawer();
   });
   d.querySelectorAll('[data-order-remark]').forEach(inp=>inp.oninput=()=>{
-    cartRemarkText=inp.value.slice(0,200); saveCart();
+    cartRemarkText=inp.value.slice(0,200); updateRemarkCount(inp); saveCart();
   });
   document.getElementById('submit-order').onclick =
     orderingMode==='takeaway' ? twSubmit : submitOrder;
@@ -5582,7 +5603,7 @@ async function renderOrderStatus(orderId){
       (etaText?'<span>'+esc(etaText)+'</span>':'')+'</div>'+
       '<h3 style="margin:10px 0 8px">Items 明细</h3>' +
       (o.items||[]).map(it=>'<div class="order-line"><span>'+dishNameHTML(it)+' × '+it.qty+
-        (it.remark?' <span class="r">（'+esc(it.remark)+'）</span>':'')+
+        (it.remark?' <span class="r lang-keep">（'+esc(it.remark)+'）</span>':'')+
         '</span><span>'+itemAmountHTML(it)+'</span></div>'+toppingsHTML(it,o.items)).join('') +
       '<div class="sum-row grand"><span>Total 合计</span><span>'+money(o.total)+'</span></div></div>';
     if(tableDeviceBlocked(o.table_no) || tableSessionEnded(o.table_no)){
@@ -5707,7 +5728,7 @@ async function renderModifyOrder(orderId){
         (it.qty>=rowMax?' disabled':'')+'>+</button></span>'+
         '<button type="button" class="edit-remove" data-edit-remove="'+esc(key)+'"'+
         (it.qty<=0?' disabled':'')+'>×</button>'+
-        '<span class="amt">'+money(it.base_price*it.qty+allocTotalOf(it))+'</span></div>'+allocSummaryHTML(it);
+        '<span class="amt">'+allocAmountHTML(it.base_price*it.qty,allocTotalOf(it),it.base_price*it.qty+allocTotalOf(it))+'</span></div>'+allocSummaryHTML(it);
       if(it.qty>0){
         const available=m?dishToppings(m):[];
         const allTops=available.slice();
@@ -5773,7 +5794,7 @@ async function renderModifyOrder(orderId){
       captureQtyFocus(inp);
       setQty(inp.dataset.editQty,inp.value); restoreQtyFocus(); });
     main.querySelectorAll('[data-edit-order-remark]').forEach(inp=>inp.oninput=()=>{
-      orderRemark=inp.value; });
+      orderRemark=inp.value.slice(0,200); updateRemarkCount(inp); });
     main.querySelectorAll('[data-edit-order-chip]').forEach(b=>b.onclick=()=>{
       const vals=String(orderRemark||'').split(/[、；;]/).map(x=>x.trim()).filter(Boolean);
       const v=b.dataset.editOrderChip, i=vals.indexOf(v);
@@ -7633,7 +7654,7 @@ function orderCardHTML(o,opts){
         if(!prev) return (o.prev_items&&o.prev_items.length?'新增 × ':'')+it.qty;
         return prev.qty!==it.qty
           ? '<s style="color:#c0392b">x'+prev.qty+'</s>→x'+it.qty : it.qty; })()+
-      (it.remark?' <span class="r">'+esc(it.remark)+'</span>':'')+
+      (it.remark?' <span class="r lang-keep">'+esc(it.remark)+'</span>':'')+
       '</span><span>'+itemAmountHTML(it)+'</span></div>'+toppingsHTML(it,o.items)).join('') + '</div>' +
      ((o.return_items||[]).map(r=>'<div class="order-line" style="color:#c0392b"><span>↩ 退货 '+dishNameHTML(r)+' x'+r.qty+'</span><span>-'+money(r.amount||0)+'</span></div>').join('')) +
      ((o.prev_items||[]).filter(p=>!(o.items||[]).some(it=>String(it.menu_item_id)===String(p.menu_item_id)))
@@ -7846,7 +7867,7 @@ function adminTableOverviewHTML(open){
   return '<div class="merchant-order-dock no-print" data-order-dock>'+tablesPart+
     '<div class="order-filters" role="group" aria-label="Filter 筛选">'+
     filters.map(([k,label])=>'<button type="button" data-order-filter="'+k+'"'+
-      (adminOrderFilter===k&&!adminTableFilter?' class="on" aria-pressed="true"':' aria-pressed="false"')+
+      (adminOrderFilter===k&&!adminTableFilter&&adminTab!=='overview'?' class="on" aria-pressed="true"':' aria-pressed="false"')+
       '>'+label+' · '+orderCountText(cnt[k])+'</button>').join('')+
     (adminTableFilter?'<button type="button" class="on" data-clear-table-filter '+
       'aria-pressed="true">T'+esc(adminTableFilter)+' ✕</button>':'')+
@@ -7890,7 +7911,7 @@ function finishedOrderRowHTML(o){
     (o.modified_at?' · <span class="modified-badge">Modified 已修改</span>':'')+'</div>'+
     '<div style="margin-top:8px">'+(o.items||[]).map(it=>
       '<div class="order-line"><span><b>'+dishNameHTML(it)+'</b> × '+it.qty+
-      (it.remark?' <span class="r">'+esc(it.remark)+'</span>':'')+
+      (it.remark?' <span class="r lang-keep">'+esc(it.remark)+'</span>':'')+
       '</span><span>'+itemAmountHTML(it)+'</span></div>'+
       toppingsHTML(it,o.items)).join('')+'</div>'+
     ((o.return_items||[]).map(r=>'<div class="order-line" style="color:#c0392b"><span>↩ 退货 '+dishNameHTML(r)+' x'+r.qty+'</span><span>-'+money(r.amount||0)+'</span></div>').join(''))+
@@ -8071,7 +8092,7 @@ function drawMerchantModify(){
     merchantEdit.remark=parts.join('、'); rerender();
   });
   mask.querySelectorAll('[data-mer-order-remark]').forEach(inp=>inp.oninput=()=>{
-    merchantEdit.remark=inp.value.slice(0,200); });
+    merchantEdit.remark=inp.value.slice(0,200); updateRemarkCount(inp); });
   mask.querySelector('#mer-add-btn').onclick=()=>{
     const dish=adminMenu.find(m=>
       String(m.id)===String(mask.querySelector('#mer-add-dish').value));
@@ -8308,7 +8329,7 @@ function kdsCardHTML(o){
         ? '<div class="kds-topping">Plain 原味</div>' : '') +
       normalizeToppings(it.toppings).filter(t=>t.qty>0).map(t=>
         '<div class="kds-topping">+ '+toppingNameHTML(t)+' × '+(t.qty*Math.max(1,Number(it.qty)||1))+'</div>').join('') +
-      (it.remark?'<div class="kds-remark">Note 备注：'+remarkHTML(it.remark)+'</div>':'') +
+      (it.remark?'<div class="kds-remark lang-keep">Note 备注：'+remarkHTML(it.remark)+'</div>':'') +
       '</div></div>').join('') + '</div>' + orderFlowHTML(o,'kds-flow') +
     '<div class="kds-actions no-print">' +
       (isTakeawayOrder(o)
@@ -11305,7 +11326,7 @@ function openManualTakeaway(){
     +'<h3 style="margin:0 0 8px">🥡 手动开外卖单 Manual takeaway</h3>'
     +'<input id="mtw-search" placeholder="搜菜名 Search…" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'
     +'<div id="mtw-list" style="overflow:auto;flex:1;margin:10px 0;min-height:200px"></div>'
-    +'<input id="mtw-remark" placeholder="备注 Remark（可选）" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'
+    +'<input id="mtw-remark" maxlength="180" placeholder="备注 Remark（可选，max 180）" oninput="updateRemarkCount(this)" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'+remarkCountHTML(0,180)
     +'<div style="display:flex;gap:10px;margin-top:12px;align-items:center">'
     +'<b id="mtw-total" style="flex:1;font-size:20px">RM0.00</b>'
     +'<button class="ghost-btn" id="mtw-cancel">取消 Cancel</button>'
@@ -11381,7 +11402,7 @@ function openManualDineIn(){
     +'<div id="mdine-tables" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px"></div>'
     +'<input id="mdine-search" placeholder="搜菜名 Search…" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'
     +'<div id="mdine-list" style="overflow:auto;flex:1;margin:10px 0;min-height:180px"></div>'
-    +'<input id="mdine-remark" placeholder="备注 Remark（可选）" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'
+    +'<input id="mdine-remark" maxlength="180" placeholder="备注 Remark（可选，max 180）" oninput="updateRemarkCount(this)" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'+remarkCountHTML(0,180)
     +'<div style="display:flex;gap:10px;margin-top:12px;align-items:center">'
     +'<b id="mdine-total" style="flex:1;font-size:20px">RM0.00</b>'
     +'<button class="ghost-btn" id="mdine-cancel">取消 Cancel</button>'
