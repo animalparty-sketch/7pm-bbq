@@ -1263,6 +1263,39 @@ color:#e8d9b8;font-size:18px;font-weight:800;padding:0 2px 12px}
 .kds-group-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:16px;align-items:start}
 @media(max-width:640px){.table-card{padding:11px}.table-rounds{grid-template-columns:1fr}
 .table-card-totals{text-align:left}.kds-group{padding:10px}.kds-group-grid{grid-template-columns:1fr}}
+/* deploy151: merged title / round title / breakdown never overflow.
+   deploy149 主桌/副桌·释放 labels made all three long; the title was
+   25px in a flex item with min-content width, .round-title was
+   nowrap next to its badge, and the breakdown was one joined line
+   of nowrap Unmerge buttons. Wrap + shrink a step instead. */
+.table-card-head>*{min-width:0}
+.table-card-title{flex:1 1 200px;min-width:0;line-height:1.25;
+font-size:clamp(19px,5.6vw,25px);overflow-wrap:anywhere}
+.table-card-title>span{overflow-wrap:anywhere}
+.table-card-totals{flex:1 1 230px;min-width:0;overflow-wrap:anywhere}
+.group-breakdown{display:flex;flex-direction:column;gap:6px}
+.group-breakdown-row{display:flex;flex-wrap:wrap;gap:5px 8px;
+align-items:center;justify-content:flex-end;min-width:0}
+.group-breakdown-label{min-width:0;overflow-wrap:anywhere}
+.group-breakdown-row .merge-table-btn{flex:0 1 auto;min-width:0;
+white-space:normal;line-height:1.25;padding:7px 12px;font-size:14px}
+.table-rounds{grid-template-columns:repeat(auto-fill,minmax(min(315px,100%),1fr))}
+.table-rounds>*{min-width:0}
+.oc-head{flex-wrap:wrap}
+.oc-head>*{min-width:0}
+.round-title{white-space:normal;overflow-wrap:anywhere;line-height:1.3;
+font-size:clamp(15px,4.4vw,18px);flex:1 1 auto;min-width:0}
+.round-card .badge{white-space:normal;text-align:center;line-height:1.3}
+.table-card-actions>*{min-width:0;max-width:100%}
+.table-card-actions button{white-space:normal;line-height:1.3;overflow-wrap:anywhere}
+.table-card-actions .table-session-info{white-space:normal;
+overflow-wrap:anywhere;text-align:center;line-height:1.4}
+@media(max-width:640px){
+ .table-card-title{flex-basis:100%}
+ .table-card-totals{flex-basis:100%}
+ .group-breakdown-row{justify-content:flex-start}
+ .round-title{font-size:15.5px}
+}
 
 
 /* round4: merchant tables never overlap/clip on narrow screens */
@@ -1659,6 +1692,18 @@ const uid = () => (crypto.randomUUID ? crypto.randomUUID() :
 let uiLang='en';
 try{ const saved=JSON.parse(localStorage.getItem('qr_lang2')||'"zh"');
   if(['en','zh','bi'].includes(saved)) uiLang=saved; }catch(e){}
+/* deploy151 language purity: labels that must live inside
+   .lang-keep (table ids / RM would be stripped by the walker)
+   are rendered in ONE language here instead of authored mixed.
+   ZH = Chinese only, EN = English only, bi = legacy bilingual.
+   Language switch re-renders merchant/customer views, so these
+   regenerate in the new language. */
+function langPick(zh,en){
+  return uiLang==='zh'?zh:uiLang==='en'?en:en+' '+zh;
+}
+function tableLabel(t){
+  return uiLang==='zh'?String(t)+'号桌':'T'+String(t);
+}
 const LANG_ZH2EN={'商家后台':'Merchant','菜单管理':'Menu','新增 / 编辑菜品':'Add / Edit dish',
  '菜名（中文）':'Dish name (Chinese)','价格':'Price','分类':'Category','描述':'Description',
  '库存':'Stock','每日默认库存':'Daily default stock','保存菜品':'Save dish','清空表单（新增）':'Clear form',
@@ -2122,11 +2167,14 @@ function adminThumbHTML(m){
     : mono;
 }
 function catOptionLabel(c){
-  /* deploy121: plain-text category label for <select>/<option> and
-     chips. English first, Chinese kept; when no English name exists
-     the Chinese name is the fallback (never blank in EN mode). */
-  if(c==='全部') return 'All 全部';
+  /* deploy121/151: plain-text category label for <select>/<option>
+     and chips, rendered in the UI language only (these sit inside
+     .lang-keep, so the walker cannot purify them). No English
+     name -> Chinese fallback, never blank in EN mode. */
+  if(c==='全部') return langPick('全部','All');
   const en=catMeta(c).en||CAT_EN[c]||'';
+  if(uiLang==='zh') return String(c||'');
+  if(uiLang==='en') return en||String(c||'');
   return en&&en!==c ? en+' '+c : String(c||'');
 }
 function catLabelHTML(c){
@@ -2468,7 +2516,7 @@ function toppingsHTML(it,siblings){
   const tops=normalizeToppings(it&&it.toppings).filter(t=>t.qty>0);
   if(!tops.length)
     return isPlainSplitLine(it,siblings)
-      ? '<div class="topping-line"><span class="lang-keep">Plain 原味</span></div>' : '';
+      ? '<div class="topping-line"><span class="lang-keep">'+langPick('原味','Plain')+'</span></div>' : '';
   return tops.map(t=>'<div class="topping-line">+ '+toppingNameHTML(t)+' × '+
     (t.qty*Math.max(1,Number(it.qty)||1))+'</div>').join('');
 }
@@ -4666,8 +4714,13 @@ function tableMergedDisabled(table){
 }
 function orderingBlockedToast(){
   if(tableMergedDisabled()){
-    toast('本桌已拼桌禁用，请扫主桌 T'+(tableSessionStatus.merged_primary||'')+
-      ' 二维码点餐 Table merged — scan the primary table QR');
+    const prim=tableSessionStatus.merged_primary||'';
+    toast(uiLang==='zh'
+      ? '本桌已拼桌禁用，请扫主桌'+prim+'号桌二维码点餐'
+      : uiLang==='en'
+      ? 'Table merged — scan the primary table (T'+prim+') QR to order'
+      : '本桌已拼桌禁用，请扫主桌 T'+prim+
+        ' 二维码点餐 Table merged — scan the primary table QR');
     return;
   }
   if(orderingMode==='takeaway'){
@@ -4777,11 +4830,22 @@ function drawTableLockBanner(){
   if(!tableNo){ slot.innerHTML=''; return; }
   if(tableDeviceBlocked()){ slot.innerHTML=deviceBlockedBannerHTML(); return; }
   if(tableMergedDisabled()){
+    const prim=tableSessionStatus.merged_primary||'';
+    /* deploy151 language purity: one language per UI mode */
+    const mTitle=uiLang==='zh'
+      ? '本桌已拼桌 · '+esc(tableNo)+'号桌 → 主桌'+esc(prim)+'号桌'
+      : uiLang==='en'
+      ? 'Table merged · T'+esc(tableNo)+' → Primary T'+esc(prim)
+      : '本桌已拼桌 Table merged · T'+esc(tableNo)+' → 主桌 T'+esc(prim);
+    const mNote=uiLang==='zh'
+      ? '本桌二维码已禁用，请扫主桌二维码点餐，或找店员。点下方状态条可只读查看本桌订单。'
+      : uiLang==='en'
+      ? 'This table QR is disabled — scan the primary table QR to order, or ask staff. Tap the status strip to view table orders read-only.'
+      : '本桌二维码已禁用，请扫主桌二维码点餐，或找店员。点下方状态条可只读查看本桌订单。'+
+        'This table QR is disabled — scan the primary table QR to order, or ask staff. Tap the status strip to view table orders read-only.';
     slot.innerHTML='<div class="table-lock-banner" id="table-merged-banner" role="alert">'+
-      '<span><b>本桌已拼桌 Table merged · T'+esc(tableNo)+' → 主桌 T'+
-      esc(tableSessionStatus.merged_primary||'')+'</b><br>'+
-      '<span class="lock-note">本桌二维码已禁用，请扫主桌二维码点餐，或找店员。点下方状态条可只读查看本桌订单。'+
-      'This table QR is disabled — scan the primary table QR to order, or ask staff. Tap the status strip to view table orders read-only.</span></span></div>';
+      '<span><b>'+mTitle+'</b><br>'+
+      '<span class="lock-note">'+mNote+'</span></span></div>';
     return;
   }
   if(tableSessionEnded()){ slot.innerHTML=sessionEndedBannerHTML(); return; }
@@ -8372,6 +8436,19 @@ function ensureBackToTop(){
 function drawAdmin(){
   const main = document.getElementById('admin-main');
   if(!main) return;
+  /* deploy152: a table filter must not outlive the party it was
+     filtering -- after a release merge the secondary tile is
+     Empty, so a stale T3 filter would keep showing the old
+     merged bill under T3. Clear it; the bill stays on the
+     primary tile / group card. */
+  if(adminTableFilter){
+    annotateTableSessions(adminOrders);
+    const _fst=tableOverviewState(adminTableFilter,
+      (adminOrders||[]).filter(o=>isOpenTableOrder(o)&&
+        !isTakeawayOrder(o)));
+    if(!['pending','cooking','unpaid'].includes(_fst.state))
+      adminTableFilter=null;
+  }
   ensureBackToTop();
   syncAdminHeaderH();
   requestAnimationFrame(()=>syncAdminHeaderH());
@@ -8604,8 +8681,17 @@ function latestTableSessionSeq(table){
   return seq;
 }
 function isCurrentTableRound(o){
+  /* deploy152 (hang): release-mode secondary is FREED the moment
+     the merge happens -- its old rounds belong to the merged
+     bill (primary tile + group card), NOT to whoever sits at
+     that table next. Before any new guest arrives those rounds
+     are still the table's latest session, so "latest = current"
+     kept the tile occupied/pending/merged and click filtered
+     to the old bill instead of manual-order for a new party.
+     Released-secondary rounds are never the current party. */
   return !!o && (o._tableSessionSeq||0)>0 &&
-    o._tableSessionSeq===latestTableSessionSeq(o.table_no);
+    o._tableSessionSeq===latestTableSessionSeq(o.table_no) &&
+    !isReleasedSecondaryRound(o);
 }
 function tableSessionOrders(sessionId){
   return adminOrders.filter(o=>o._tableSessionId===sessionId)
@@ -8726,12 +8812,37 @@ function groupRoleOf(groupId,table){
   if(!info || !info.primary_table) return '';
   return String(info.primary_table)===String(table)?'primary':'secondary';
 }
+function groupModeOf(groupId,table){
+  const info=billGroupInfoOf(groupId);
+  return info&&info.modes?info.modes[String(table)]||'':'';
+}
+function isReleasedSecondaryRound(o){
+  return !!(o&&o.bill_group_id&&
+    groupRoleOf(o.bill_group_id,o.table_no)==='secondary'&&
+    groupModeOf(o.bill_group_id,o.table_no)==='release');
+}
 function groupRoleLabel(groupId,table,short){
   const role=groupRoleOf(groupId,table);
   if(!role) return '';
-  if(short) return role==='primary'?'主':'副';
+  /* deploy151 language purity: these labels sit inside .lang-keep
+     (T15/RM protection), so render ONE language: ZH 主桌/副桌
+     only (no Primary/Secondary), EN Primary/Secondary only. */
+  if(short){
+    if(uiLang==='en') return role==='primary'?' primary':' secondary';
+    return role==='primary'?'主':'副';
+  }
   const info=billGroupInfoOf(groupId);
   const mode=info&&info.modes?info.modes[String(table)]:'';
+  if(uiLang==='zh'){
+    const modeZh=role==='secondary'
+      ?(mode==='disable'?'·禁用':mode==='release'?'·释放':''):'';
+    return role==='primary'?'主桌':'副桌'+modeZh;
+  }
+  if(uiLang==='en'){
+    const modeEn=role==='secondary'
+      ?(mode==='disable'?'·Disabled':mode==='release'?'·Released':''):'';
+    return role==='primary'?'Primary':'Secondary'+modeEn;
+  }
   const modeZh=role==='secondary'
     ?(mode==='disable'?'·禁用':mode==='release'?'·释放':''):'';
   return role==='primary'?'主桌 Primary':'副桌 Secondary'+modeZh;
@@ -8745,7 +8856,13 @@ function groupTablesLabel(groupId,tables,short){
     }
     return Number(a)-Number(b)||String(a).localeCompare(String(b));
   });
-  return ordered.map(t=>'T'+t+groupRoleLabel(groupId,t,short)).join('+');
+  return ordered.map(t=>{
+    const role=groupRoleLabel(groupId,t,short);
+    if(short) return uiLang==='zh'?String(t)+role:'T'+t+role;
+    if(uiLang==='zh') return String(t)+'号桌'+role;
+    if(uiLang==='en') return 'T'+t+(role?' '+role:'');
+    return 'T'+t+role;
+  }).join('+');
 }
 async function refreshBillGroupInfo(orders){
   const byGroup={};
@@ -8765,7 +8882,10 @@ async function refreshBillGroupInfo(orders){
     if(!primary) return;
     const sig=[...byGroup[gid]].sort().join(',');
     const old=billGroupInfoCache[gid];
-    if(!old||old.primary_table!==String(primary)||old.sig!==sig)
+    /* deploy152: mode arrival (release/disable) changes tile
+       state, not just labels -- it must trigger the redraw. */
+    if(!old||old.primary_table!==String(primary)||old.sig!==sig||
+       JSON.stringify(old.modes||{})!==JSON.stringify(modes||{}))
       changed=true;
     billGroupInfoCache[gid]={primary_table:String(primary),
       modes:modes||{},sig,at:Date.now()};
@@ -8786,23 +8906,20 @@ async function refreshBillGroupInfo(orders){
      this card's group (release table in old G1 + new G2 must not
      label G1 with G2's primary). */
   await Promise.all(need.map(async([gid,tables])=>{
+    /* deploy152: probe EVERY member table -- tile state needs
+       each secondary's mode, not only the first table probed. */
+    const modes={}; let primary='';
     for(const t of tables){
       try{
         const st=await DB.tableMergeStatus(t);
         if(st&&String(st.bill_group_id||'')===gid&&st.primary_table){
-          const modes={}; modes[String(t)]=st.mode||'';
-          if(String(st.primary_table)!==String(t)){
-            try{
-              const ps=await DB.tableMergeStatus(st.primary_table);
-              if(ps&&String(ps.bill_group_id||'')===gid)
-                modes[String(st.primary_table)]=ps.mode||'primary';
-            }catch(e){}
-          }
-          put(gid,st.primary_table,modes);
-          return;
+          primary=st.primary_table;
+          modes[String(t)]=st.mode||
+            (String(st.primary_table)===String(t)?'primary':'');
         }
       }catch(e){}
     }
+    if(primary) put(gid,primary,modes);
   }));
   return changed;
 }
@@ -8830,6 +8947,12 @@ function openMergeModal(primary){
     if(!isCurrentTableRound(o)) return;
     const t=String(o.table_no||''); if(!t||t===primary) return;
     if(primaryGroup && o.bill_group_id===primaryGroup) return;
+    /* deploy152: a table whose current party is already in a
+       DIFFERENT bill group can never be a secondary (backend
+       MERGE_SECONDARY_GROUPED) -- do not offer it. A released
+       secondary's NEW party is ungrouped/current, so it stays
+       offerable with only its own unpaid total. */
+    if(o.bill_group_id) return;
     unpaidBy[t]=(unpaidBy[t]||0)+Number(o.total||0);
   });
   if(primaryGroup) (adminOrders||[]).forEach(o=>{
@@ -8840,36 +8963,58 @@ function openMergeModal(primary){
   const mask=document.createElement('div');
   mask.className='confirm-mask'; mask.id='merge-modal';
   mask.setAttribute('role','dialog'); mask.setAttribute('aria-modal','true');
-  mask.innerHTML='<div class="confirm-box"><h3>Merge 拼桌 · T'+esc(primary)+' Table '+esc(primary)+'号桌</h3>'+
-    '<div class="confirm-meta">选副桌，未付单并入主桌账单组一张账单；原桌号保留。<br>Pick the secondary table to merge into T'+esc(primary)+'.</div>' +
-    '<label style="display:block;margin:14px 0 6px;font-weight:800">拼桌方式 Merge mode</label>' +
+  /* deploy151 language purity: separate ZH/EN paragraphs survive
+     the walker, so render the modal in the UI language only. */
+  mask.innerHTML='<div class="confirm-box"><h3>'+
+    langPick('拼桌 · 主桌'+esc(primary)+'号桌','Merge · Primary T'+esc(primary))+'</h3>'+
+    '<div class="confirm-meta">'+
+    langPick('选副桌，未付单并入主桌账单组一张账单；原桌号保留。',
+      'Pick the secondary table to merge into T'+esc(primary)+
+      '. Its unpaid rounds join the primary bill; table numbers stay.')+'</div>' +
+    '<label style="display:block;margin:14px 0 6px;font-weight:800">'+
+    langPick('拼桌方式','Merge mode')+'</label>' +
     '<label style="display:block;border:2px solid var(--line);border-radius:12px;padding:12px;margin:8px 0;cursor:pointer">' +
       '<input type="radio" name="merge-mode" value="release" checked> ' +
-      '<b>释放副桌 Release secondary（默认）</b><br>' +
-      '<span class="confirm-meta">客人已移到主桌；副桌立刻空出给下一桌新客人，新单不并入本账单。Customers moved to primary; secondary is free for a new party, new orders there stay separate.</span></label>' +
+      '<b>'+langPick('释放副桌（默认）','Release secondary (default)')+'</b><br>' +
+      '<span class="confirm-meta">'+
+      langPick('客人已移到主桌；副桌立刻空出给下一桌新客人，新单不并入本账单。',
+        'Customers moved to the primary table; the secondary is free for a new party, and new orders there stay separate.')+
+      '</span></label>' +
     '<label style="display:block;border:2px solid var(--line);border-radius:12px;padding:12px;margin:8px 0;cursor:pointer">' +
       '<input type="radio" name="merge-mode" value="disable"> ' +
-      '<b>禁用副桌 Disable secondary（物理拼桌）</b><br>' +
-      '<span class="confirm-meta">两桌拼在一起用；副桌二维码禁用到整组付款/拆分，客人扫主桌码点餐。Tables physically joined; secondary QR disabled until group paid/unmerged — order via primary QR.</span></label>' +
-    '' +
-    '<label style="display:block;margin:14px 0 6px;font-weight:800">副桌 Secondary table</label>'+
+      '<b>'+langPick('禁用副桌（物理拼桌）','Disable secondary (tables joined)')+'</b><br>' +
+      '<span class="confirm-meta">'+
+      langPick('两桌拼在一起用；副桌二维码禁用到整组付款或拆分，客人扫主桌码点餐。',
+        'Tables are physically joined; the secondary QR stays disabled until the group is paid or unmerged — order via the primary QR.')+
+      '</span></label>' +
+    '<label style="display:block;margin:14px 0 6px;font-weight:800">'+
+    langPick('副桌','Secondary table')+'</label>'+
     '<select id="merge-secondary" style="width:100%;padding:13px;font-size:18px;border:1px solid var(--line);border-radius:10px">'+
-    (tables.length?'<option value="" selected>请选择副桌 Select secondary table</option>'+
-      tables.map(t=>'<option value="'+esc(t)+'">T'+esc(t)+' · Table '+esc(t)+' '+esc(t)+'号桌 · Unpaid 未付 '+money(unpaidBy[t])+'</option>').join('')
-      :'<option value="">无可拼的桌 No table with unpaid orders</option>')+
+    (tables.length?'<option value="" selected>'+
+      esc(langPick('请选择副桌','Select secondary table'))+'</option>'+
+      tables.map(t=>'<option value="'+esc(t)+'">'+
+        esc(uiLang==='zh'?t+'号桌 · 未付 '+money(unpaidBy[t])
+          :uiLang==='en'?'Table '+t+' · Unpaid '+money(unpaidBy[t])
+          :'T'+t+' · Table '+t+' '+t+'号桌 · Unpaid 未付 '+money(unpaidBy[t]))+
+        '</option>').join('')
+      :'<option value="">'+
+        esc(langPick('无可拼的桌','No table with unpaid orders'))+'</option>')+
     '</select>'+
     '<div id="merge-total" class="confirm-meta" style="margin-top:12px;font-weight:800"></div>'+
     '<p id="merge-error" role="alert" style="color:var(--bad);font-weight:800;min-height:20px;margin:10px 0 0"></p>'+
     '<div class="confirm-actions">'+
-    '<button type="button" class="confirm-back" id="merge-cancel">Cancel 取消</button>'+
-    '<button type="button" class="confirm-go" id="merge-go">Merge 拼桌</button></div></div>';
+    '<button type="button" class="confirm-back" id="merge-cancel">'+
+    langPick('取消','Cancel')+'</button>'+
+    '<button type="button" class="confirm-go" id="merge-go">'+
+    langPick('拼桌','Merge')+'</button></div></div>';
   let entry=null;
   const close=()=>{ if(entry) entry.close(false); else mask.remove(); };
   const onKey=e=>{ if(e.key==='Escape') close(); };
   document.addEventListener('keydown',onKey);
   entry=openModal(mask,{priority:3,cleanup:()=>document.removeEventListener('keydown',onKey)});
   if(!entry){ document.removeEventListener('keydown',onKey);
-    toast('拼桌弹窗被其他弹窗占用，请先关闭后重试'); return; }
+    toast(langPick('拼桌弹窗被其他弹窗占用，请先关闭后重试',
+      'Another dialog is open — close it and retry')); return; }
   mask.addEventListener('click',e=>{ if(e.target===mask) close(); });
   mask.querySelector('#merge-cancel').onclick=close;
   mask.querySelector('#merge-go').onclick=async()=>{
@@ -8879,13 +9024,14 @@ function openMergeModal(primary){
     const secondary=sel.value;
     err.textContent='';
     if(!secondary){
-      err.textContent='请选择副桌 Please select a secondary table'; toast(err.textContent); return; }
+      err.textContent=langPick('请选择副桌','Please select a secondary table'); toast(err.textContent); return; }
     if(secondary===primary){
-      err.textContent='同一桌不能拼 Same table'; toast(err.textContent); return; }
+      err.textContent=langPick('同一桌不能拼','Same table cannot merge'); toast(err.textContent); return; }
     if(!unpaidBy[secondary]){
-      err.textContent='副桌无未付单，不能拼 No unpaid orders on Table '+secondary;
+      err.textContent=uiLang==='zh'?'副桌无未付单，不能拼'
+        :'No unpaid orders on Table '+secondary;
       toast(err.textContent); return; }
-    go.disabled=true; go.textContent='拼桌中…';
+    go.disabled=true; go.textContent=langPick('拼桌中…','Merging…');
     try{
       const modeEl=mask.querySelector('input[name="merge-mode"]:checked');
       const mode=modeEl?modeEl.value:'release';
@@ -8900,14 +9046,19 @@ function openMergeModal(primary){
       }
       close();
       toast(disableWarn
-        ? '⚠️ 副桌未禁用成功，请拆分后重拼并选禁用 Secondary NOT disabled — unmerge and re-merge with Disable'
-        : '已拼桌 Merged Table '+secondary+' → '+primary+' · '+
-          (mode==='disable'?'副桌已禁用 Secondary disabled':'副桌已释放 Secondary released')+
-          ' · RM'+Number((r&&r.group_unpaid_total)||0).toFixed(2));
+        ? langPick('⚠️ 副桌未禁用成功，请拆分后重拼并选禁用',
+            '⚠️ Secondary NOT disabled — unmerge and re-merge with Disable')
+        : uiLang==='zh'
+          ? '已拼桌 '+secondary+'号桌 → 主桌'+primary+'号桌 · '+
+            (mode==='disable'?'副桌已禁用':'副桌已释放')+
+            ' · RM'+Number((r&&r.group_unpaid_total)||0).toFixed(2)
+          : 'Merged Table '+secondary+' into T'+primary+' · '+
+            (mode==='disable'?'Secondary disabled':'Secondary released')+
+            ' · RM'+Number((r&&r.group_unpaid_total)||0).toFixed(2));
       invalidateOpenOrdersCache(); refreshAdmin(true);
     }catch(e){
       err.textContent=mergeErrorText(e); toast(err.textContent);
-      go.disabled=false; go.textContent='Merge 拼桌';
+      go.disabled=false; go.textContent=langPick('拼桌','Merge');
     }
   };
   const selEl=mask.querySelector('#merge-secondary');
@@ -8915,9 +9066,13 @@ function openMergeModal(primary){
   const drawTotal=()=>{ const sec=selEl.value;
     /* deploy121: T-number format on both sides (T15 + T16), and an
        already-merged primary is labelled as the group, not one table. */
-    totalEl.textContent=sec?('Group total 拼桌后合计：'+money(baseTotal+(unpaidBy[sec]||0))+
-      '（'+(primaryGroup?'已拼组 Group':'T'+primary+' 主桌')+' '+money(baseTotal)+
-      ' + T'+sec+' 副桌 '+money(unpaidBy[sec]||0)+'）'):'';
+    totalEl.textContent=!sec?'':uiLang==='zh'
+      ? '拼桌后合计：'+money(baseTotal+(unpaidBy[sec]||0))+
+        '（'+(primaryGroup?'已拼组':primary+'号桌主桌')+' '+money(baseTotal)+
+        ' + '+sec+'号桌副桌 '+money(unpaidBy[sec]||0)+'）'
+      : 'Group total: '+money(baseTotal+(unpaidBy[sec]||0))+
+        ' ('+(primaryGroup?'Group':'T'+primary+' primary')+' '+money(baseTotal)+
+        ' + T'+sec+' secondary '+money(unpaidBy[sec]||0)+')';
   };
   selEl.onchange=()=>{drawTotal(); mask.querySelector('#merge-go').disabled=!selEl.value;}; drawTotal();
   mask.querySelector('#merge-go').disabled=true; /* deploy131: must choose secondary first */
@@ -8928,7 +9083,15 @@ function mergeButtonHTML(table,cls){
     '" data-merge-table="'+esc(table)+'" aria-label="Merge table '+
     esc(table)+' 拼桌">Merge 拼桌</button>';
 }
-function tableSessionActionsHTML(table,total){
+function tableSessionActionsHTML(table,total,groupId){
+  /* deploy152: session/merge/release actions on a merged bill
+     belong to the PRIMARY table (the QR guests use). Anchoring
+     on a released secondary offered merge/reopen/release for a
+     table that is already free for the next party. */
+  if(groupId){
+    const info=billGroupInfoOf(groupId);
+    if(info&&info.primary_table) table=info.primary_table;
+  }
   const sess=adminTableSession(table);
   /* Merge must stay reachable for manual-order tables with no guest
      session (tester FAIL: button vanished entirely). Reopen/release
@@ -8946,6 +9109,18 @@ function tableSessionActionsHTML(table,total){
     mergeButtonHTML(table) +
     '<button type="button" class="table-release-btn" data-release-table="'+esc(table)+
       '" data-release-total="'+Number(total||0)+'">Release new table 释放开新桌</button>';
+}
+/* deploy151 (hang): ONE move-table button per table, in the
+   table-card bottom actions -- not one per round. The anchor
+   round id only identifies the table to merchant_move_table,
+   which moves every unpaid round of that table together.
+   Grouped rounds never get one (backend MOVE_GROUPED guard;
+   unmerge first). A single-round table renders as a lone
+   order card, so that card keeps its one button at its foot. */
+function moveTableButtonHTML(orderId){
+  return '<button type="button" class="btn-modify" '+
+    'style="color:#5a3d00!important;background:#ffe9a8!important" '+
+    'data-move-table="'+esc(orderId)+'">Move table 换桌</button>';
 }
 function orderCardHTML(o,opts){
   opts=opts||{};
@@ -8967,10 +9142,15 @@ function orderCardHTML(o,opts){
     done:'', cancelled:''
   }[o.status]||'';
   const headTitle=merged
-    ? '<span class="round-title lang-keep">'+(round===1?'Round 1 第一轮'
-        :'Add-on Round '+round+' 加菜第'+round+'轮')+
+    ? '<span class="round-title lang-keep">'+
+      (uiLang==='zh'
+        ? (round===1?'第一轮':'加菜第'+round+'轮')
+        : uiLang==='en'
+        ? (round===1?'Round 1':'Add-on round '+round)
+        : (round===1?'Round 1 第一轮'
+          :'Add-on Round '+round+' 加菜第'+round+'轮'))+
       (o.bill_group_id&&o.table_no
-        ?' · T'+esc(o.table_no)+
+        ?' · '+esc(tableLabel(o.table_no))+
           (groupRoleLabel(o.bill_group_id,o.table_no)
             ?' '+groupRoleLabel(o.bill_group_id,o.table_no):'')
         :'')+'</span>'
@@ -9052,10 +9232,12 @@ function orderCardHTML(o,opts){
           ? '<button type="button" class="btn-modify" data-merchant-modify="'+o.id+
             '">Modify 修改订单</button>' : '')+
         '<button type="button" class="btn-modify" data-return-items="'+o.id+'">Return 退货</button>'+
-        /* deploy148: grouped rounds cannot move (backend
-           MOVE_GROUPED guard); unmerge first. */
-        (!isPaid(o)&&!o.bill_group_id?'<button type="button" class="btn-modify" style="color:#5a3d00!important;background:#ffe9a8!important" data-move-table="'+o.id+'">Move 换桌</button>':'')+
-        (!merged && isOpenTableOrder(o)?tableSessionActionsHTML(o.table_no,o._tableUnpaidTotal||o.total):'')+
+        /* deploy151: rounds inside a table card get NO move
+           button (the card bottom has the one); only a lone
+           single-round table card keeps it here. Grouped
+           rounds cannot move (deploy148 MOVE_GROUPED). */
+        (!merged&&!isPaid(o)&&!o.bill_group_id?moveTableButtonHTML(o.id):'')+
+        (!merged && isOpenTableOrder(o)?tableSessionActionsHTML(o.table_no,o._tableUnpaidTotal||o.total,o.bill_group_id):'')+
         '<button class="btn-cancel" data-status="cancelled" data-id="'+
         o.id+'">Cancel order 取消订单</button>'+
         '</div>' : '') +
@@ -9072,18 +9254,32 @@ function tableCardHTML(rounds){
     .reduce((sum,o)=>sum+Number(o.total||0),0);
   const allDone=sorted.every(o=>o.status==='done');
   const canPay=allDone && unpaid>0.004;
+  /* deploy151: the card's ONE move-table button (bottom actions
+     below), anchored on the first round that could move before
+     (unpaid, ungrouped, still pending/cooking/served -- done or
+     paid rounds never had one). Any grouped round in the card
+     hides it entirely: merged tables unmerge first. */
+  const moveAnchor=sorted.find(o=>!isTakeawayOrder(o)&&!isPaid(o)&&
+    !o.bill_group_id&&['pending','cooking','served'].includes(o.status));
+  const canMove=!!moveAnchor&&!sorted.some(o=>o.bill_group_id);
   return '<section class="table-card" data-table-no="'+esc(first.table_no)+'" data-table-card="'+esc(first.table_no)+
     '" data-table-session="'+esc(sessionId)+'">' +
     '<div class="table-card-head"><div class="table-card-title">'+
     /* deploy141 (hang): simplified title, no repeated table list;
        group-card head has NO merge button, only per-table Unmerge
        below. Bottom session row keeps the one small merge. */
-    (isGroup?'<span class="lang-keep">Merged 拼桌 '+
+    (isGroup?'<span class="lang-keep">'+langPick('拼桌','Merged')+' '+
       esc(groupTablesLabel(groupId,groupTables))+'</span>'
-      :'<span class="lang-keep">T'+esc(first.table_no)+' · '+esc(first.table_no)+'号桌</span>') +
+      :'<span class="lang-keep">'+(uiLang==='bi'
+        ?'T'+esc(first.table_no)+' · '+esc(first.table_no)+'号桌'
+        :esc(tableLabel(first.table_no)))+'</span>') +
     '<small>'+sorted.length+' rounds 轮'+(isGroup?' · One bill 一张账单':' · Add-on 加菜合并')+'</small></div>' +
     (isGroup
-      ? '<div class="table-card-totals lang-keep">'+
+      /* deploy151: one breakdown ROW per table (label + its
+         Unmerge button wrap inside the row) -- the old single
+         ' · '-joined line with nowrap buttons overflowed phones
+         once deploy149 added 主桌/副桌 labels. */
+      ? '<div class="table-card-totals lang-keep group-breakdown">'+
         groupTables.slice().sort((a,b)=>{
           const info=billGroupInfoOf(groupId);
           if(info&&info.primary_table){
@@ -9091,17 +9287,29 @@ function tableCardHTML(rounds){
             if(String(b)===String(info.primary_table)) return 1;
           }
           return Number(a)-Number(b);
-        }).map(t=>
-          'T'+esc(t)+(groupRoleLabel(groupId,t)
-            ?' '+groupRoleLabel(groupId,t):'')+' 未付 '+
-          money(sorted.filter(o=>String(o.table_no)===t&&!isPaid(o))
-            .reduce((a,o)=>a+Number(o.total||0),0))+
-          ' <button type="button" class="merge-table-btn" data-unmerge-table="'+esc(t)+
-          '" data-unmerge-group="'+esc(groupId)+
-          '">Unmerge T'+esc(t)+
-          (groupRoleLabel(groupId,t,true)
-            ?groupRoleLabel(groupId,t,true)+'桌':'')+' 拆分</button>'
-        ).join(' · ')+'</div>' : '') +
+        }).map(t=>{
+          const role=groupRoleLabel(groupId,t);
+          const shortRole=groupRoleLabel(groupId,t,true);
+          const tUnpaid=money(sorted
+            .filter(o=>String(o.table_no)===t&&!isPaid(o))
+            .reduce((a,o)=>a+Number(o.total||0),0));
+          /* deploy151 language purity inside .lang-keep */
+          const label=uiLang==='zh'
+            ? esc(t)+'号桌'+(role?' '+role:'')+' 未付 '+tUnpaid
+            : uiLang==='en'
+            ? 'T'+esc(t)+(role?' '+role:'')+' unpaid '+tUnpaid
+            : 'T'+esc(t)+(role?' '+role:'')+' 未付 '+tUnpaid;
+          const btn=uiLang==='zh'
+            ? '拆分 '+esc(t)+'号桌'+(shortRole?'（'+shortRole+'桌）':'')
+            : uiLang==='en'
+            ? 'Unmerge T'+esc(t)+(role?' ('+role.split('·')[0]+')':'')
+            : 'Unmerge T'+esc(t)+(shortRole?shortRole+'桌':'')+' 拆分';
+          return '<div class="group-breakdown-row">'+
+            '<span class="group-breakdown-label">'+label+'</span>'+
+            '<button type="button" class="merge-table-btn" data-unmerge-table="'+esc(t)+
+            '" data-unmerge-group="'+esc(groupId)+'">'+btn+
+            '</button></div>';
+        }).join('')+'</div>' : '') +
     '<div class="table-card-totals">'+(isGroup?'Group total 拼桌合计':'Table total 本桌合计')+
     ' <b>'+money(total)+'</b><br>' +
     '<span class="unpaid">'+(isGroup?'Group unpaid 拼桌未付':'Unpaid 未付')+
@@ -9117,7 +9325,8 @@ function tableCardHTML(rounds){
           ?'Mark group paid 整组标记已付款 '+money(unpaid)
           :'Mark paid 标记已付款')+'</button>' +
       (!allDone?'<span class="table-paid-note">Complete all rounds first 先完成全部轮次</span>':'') +
-      tableSessionActionsHTML(first.table_no,unpaid) +
+      (canMove?moveTableButtonHTML(moveAnchor.id):'') +
+      tableSessionActionsHTML(first.table_no,unpaid,groupId) +
     '</div></section>';
 }
 function adminIdleTableSessionsHTML(open){
@@ -9125,6 +9334,16 @@ function adminIdleTableSessionsHTML(open){
      a new seated party still gets its session card. */
   const represented=new Set((open||[]).filter(isCurrentTableRound)
     .map(o=>String(o.table_no)));
+  /* deploy152: an open merged bill represents its primary table
+     even when the primary's own rounds are done+paid and only a
+     released secondary round is still open -- no duplicate idle
+     session card for the primary. The released secondary itself
+     is NOT represented: a new seated party there gets its card. */
+  (open||[]).forEach(o=>{
+    if(!o.bill_group_id) return;
+    const info=billGroupInfoOf(o.bill_group_id);
+    if(info&&info.primary_table) represented.add(String(info.primary_table));
+  });
   const idle=(adminTableSessions||[]).filter(x=>
     !represented.has(String(x.table_no)) && !tablePaidClosed(x.table_no,open));
   if(!idle.length) return '';
@@ -9146,6 +9365,17 @@ function tablePaidClosed(table,open){
      Done-unpaid after the current party has paid and left. */
   if((open||[]).some(o=>String(o.table_no)===String(table)&&
      isCurrentTableRound(o))) return false;
+  /* deploy152: primary's own rounds paid but the merged bill
+     still has open rounds (e.g. released secondary pending) --
+     the sitting is not closed. Only when the grouped rounds are
+     still this table's current session: a NEW party that has
+     since paid and left must still clear normally. */
+  const curGrouped=(adminOrders||[]).find(o=>
+    String(o.table_no)===String(table)&&o.bill_group_id&&
+    o.status!=='cancelled'&&!isTakeawayOrder(o)&&
+    isCurrentTableRound(o));
+  if(curGrouped&&(open||[]).some(o=>
+     o.bill_group_id===curGrouped.bill_group_id)) return false;
   const paid=adminOrders.filter(o=>String(o.table_no)===String(table) &&
     isCurrentTableRound(o) &&
     o.status==='done' && isPaid(o) &&
@@ -9163,16 +9393,43 @@ function tableOverviewState(table,open){
   /* deploy140: tile = current party only (see isCurrentTableRound).
      Old release-group debt remains on the group card / primary
      tile, not stuck on the freed table as Done-unpaid. */
-  const mine=open.filter(o=>String(o.table_no)===String(table)&&
+  let mine=open.filter(o=>String(o.table_no)===String(table)&&
     isCurrentTableRound(o));
   const sess=tablePaidClosed(table,open) ? null : adminTableSession(table);
+  /* deploy152: the merged bill lives on the PRIMARY tile (and a
+     disable secondary tile, physically joined) until the whole
+     group is done+paid -- even if this table's own rounds are
+     already paid and only the other table's round is open.
+     A released secondary never reaches here: its old rounds are
+     not current, so its tile is Empty (+ manual) or the NEW
+     party's state. Guards: grouped rounds must still be this
+     table's current session, and a session started after the
+     group's last round is a new party, not the merged sitting. */
+  const curGrouped=(adminOrders||[]).find(o=>
+    String(o.table_no)===String(table)&&o.bill_group_id&&
+    o.status!=='cancelled'&&!isTakeawayOrder(o)&&
+    isCurrentTableRound(o));
+  if(curGrouped){
+    const role=groupRoleOf(curGrouped.bill_group_id,table);
+    const mode=groupModeOf(curGrouped.bill_group_id,table);
+    if(role==='primary'||(role==='secondary'&&mode==='disable')){
+      const groupOpen=open.filter(o=>
+        o.bill_group_id===curGrouped.bill_group_id);
+      const lastGroupAt=Math.max(0,...(adminOrders||[])
+        .filter(o=>o.bill_group_id===curGrouped.bill_group_id)
+        .map(o=>parseDbTime(o.created_at).getTime()||0));
+      const sessIsNewParty=sess&&sess.started_at&&
+        parseDbTime(sess.started_at).getTime()>lastGroupAt;
+      if(groupOpen.length&&!sessIsNewParty) mine=groupOpen;
+    }
+  }
   let state='empty', label='Empty 空桌';
   if(mine.some(o=>o.status==='pending')){ state='pending'; label='Dine-in pending 堂食待接单'; }
   else if(mine.some(o=>['cooking','served'].includes(o.status))){
     state='cooking'; label='Cooking 制作中'; }
   else if(mine.length){ state='unpaid'; label='Done · Unpaid 完成未付'; }
   else if(sess){ state='occupied'; label='Occupied 已入座'; }
-  const rounds=mine.length ? Math.max(...mine.map(o=>o._tableOrderCount||1)) : 0;
+  const rounds=mine.length ? Math.max(mine.length,...mine.map(o=>o._tableOrderCount||1)) : 0;
   const unpaid=mine.filter(o=>!isPaid(o))
     .reduce((sum,o)=>sum+Number(o.total||0),0);
   const oldest=mine.length ? mine.reduce((a,o)=>
@@ -9265,7 +9522,7 @@ function adminTableOverviewHTML(open){
       '<div class="tt-no">T'+esc(t)+'</div>'+
       '<div class="tt-state">'+short+'</div>'+
       '<div class="tt-meta'+(st.groupTables.length>1?' tt-merged':'')+'">'+(st.groupTables.length>1
-        ? '<span class="lang-keep">Merged 拼桌 '+
+        ? '<span class="lang-keep">'+langPick('拼桌','Merged')+' '+
           esc(groupTablesLabel(st.groupId,st.groupTables,true))+'</span>'
         : st.state==='unpaid'&&st.unpaid>0.004
         ? money(st.unpaid)
@@ -9434,13 +9691,13 @@ function drawMerchantModify(){
   const merAddDishData=adminMenu.filter(m=>m.available).map(m=>({
     id:String(m.id),cat:String(m.category||'').trim(),
     search:((m.name||'')+' '+(dishEn(m)||'')+' '+(m.category||'')).toLowerCase(),
-    label:(dishEn(m)||m.name)+' '+m.name+' · '+money(m.price)}));
+    label:(uiLang==='zh'?m.name:uiLang==='en'?(dishEn(m)||m.name):(dishEn(m)||m.name)+' '+m.name)+' · '+money(m.price)}));
   const merFiltered=()=>merAddDishData.filter(d=>
     (!merchantEdit.addCat||d.cat===merchantEdit.addCat)&&
     (!merchantEdit.addSearch||d.search.includes(merchantEdit.addSearch.trim().toLowerCase())));
   const addOptions=merFiltered().map(d=>
     '<option value="'+esc(d.id)+'">'+esc(d.label)+'</option>').join('')||
-    '<option value="">无符合菜品 No matching dish</option>';
+    '<option value="">'+esc(langPick('无符合菜品','No matching dish'))+'</option>';
   mask.innerHTML='<div class="confirm-box merchant-edit-box">'+
     '<h3>Modify order 修改订单 · '+(merchantEdit.order_type==='takeaway'
       ? '🥡 Takeaway 外带 '+esc(merchantEdit.pickup_no||'')
@@ -9451,7 +9708,7 @@ function drawMerchantModify(){
     /* deploy121: category options were Chinese-only, so EN mode
        stripped them blank. Bilingual label + lang-keep on both
        selects (dish label may also lack an English name). */
-    '<select id="mer-add-cat" class="lang-keep"><option value="">All 全部</option>'+
+    '<select id="mer-add-cat" class="lang-keep"><option value="">'+esc(catOptionLabel('全部'))+'</option>'+
     merCats.map(c=>'<option value="'+esc(c)+'"'+(merchantEdit.addCat===c?' selected':'')+'>'+esc(catOptionLabel(c))+'</option>').join('')+'</select>'+
     '<select id="mer-add-dish" class="lang-keep">'+addOptions+'</select>' +
     '<button type="button" class="ghost-btn" id="mer-add-btn">+ Add dish 加菜</button></div>'+
@@ -9537,7 +9794,7 @@ function drawMerchantModify(){
          so hiding options never filtered the dropdown there. */
       sel.innerHTML=list.map(d=>'<option value="'+esc(d.id)+'">'+
         esc(d.label)+'</option>').join('')||
-        '<option value="">无符合菜品 No matching dish</option>';
+        '<option value="">'+esc(langPick('无符合菜品','No matching dish'))+'</option>';
       if(list.length) sel.value=list[0].id; const ab=mask.querySelector('#mer-add-btn'); if(ab)ab.disabled=!list.length;
     };
     mask.querySelector('#mer-add-search').oninput=applyMerFilter;
@@ -9634,7 +9891,7 @@ function openReturnItems(orderId){if(__activeModal && __activeModal.priority>2)r
 document.addEventListener('click',async e=>{const ub=e.target.closest&&e.target.closest('#merchant-unlock-reset');if(ub){const ov=document.createElement('div');ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:9999;display:flex;align-items:center;justify-content:center';ov.innerHTML='<div style="background:#1c1710;color:#fff;padding:20px;border-radius:12px;width:280px"><div style="margin-bottom:12px">解锁桌号 Table no. (1-'+tableCount+')</div><input id="unlock-table-input" type="number" min="1" max="'+tableCount+'" style="width:100%;padding:10px;font-size:18px;box-sizing:border-box"><div style="display:flex;gap:10px;margin-top:14px"><button id="unlock-cancel" style="flex:1;padding:10px">取消</button><button id="unlock-ok" style="flex:1;padding:10px;background:#d4a017;border:0">解锁</button></div></div>';document.body.appendChild(ov);ov.querySelector('#unlock-cancel').onclick=()=>ov.remove();ov.querySelector('#unlock-ok').onclick=async()=>{const t=ov.querySelector('#unlock-table-input').value;if(!t)return;try{const rpc=await merchantRpc('merchant_idle_unlock',{p_table_no:String(t)});if(rpc.missing||!rpc.data||rpc.data.ok!==true)throw new Error('UNLOCK_EMPTY');toast('Unlocked 已解锁 Table '+t);ov.remove();refreshAdmin(false)}catch(err){toast('Unlock failed 解锁失败：'+err.message)}};return}const b=e.target.closest && e.target.closest('[data-return-items]');
   if(b) openReturnItems(b.dataset.returnItems);
   const mv=e.target.closest && e.target.closest('[data-move-table]');
-   if(mv){const ov=document.createElement('div');ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:9999;display:flex;align-items:center;justify-content:center';ov.innerHTML='<div style="background:#1c1710;color:#fff;padding:20px;border-radius:12px;width:280px"><div style="margin-bottom:12px">Move to table 换到几号桌 (1-'+tableCount+')</div><input id="move-table-input" type="number" min="1" max="'+tableCount+'" style="width:100%;padding:10px;font-size:18px;box-sizing:border-box"><div style="display:flex;gap:10px;margin-top:14px"><button id="move-cancel" style="flex:1;padding:10px">取消</button><button id="move-ok" style="flex:1;padding:10px;background:#d4a017;border:0">换桌</button></div></div>';document.body.appendChild(ov);ov.querySelector('#move-cancel').onclick=()=>ov.remove();ov.querySelector('#move-ok').onclick=async()=>{const t=ov.querySelector('#move-table-input').value;if(!t)return;try{const n=parseInt(t,10);if(!isValidTableNo(n))throw new Error('BAD_TABLE');const rpc=await merchantRpc('merchant_move_table',{p_order_id:mv.dataset.moveTable,p_new_table:n});if(rpc.missing||!rpc.data||rpc.data.ok!==true)throw new Error('MOVE_EMPTY');toast('Moved 已换桌');ov.remove();invalidateOpenOrdersCache();refreshAdmin(false)}catch(err){const m=String(err.message||err);toast('Move failed 换桌失败：'+(/TARGET_TABLE_OCCUPIED/.test(m)?'目标桌有人 Target occupied':/BAD_TABLE/.test(m)?'桌号无效 Invalid table':/MOVE_GROUPED/.test(m)?'已拼桌不能换桌,先拆分 Merged table cannot move, unmerge first':/MOVE_CHANGED/.test(m)?'订单已变化,已刷新 Order changed, refreshed':/MOVE_NOT_ALLOWED/.test(m)?'已付款/已取消不能换 Paid/cancelled cannot move':/MERCHANT_AUTH/.test(m)?'登录过期，请重新登录 Session expired':'请重试 Please retry'))}}}
+   if(mv){const ov=document.createElement('div');ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:9999;display:flex;align-items:center;justify-content:center';ov.innerHTML='<div style="background:#1c1710;color:#fff;padding:20px;border-radius:12px;width:280px"><div style="margin-bottom:12px">'+langPick('换到几号桌','Move to table')+' (1-'+tableCount+')</div><input id="move-table-input" type="number" min="1" max="'+tableCount+'" style="width:100%;padding:10px;font-size:18px;box-sizing:border-box"><div style="display:flex;gap:10px;margin-top:14px"><button id="move-cancel" style="flex:1;padding:10px">'+langPick('取消','Cancel')+'</button><button id="move-ok" style="flex:1;padding:10px;background:#d4a017;border:0">'+langPick('换桌','Move')+'</button></div></div>';document.body.appendChild(ov);ov.querySelector('#move-cancel').onclick=()=>ov.remove();ov.querySelector('#move-ok').onclick=async()=>{const t=ov.querySelector('#move-table-input').value;if(!t)return;try{const n=parseInt(t,10);if(!isValidTableNo(n))throw new Error('BAD_TABLE');const rpc=await merchantRpc('merchant_move_table',{p_order_id:mv.dataset.moveTable,p_new_table:n});if(rpc.missing||!rpc.data||rpc.data.ok!==true)throw new Error('MOVE_EMPTY');toast('Moved 已换桌');ov.remove();invalidateOpenOrdersCache();refreshAdmin(false)}catch(err){const m=String(err.message||err);toast('Move failed 换桌失败：'+(/TARGET_TABLE_OCCUPIED/.test(m)?'目标桌有人 Target occupied':/BAD_TABLE/.test(m)?'桌号无效 Invalid table':/MOVE_GROUPED/.test(m)?'已拼桌不能换桌,先拆分 Merged table cannot move, unmerge first':/MOVE_CHANGED/.test(m)?'订单已变化,已刷新 Order changed, refreshed':/MOVE_NOT_ALLOWED/.test(m)?'已付款/已取消不能换 Paid/cancelled cannot move':/MERCHANT_AUTH/.test(m)?'登录过期，请重新登录 Session expired':'请重试 Please retry'))}}}
    const u=e.target.closest && e.target.closest('[data-undo-return]');
   if(u){if(u.disabled)return;u.disabled=true;merchantRpc('merchant_undo_return',{p_order_id:u.dataset.undoReturn})
     .then(rpc=>{if(rpc.missing||rpc.data===false||rpc.data===null)throw new Error('UNDO_EMPTY');invalidateOpenOrdersCache();toast('Return undone 已撤销退货');refreshAdmin(false);})
@@ -9790,7 +10047,7 @@ function kdsCardHTML(o){
         ? '<div class="kds-topping">Plain 原味</div>' : '') +
       normalizeToppings(it.toppings).filter(t=>t.qty>0).map(t=>
         '<div class="kds-topping">+ '+toppingNameHTML(t)+' × '+(t.qty*Math.max(1,Number(it.qty)||1))+'</div>').join('') +
-      (it.remark?'<div class="kds-remark lang-keep">Note 备注：'+remarkHTML(it.remark)+'</div>':'') +
+      (it.remark?'<div class="kds-remark lang-keep">'+langPick('备注：','Note: ')+remarkHTML(it.remark)+'</div>':'') +
       '</div></div>').join('') + '</div>' + orderFlowHTML(o,'kds-flow') +
     '<div class="kds-actions no-print">' +
       (isTakeawayOrder(o)
@@ -11233,8 +11490,14 @@ function bindAdminTab(){
       adminTableFilter=null; drawAdmin(); return;
     }
     annotateTableSessions(adminOrders); /* deploy140 */
-    const has=adminOrders.some(o=>isOpenTableOrder(o) &&
-      String(o.table_no)===String(table) && isCurrentTableRound(o));
+    /* deploy152: click follows the tile state. Released
+       secondary (Empty/occupied-by-new-party) -> manual order
+       for the new party; primary/disable tile representing an
+       open merged bill -> filter to that bill, even when this
+       table's own rounds are already paid. */
+    const _st=tableOverviewState(table,adminOrders.filter(o=>
+      isOpenTableOrder(o)&&!isTakeawayOrder(o)));
+    const has=['pending','cooking','unpaid'].includes(_st.state);
     if(!has){
       /* deploy128: empty (or seated, no open round) tile = manual
          dine-in for THIS table, preset. Kitchen role keeps toast. */
