@@ -1493,6 +1493,30 @@ font-size:19px;font-weight:900;line-height:1;cursor:pointer}
 }
 /* /deploy130 */
 
+
+/* deploy132: nav/manual/modal must fit phone viewport (二号131) */
+*,*::before,*::after{box-sizing:border-box}
+html,body{max-width:100%;overflow-x:hidden}
+.admin-tabs{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;max-width:100%;padding-bottom:6px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.admin-tabs::-webkit-scrollbar{display:none}
+.admin-tabs>*{flex:0 0 auto;max-width:82vw}
+.board{grid-template-columns:repeat(auto-fill,minmax(min(315px,100%),1fr))}
+.manual-entry-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.manual-entry-btn{min-width:0;width:100%;white-space:normal;overflow:visible}
+.manual-entry-btn small{display:block;width:100%}
+.confirm-mask{padding:8px}
+.manual-order-box{width:min(640px,calc(100vw - 16px))!important;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);margin:auto}
+.manual-order-foot{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center}
+.manual-order-foot>*{min-width:0}
+.manual-order-foot .ghost-btn{width:auto}
+.manual-order-foot .primary-btn{white-space:normal;overflow-wrap:anywhere;padding:12px 16px!important}
+@media(max-width:560px){
+ .manual-entry-btn{font-size:13.5px;line-height:1.2;padding:7px 4px}
+ .manual-order-foot{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"total cancel" "submit submit"}
+ .manual-order-foot b{grid-area:total}.manual-order-foot .ghost-btn{grid-area:cancel}
+ .manual-order-foot .primary-btn{grid-area:submit;width:100%}
+}
+
 @media print{.manual-entry-row{display:none!important}}
 </style>
 </head>
@@ -2462,7 +2486,7 @@ function remarkCountHTML(len,max){
   const warn=len>=max?' · Max reached, extra text will not be saved 已达上限，多余文字不会保存':'';
   return '<div data-remark-count style="font-size:12px;margin-top:4px;color:'+
     (len>=max?'#c0392b;font-weight:800':len>=max-20?'#b26a00;font-weight:700':'var(--mut)')+
-    '">'+len+'/200'+warn+'</div>';
+    '">'+len+'/'+max+warn+'</div>';
 }
 function updateRemarkCount(inp){
   const box=inp.closest('.order-remark')||inp.parentElement;
@@ -7977,7 +8001,7 @@ function annotateTableSessions(orders){
      (primary/disable join, release does not). SQL first. */
   const byTableDay=new Map();
   (orders||[]).filter(o=>o&&o.table_no&&o.status!=='cancelled'&&!isTakeawayOrder(o)).forEach(o=>{
-    const created=new Date(o.created_at);
+    const created=parseDbTime(o.created_at);
     if(isNaN(created)) return;
     /* deploy112 #5: group by table+session sequence, never calendar
        date — a sitting crossing midnight stays one card. A new
@@ -7987,20 +8011,20 @@ function annotateTableSessions(orders){
     byTableDay.get(key).list.push(o);
   });
   byTableDay.forEach((group,key)=>{
-    group.list.sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
+    group.list.sort((a,b)=>parseDbTime(a.created_at)-parseDbTime(b.created_at));
     let session=null, seq=0;
     const sessions=[];
     group.list.forEach(o=>{
-      const created=new Date(o.created_at).getTime();
+      const created=parseDbTime(o.created_at).getTime();
       if(session && session.length &&
          session.every(x=>x.status==='done'&&isPaid(x))){
         const closedAt=Math.max(...session.map(x=>
-          new Date(x.updated_at||x.created_at).getTime()||0));
+          parseDbTime(x.updated_at||x.created_at).getTime()||0));
         if(created>closedAt) session=null;
       }
       if(!session){ session=[]; sessions.push(session); seq++; }
       o._tableSessionId=key+'#'+seq;
-      o._tableSessionDate=group.date;
+      o._tableSessionDate=businessDateStr(session[0]?parseDbTime(session[0].created_at):created);
       o._isAddOn=session.length>0;
       o._roundNo=session.length+1;
       session.push(o);
@@ -12338,7 +12362,7 @@ function openManualTakeaway(){
   mask.innerHTML='<div class="confirm-box manual-order-box">'
     +'<h3 style="margin:0 0 8px">🥡 手动外带 Manual takeaway</h3>'
     +manualPickerHTML('mtw')
-    +'<input id="mtw-remark" class="mp-remark" maxlength="180" placeholder="备注 Remark（可选，max 180）" oninput="updateRemarkCount(this)" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'+remarkCountHTML(0,180)
+    +'<input id="mtw-remark" class="mp-remark" maxlength="200" placeholder="备注 Remark（可选，max 200）" oninput="updateRemarkCount(this)" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'+remarkCountHTML(0,200)
     +'<div class="manual-order-foot">'
     +'<b id="mtw-total" style="font-size:20px">RM0.00</b>'
     +'<button class="ghost-btn" id="mtw-cancel">取消 Cancel</button>'
@@ -12350,7 +12374,6 @@ function openManualTakeaway(){
     if(manualTwBusy) return;
     const items=Object.keys(manualTwCart).map(id=>{const m=(adminMenu||[]).find(x=>String(x.id)===String(id));
       return m?{menu_item_id:m.id,name:m.name,name_en:m.name_en||'',price:m.price,qty:manualTwCart[id],remark:'',toppings:[]}:null;}).filter(Boolean);
-    if(!manualDineTable){ toast('请选择桌号 Select a table first'); return; }
     if(!items.length){ toast('先选菜 Pick items first'); return; }
     manualTwBusy=true;
     const btn=document.getElementById('mtw-submit'); btn.disabled=true; btn.textContent='开单中…';
@@ -12405,7 +12428,7 @@ function openManualDineIn(presetTable){
     +'<h3 id="mdine-title" style="margin:0 0 8px">🍽 手动堂食 Manual dine-in'+(manualDineTable?' · T'+manualDineTable:' · 请选择桌号 Select table')+'</h3>'
     +'<div id="mdine-tables" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px"></div>'
     +manualPickerHTML('mdine')
-    +'<input id="mdine-remark" class="mp-remark" maxlength="180" placeholder="备注 Remark（可选，max 180）" oninput="updateRemarkCount(this)" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'+remarkCountHTML(0,180)
+    +'<input id="mdine-remark" class="mp-remark" maxlength="200" placeholder="备注 Remark（可选，max 200）" oninput="updateRemarkCount(this)" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'+remarkCountHTML(0,200)
     +'<div class="manual-order-foot">'
     +'<b id="mdine-total" style="font-size:20px">RM0.00</b>'
     +'<button class="ghost-btn" id="mdine-cancel">取消 Cancel</button>'
@@ -12426,6 +12449,7 @@ function openManualDineIn(presetTable){
     const remark='[手动单 Manual] '+(document.getElementById('mdine-remark').value||'').trim();
     const items=Object.keys(manualDineCart).map((id,i)=>{const m=(adminMenu||[]).find(x=>String(x.id)===String(id));
       return m?{menu_item_id:m.id,name:m.name,name_en:m.name_en||'',price:m.price,qty:manualDineCart[id],remark:i===0?remark:'',toppings:[]}:null;}).filter(Boolean);
+    if(!manualDineTable){ toast('请选择桌号 Select a table first'); return; }
     if(!items.length){ toast('先选菜 Pick items first'); return; }
     manualDineBusy=true;
     const btn=document.getElementById('mdine-submit'); btn.disabled=true; btn.textContent='开单中…';
