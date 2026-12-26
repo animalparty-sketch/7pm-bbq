@@ -3386,7 +3386,8 @@ const DB = {
     if(!LIVE) return {merged:false,merged_disabled:false};
     const {data,error}=await sb.rpc('table_merge_status',
       {p_table_no:String(table||'')});
-    if(error) return {merged:false,merged_disabled:false}; /* pre-123 backend */
+    if(error) return null; /* deploy150: unknown != not disabled;
+      caller keeps prior merged flags instead of fail-open */
     return data||{merged:false,merged_disabled:false};
   },
   /* deploy149: primary/secondary labels. Additive RPC returns
@@ -4817,7 +4818,16 @@ async function refreshTableSessionStatus(redraw){
   try{
     const [st,mg]=await Promise.all([DB.getTableSessionStatus(tableNo),
       DB.tableMergeStatus(tableNo).catch(()=>null)]);
+    const prevMerged=(tableSessionStatus &&
+      String(tableSessionStatus.table_no||tableNo)===String(tableNo))
+      ? tableSessionStatus : null;
     tableSessionStatus=st;
+    if(!mg && prevMerged && prevMerged.merged_disabled){
+      tableSessionStatus.merged_disabled=true;
+      tableSessionStatus.merged_primary=prevMerged.merged_primary||null;
+      tableSessionStatus.merge_mode=prevMerged.merge_mode||null;
+      tableSessionStatus.can_order=false;
+    }
     if(mg){ tableSessionStatus.merged_disabled=!!mg.merged_disabled;
       tableSessionStatus.merged_primary=mg.primary_table||null;
       tableSessionStatus.merge_mode=mg.mode||null;
@@ -5888,7 +5898,8 @@ async function submitOrderOnce(){
     drawTableLockBanner(); drawMenu(); drawCartBar(); drawDrawer();
     /* 冷却/会话结束：点下单直接弹扫码弹窗，不只 toast 提醒 */
     if(tableDeviceBlocked(table) || tableSessionEnded(table)) openQrScanner();
-    else toast('Table in use 本桌使用中，请找店员');
+    else orderingBlockedToast(); /* deploy150: merged-disable
+      says scan primary QR, not generic table-in-use */
     return;
   }
   LS.set('qr_table',table);
@@ -5919,7 +5930,12 @@ async function submitOrderOnce(){
   }catch(e){
     btn.disabled=false; btn.textContent='Order 下单 · '+money(cartTotal());
     const msg = String(e.message||e);
-    if(msg.includes('TABLE_IN_USE') || msg.includes('SESSION_ENDED') ||
+    if(msg.includes('MERGED_TABLE_DISABLED')){
+      try{ localStorage.removeItem(pendingKey); }catch(e){}
+      await refreshTableSessionStatus(false);
+      drawTableLockBanner(); drawMenu(); drawCartBar(); drawDrawer();
+      orderingBlockedToast();
+    }else if(msg.includes('TABLE_IN_USE') || msg.includes('SESSION_ENDED') ||
        msg.includes('DEVICE_BLOCKED') || msg.includes('SOLD_OUT')){
       try{ localStorage.removeItem(pendingKey); }catch(e){}
     }
@@ -8874,10 +8890,20 @@ function openMergeModal(primary){
       const modeEl=mask.querySelector('input[name="merge-mode"]:checked');
       const mode=modeEl?modeEl.value:'release';
       const r=await DB.mergeTables(primary,secondary,mode);
+      /* deploy150: read back stored mode — a disable merge whose
+         secondary still reports orderable must warn staff now,
+         not be discovered by a guest order. */
+      let disableWarn=false;
+      if(mode==='disable'){
+        const chk=await DB.tableMergeStatus(secondary).catch(()=>null);
+        disableWarn=!!(chk && !chk.merged_disabled);
+      }
       close();
-      toast('已拼桌 Merged Table '+secondary+' → '+primary+' · '+
-        (mode==='disable'?'副桌已禁用 Secondary disabled':'副桌已释放 Secondary released')+
-        ' · RM'+Number((r&&r.group_unpaid_total)||0).toFixed(2));
+      toast(disableWarn
+        ? '⚠️ 副桌未禁用成功，请拆分后重拼并选禁用 Secondary NOT disabled — unmerge and re-merge with Disable'
+        : '已拼桌 Merged Table '+secondary+' → '+primary+' · '+
+          (mode==='disable'?'副桌已禁用 Secondary disabled':'副桌已释放 Secondary released')+
+          ' · RM'+Number((r&&r.group_unpaid_total)||0).toFixed(2));
       invalidateOpenOrdersCache(); refreshAdmin(true);
     }catch(e){
       err.textContent=mergeErrorText(e); toast(err.textContent);
