@@ -1598,7 +1598,9 @@ try{
 }catch(e){}
 const LIVE = !!(CFG.supabaseUrl && CFG.supabaseAnonKey);
 const CUR = CFG.currency || 'RM';
-const orderCountText = n => n+' order'+(Number(n)===1?'':'s')+' 单';
+/* deploy142: count glued to 单 so zh lang-strip keeps the number
+   ("51 orders 单" rendered as bare 单); en renders "51 orders". */
+const orderCountText = n => n+'单 order'+(Number(n)===1?'':'s');
 const money = n => CUR + (Math.round(Number(n||0)*100)/100).toFixed(2);
 const r2price = n => Math.round((Number(n)||0)*100)/100;
 const esc = s => String(s==null||s==='null'||s==='undefined'?'':s).replace(/[&<>"']/g,
@@ -7050,7 +7052,8 @@ function closingStats(orders,dateStr){
   twPaid.forEach(o=>{
     byType.takeaway.orders++; byType.takeaway.revenue=r2(byType.takeaway.revenue+Number(o.total||0)); });
   const tableMap={};
-  soldPaid.forEach(o=>{ const t=isTakeawayOrder(o)?'外带 Takeaway':String(o.table_no||'');
+  soldPaid.forEach(o=>{ const t=isTakeawayOrder(o)?'Takeaway 外带':
+      (o.table_no?String(o.table_no):'No table 无桌号'); /* deploy142 blank table */
     if(!tableMap[t]) tableMap[t]={table:t,orders:0,revenue:0};
     tableMap[t].orders++; tableMap[t].revenue=r2(tableMap[t].revenue+Number(o.total||0)); });
   const byTable=Object.values(tableMap).sort((a,b)=>b.revenue-a.revenue);
@@ -7063,7 +7066,7 @@ function closingStats(orders,dateStr){
      max gap between consecutive device first-orders (late joiner). */
   const devByTable={};
   nonCancelled.forEach(o=>{
-    if(!o.device_hash || isTakeawayOrder(o)) return;
+    if(!o.device_hash || isTakeawayOrder(o) || !o.table_no) return; /* deploy142 */
     const t=String(o.table_no||''), at=new Date(o.created_at).getTime();
     if(!devByTable[t]) devByTable[t]={};
     const d=devByTable[t][o.device_hash] ||
@@ -9572,10 +9575,12 @@ async function loadDashboard(force){
 function dashboardStats(orders,menu){
   const st=closingStats(orders||[],closingDate);
   const done=(orders||[]).filter(o=>o.status==='done');
-  const tables=new Set(done.map(o=>String(o.table_no||'')));
+  /* deploy142: takeaway/blank table_no is not a used table (was +1) */
+  const dineDone=done.filter(o=>o.table_no && !isTakeawayOrder(o));
+  const tables=new Set(dineDone.map(o=>String(o.table_no)));
   /* Seatings: same table, orders >90 min apart = next party (approx). */
   const byTableOrders={};
-  done.forEach(o=>{ const t=String(o.table_no||'');
+  dineDone.forEach(o=>{ const t=String(o.table_no);
     (byTableOrders[t]=byTableOrders[t]||[]).push(o); });
   let seatings=0, durTotal=0, durCount=0;
   Object.values(byTableOrders).forEach(list=>{
@@ -9684,7 +9689,10 @@ function reconPanelHTML(st,orders){
     '<input type="number" inputmode="decimal" min="0" step="0.01" id="recon-'+id+
     '" value="'+esc(v)+'" placeholder="0.00">'+
     (hint?'<div class="rh">'+hint+'</div>':'')+'</div>';
-  const orderLine=o=>'Table '+esc(o.table_no)+'号桌 · '+esc(STATUS[o.status]||o.status)+
+  /* deploy142: cancelled takeaway/no-table rows showed bare 号桌 */
+  const where=o=>isTakeawayOrder(o)?'Takeaway 外带 '+(esc(takeawayNo(o))||'—')
+    :(o.table_no?'Table '+esc(o.table_no)+'号桌':'No table 无桌号');
+  const orderLine=o=>where(o)+' · '+esc(STATUS[o.status]||o.status)+
     ' · '+reconMoney(o.total)+' · '+(isPaid(o)?'Paid 已付':'Unpaid 未付')+
     ' · '+esc(fmtDateTime(o.created_at));
   const blocked=active.length||unpaid.length;
@@ -9700,10 +9708,15 @@ function reconPanelHTML(st,orders){
     '</div>'
     :'<div class="recon-check ok" id="recon-check">✓ OK to close 可以关账: '+
      'No open orders 无进行中单 · No done-unpaid 无完成未付单</div>';
-  const cancelHTML='<details class="recon-cancel" id="recon-cancelled" open>'+
-    '<summary>Cancelled 已取消 '+cancelled.length+' 单 · '+reconMoney(sumAmt(cancelled))+
-    ' · 不计入应收，只核对异常 not in expected — check only</summary>'+
-    (cancelled.length?cancelled.map(o=>'Table '+esc(o.table_no)+'号桌 · '+
+  /* deploy142: cancelled list collapsed by default (hang: 不要展示),
+     tap summary to expand; state survives redraws */
+  const cancelHTML='<details class="recon-cancel" id="recon-cancelled"'+
+    (window.__reconCancelledOpen?' open':'')+
+    ' ontoggle="window.__reconCancelledOpen=this.open">'+
+    '<summary>Cancelled 已取消 '+cancelled.length+'单 · '+reconMoney(sumAmt(cancelled))+
+    ' · 不计入应收，只核对异常 not in expected — check only'+
+    ' · Tap to expand 点击展开</summary>'+
+    (cancelled.length?cancelled.map(o=>where(o)+' · '+
       reconMoney(o.total)+' · '+esc(fmtDateTime(o.created_at))).join('<br>')
       :'无取消单 No cancelled orders')+'</details>';
   return '<div class="dash-panel recon-panel" id="recon-panel">'+
@@ -9715,8 +9728,12 @@ function reconPanelHTML(st,orders){
     cell('EXPECTED PAID 应收已付',money(st.paidAmount),orderCountText(st.paidOrders))+
     cell('UNPAID DONE 完成未付',money(st.unpaidAmount),orderCountText(st.unpaidOrders))+
     cell('OPEN 进行中',reconMoney(sumAmt(active)),orderCountText(active.length))+
-    cell('ORDERS TABLES 单桌',st.totalOrders+' / '+st.tablesUsed,
-      'done '+st.completed+' · open '+st.active)+
+    /* deploy142: was 单桌 51 8 (slash stripped, units missing) */
+    cell('ORDERS & TABLES 订单与桌数',
+      '<span class="lang-keep">'+(uiLang==='zh'
+        ? st.totalOrders+' 单 · '+st.tablesUsed+' 桌'
+        : st.totalOrders+' orders · '+st.tablesUsed+' tables')+'</span>',
+      'Done 已完成 '+st.completed+' · Open 进行中 '+st.active)+
     cell('PRINTED 本机打印',printToday+' 张','tickets today 今日小票')+
     '</div>'+
     checkHTML+cancelHTML+
@@ -9844,7 +9861,7 @@ function dashboardHTML(){
         : '<div class="dash-empty">No menu 暂无菜单</div>')+'</div>',
     byTable:'<div class="card"><h3>By table 各桌营业额</h3>' +
       (st.byTable.length ? dashBarRows(st.byTable.map(t=>({
-        label:'Table '+t.table,value:t.revenue,
+        label:(/^\d+$/.test(t.table)?'Table '+t.table+' '+t.table+'号桌':t.table),value:t.revenue, /* deploy142 */
         text:money(t.revenue)+' · '+t.orders+'单'})))
         : '<div class="dash-empty">No completed orders 暂无已完成订单</div>')+'</div>',
     payment:'<div class="card"><h3>Payment 付款</h3>' +
