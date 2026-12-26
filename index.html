@@ -837,9 +837,6 @@ padding:9px 15px;background:#1d1712;color:#e8d9b8;font-weight:850;font-size:14px
 .topping-btn:disabled{opacity:.42;cursor:not-allowed}
 .table-release-btn{background:#fff;border:1.5px solid #b85c4a;color:#9c2b1e;font-weight:800;cursor:pointer}
 .merge-table-btn{background:#ffe9a8!important;border:2px solid #b8860b!important;color:#5a3d00!important;font-weight:900;cursor:pointer;border-radius:999px;padding:8px 16px;min-height:42px;font-size:15px;white-space:nowrap}
-.tile-wrap{display:flex;flex-direction:column;gap:5px;min-width:0}
-.tile-wrap .table-tile{width:100%;flex:1}
-.tile-merge-btn{width:100%;min-height:38px;padding:6px 4px;font-size:13.5px}
 .table-card-head .merge-table-btn{align-self:center}
 /* inside .oc-actions the generic button rule sets color:#fff (higher
    specificity), which made this white button's text invisible */
@@ -8324,7 +8321,7 @@ function adminTableOverviewHTML(open){
       unpaid:'Unpaid 完成未付',occupied:'Occupied 已入座',
       empty:'Empty 空桌'}[st.state]||st.label;
     const sel=String(adminTableFilter)===String(t);
-    return '<div class="tile-wrap"><button type="button" class="table-tile '+st.state+(sel?' sel':'')+
+    return '<button type="button" class="table-tile '+st.state+(sel?' sel':'')+
       '" data-table-tile="'+esc(t)+'" data-tile-state="'+st.state+
       '" aria-pressed="'+sel+'" title="Table '+esc(t)+' '+esc(st.label)+
       (st.unpaid>0.004?' · Unpaid 未付 '+money(st.unpaid):'')+
@@ -8336,8 +8333,7 @@ function adminTableOverviewHTML(open){
         : st.state==='unpaid'&&st.unpaid>0.004
         ? money(st.unpaid)
         : (st.oldest?elapsed:'—')+(st.rounds>1?' · '+st.rounds+' rounds 轮':''))+
-      '</div></button>'+
-      (st.state!=='empty'?mergeButtonHTML(t,'tile-merge-btn'):'')+'</div>';
+      '</div></button>';
   }).join('');
   const twOpen=orderCounts(adminOrders).tw;
   const _dc=orderCounts(open);
