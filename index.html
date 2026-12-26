@@ -7847,7 +7847,7 @@ function adminTableSession(table){
 function mergeErrorText(e){
   const m=String((e&&e.message)||e||'');
   if(m.includes('MERGE_SAME_TABLE')) return '同一桌不能拼 Same table';
-  if(m.includes('MERGE_PRIMARY_NOT_OPEN')) return '主桌未开台 Primary not open';
+  if(m.includes('MERGE_PRIMARY_EMPTY')||m.includes('MERGE_PRIMARY_NOT_OPEN')) return '主桌无未付单 No unpaid orders on primary';
   if(m.includes('MERGE_SECONDARY_EMPTY')) return '副桌无未付单 No unpaid orders';
   if(m.includes('MERGE_SECONDARY_GROUPED')) return '副桌已在其他账单组,先拆分 Already grouped';
   if(m.includes('MERGE_NOT_READY')) return '拼桌未就绪(后端未更新) Not ready';
@@ -7866,28 +7866,31 @@ if(!window.__mergeClickBound){ window.__mergeClickBound=true;
 }
 function openMergeModal(primary){
   primary=String(primary);
-  const unpaidBy={};
+  const unpaidBy={}; let primaryUnpaid=0, primaryGroup=null, groupUnpaid=0;
   (adminOrders||[]).forEach(o=>{
     if(isTakeawayOrder(o)||isPaid(o)||o.status==='cancelled') return;
-    const t=String(o.table_no||''); if(!t||t===primary) return;
+    const t=String(o.table_no||''); if(!t) return;
+    if(t===primary){ primaryUnpaid+=Number(o.total||0);
+      if(o.bill_group_id) primaryGroup=o.bill_group_id; return; }
     unpaidBy[t]=(unpaidBy[t]||0)+Number(o.total||0);
   });
-  const tables=Array.from({length:tableCount},(_,i)=>String(i+1))
-    .filter(t=>t!==primary);
-  Object.keys(unpaidBy).forEach(t=>{ if(!tables.includes(t)) tables.push(t); });
-  tables.sort((a,b)=>(unpaidBy[b]?1:0)-(unpaidBy[a]?1:0)||Number(a)-Number(b));
+  if(primaryGroup) (adminOrders||[]).forEach(o=>{
+    if(o.bill_group_id===primaryGroup&&!isPaid(o)&&o.status!=='cancelled')
+      groupUnpaid+=Number(o.total||0); });
+  const baseTotal=primaryGroup?groupUnpaid:primaryUnpaid;
+  const tables=Object.keys(unpaidBy).sort((a,b)=>Number(a)-Number(b));
   const mask=document.createElement('div');
   mask.className='confirm-mask'; mask.id='merge-modal';
   mask.setAttribute('role','dialog'); mask.setAttribute('aria-modal','true');
   mask.innerHTML='<div class="confirm-box"><h3>Merge 拼桌 · Table '+esc(primary)+' 号桌</h3>'+
     '<div class="confirm-meta">选副桌，未付单并入主桌账单组；原桌号保留，副桌释放。<br>Pick the secondary table to merge into Table '+esc(primary)+'.</div>'+
-    (adminTableSession(primary)?'':
-      '<div class="confirm-meta" style="color:var(--bad);font-weight:800">主桌暂无客人会话（手动单桌）：后端可能拒绝，请让客人扫主桌码或换另一桌作主桌。Primary has no guest session; backend may reject.</div>') +
+    '' +
     '<label style="display:block;margin:14px 0 6px;font-weight:800">副桌 Secondary table</label>'+
     '<select id="merge-secondary" style="width:100%;padding:13px;font-size:18px;border:1px solid var(--line);border-radius:10px">'+
-    tables.map(t=>'<option value="'+esc(t)+'">Table '+esc(t)+' · '+esc(t)+' 号桌'+
-      (unpaidBy[t]?' · 未付 '+money(unpaidBy[t]):' · 空桌/无未付单')+'</option>').join('')+
+    (tables.length?tables.map(t=>'<option value="'+esc(t)+'">Table '+esc(t)+' · '+esc(t)+' 号桌 · 未付 '+money(unpaidBy[t])+'</option>').join('')
+      :'<option value="">无可拼的桌 No table with unpaid orders</option>')+
     '</select>'+
+    '<div id="merge-total" class="confirm-meta" style="margin-top:12px;font-weight:800"></div>'+
     '<p id="merge-error" role="alert" style="color:var(--bad);font-weight:800;min-height:20px;margin:10px 0 0"></p>'+
     '<div class="confirm-actions">'+
     '<button type="button" class="confirm-back" id="merge-cancel">Cancel 取消</button>'+
@@ -7924,7 +7927,15 @@ function openMergeModal(primary){
       go.disabled=false; go.textContent='Merge 拼桌';
     }
   };
-  mask.querySelector('#merge-secondary').focus();
+  const selEl=mask.querySelector('#merge-secondary');
+  const totalEl=mask.querySelector('#merge-total');
+  const drawTotal=()=>{ const sec=selEl.value;
+    totalEl.textContent=sec?('拼桌后合计 Group total：'+money(baseTotal+(unpaidBy[sec]||0))+
+      '（主桌 '+money(baseTotal)+' + '+sec+' 号桌 '+money(unpaidBy[sec]||0)+'）'):'';
+  };
+  selEl.onchange=drawTotal; drawTotal();
+  if(!tables.length) mask.querySelector('#merge-go').disabled=true;
+  selEl.focus();
 }
 function mergeButtonHTML(table,cls){
   return '<button type="button" class="merge-table-btn '+(cls||'')+
