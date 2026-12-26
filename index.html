@@ -837,6 +837,11 @@ padding:9px 15px;background:#1d1712;color:#e8d9b8;font-weight:850;font-size:14px
 .stepper button:disabled,.stepper input:disabled{opacity:.38;cursor:not-allowed}
 .topping-btn:disabled{opacity:.42;cursor:not-allowed}
 .table-release-btn{background:#fff;border:1.5px solid #b85c4a;color:#9c2b1e;font-weight:800;cursor:pointer}
+.merge-table-btn{background:#ffe9a8!important;border:2px solid #b8860b!important;color:#5a3d00!important;font-weight:900;cursor:pointer;border-radius:999px;padding:8px 16px;min-height:42px;font-size:15px;white-space:nowrap}
+.tile-wrap{display:flex;flex-direction:column;gap:5px;min-width:0}
+.tile-wrap .table-tile{width:100%;flex:1}
+.tile-merge-btn{width:100%;min-height:38px;padding:6px 4px;font-size:13.5px}
+.table-card-head .merge-table-btn{align-self:center}
 /* inside .oc-actions the generic button rule sets color:#fff (higher
    specificity), which made this white button's text invisible */
 .oc-actions .table-release-btn,.table-card-actions .table-release-btn{
@@ -7850,6 +7855,15 @@ function mergeErrorText(e){
   return '操作失败 Failed：'+m;
 }
 
+if(!window.__mergeClickBound){ window.__mergeClickBound=true;
+  document.addEventListener('click',e=>{
+    const b=e.target.closest && e.target.closest('[data-merge-table]');
+    if(!b) return;
+    e.preventDefault(); e.stopPropagation();
+    try{ openMergeModal(b.dataset.mergeTable); }
+    catch(err){ toast('Merge failed 拼桌打开失败：'+(err.message||err)); }
+  });
+}
 function openMergeModal(primary){
   primary=String(primary);
   const unpaidBy={};
@@ -7867,6 +7881,8 @@ function openMergeModal(primary){
   mask.setAttribute('role','dialog'); mask.setAttribute('aria-modal','true');
   mask.innerHTML='<div class="confirm-box"><h3>Merge 拼桌 · Table '+esc(primary)+' 号桌</h3>'+
     '<div class="confirm-meta">选副桌，未付单并入主桌账单组；原桌号保留，副桌释放。<br>Pick the secondary table to merge into Table '+esc(primary)+'.</div>'+
+    (adminTableSession(primary)?'':
+      '<div class="confirm-meta" style="color:var(--bad);font-weight:800">主桌暂无客人会话（手动单桌）：后端可能拒绝，请让客人扫主桌码或换另一桌作主桌。Primary has no guest session; backend may reject.</div>') +
     '<label style="display:block;margin:14px 0 6px;font-weight:800">副桌 Secondary table</label>'+
     '<select id="merge-secondary" style="width:100%;padding:13px;font-size:18px;border:1px solid var(--line);border-radius:10px">'+
     tables.map(t=>'<option value="'+esc(t)+'">Table '+esc(t)+' · '+esc(t)+' 号桌'+
@@ -7910,9 +7926,17 @@ function openMergeModal(primary){
   };
   mask.querySelector('#merge-secondary').focus();
 }
+function mergeButtonHTML(table,cls){
+  return '<button type="button" class="merge-table-btn '+(cls||'')+
+    '" data-merge-table="'+esc(table)+'" aria-label="Merge table '+
+    esc(table)+' 拼桌">Merge 拼桌</button>';
+}
 function tableSessionActionsHTML(table,total){
   const sess=adminTableSession(table);
-  if(!sess) return '';
+  /* Merge must stay reachable for manual-order tables with no guest
+     session (tester FAIL: button vanished entirely). Reopen/release
+     still need a session. */
+  if(!sess) return mergeButtonHTML(table);
   const open=sess.join_open ||
     new Date(sess.join_window_until||0).getTime()>Date.now();
   return '<span class="table-session-info">Devices 已加入 '+
@@ -7920,8 +7944,7 @@ function tableSessionActionsHTML(table,total){
       (open?'Open 开放':'Closed 已关闭')+'</span>' +
     '<button type="button" class="table-release-btn" data-reopen-join="'+esc(table)+
       '">Reopen join 重新开放加入</button>' +
-    '<button type="button" class="table-release-btn" data-merge-table="'+esc(table)+
-      '">Merge 拼桌</button>' +
+    mergeButtonHTML(table) +
     '<button type="button" class="table-release-btn" data-release-table="'+esc(table)+
       '" data-release-total="'+Number(total||0)+'">Release new table 释放开新桌</button>';
 }
@@ -7998,6 +8021,8 @@ function orderCardHTML(o,opts){
         '" aria-pressed="'+isPaid(o)+'">'+
         (isPaid(o)?'Mark unpaid 设为未付款':'Mark paid 标记已付款')+'</button></div>' : '') +
     '<div class="oc-actions no-print">'+nextBtn+
+      (!tw && !merged && !isPaid(o) && o.status!=='cancelled'
+        ? mergeButtonHTML(o.table_no) : '') +
       (o.status==='done'?'':'<button class="btn-print" data-print="'+o.id+'">Print 打印小票</button>') +
       (tw&&o.addon_count?'<button class="btn-print" data-print-addon="'+o.id+'">补打加餐小票</button>':'') +
 
@@ -8040,6 +8065,7 @@ function tableCardHTML(rounds){
     '<div class="table-card-head"><div class="table-card-title">Table '+esc(first.table_no)+
     ' · '+esc(first.table_no)+' 号桌' +
     '<small>'+sorted.length+' rounds · Add-on 加菜合并</small></div>' +
+    (unpaid>0.004?mergeButtonHTML(first.table_no):'') +
     (new Set(sorted.map(o=>String(o.table_no))).size>1
       ? '<div class="table-card-totals">Merged 拼桌: '+
         [...new Set(sorted.map(o=>String(o.table_no)))].map(t=>
@@ -8178,10 +8204,11 @@ function adminTableOverviewHTML(open){
       ? '<span data-tile-elapsed data-created="'+esc(st.oldest.created_at)+'">'+
         elapsedText(Math.max(0,Date.now()-new Date(st.oldest.created_at).getTime()))+'</span>'
       : '—';
-    const short={pending:'待接单',cooking:'制作中',unpaid:'完成未付',
-      occupied:'已入座',empty:'空桌'}[st.state]||st.label;
+    const short={pending:'Pending 待接单',cooking:'Cooking 制作中',
+      unpaid:'Unpaid 完成未付',occupied:'Occupied 已入座',
+      empty:'Empty 空桌'}[st.state]||st.label;
     const sel=String(adminTableFilter)===String(t);
-    return '<button type="button" class="table-tile '+st.state+(sel?' sel':'')+
+    return '<div class="tile-wrap"><button type="button" class="table-tile '+st.state+(sel?' sel':'')+
       '" data-table-tile="'+esc(t)+'" data-tile-state="'+st.state+
       '" aria-pressed="'+sel+'" title="Table '+esc(t)+' '+esc(st.label)+
       (st.unpaid>0.004?' · Unpaid 未付 '+money(st.unpaid):'')+
@@ -8190,8 +8217,9 @@ function adminTableOverviewHTML(open){
       '<div class="tt-state">'+short+'</div>'+
       '<div class="tt-meta">'+(st.state==='unpaid'&&st.unpaid>0.004
         ? money(st.unpaid)
-        : (st.oldest?elapsed:'—')+(st.rounds>1?' · '+st.rounds+'轮':''))+
-      '</div></button>';
+        : (st.oldest?elapsed:'—')+(st.rounds>1?' · '+st.rounds+' rounds 轮':''))+
+      '</div></button>'+
+      (st.state!=='empty'?mergeButtonHTML(t,'tile-merge-btn'):'')+'</div>';
   }).join('');
   const twOpen=orderCounts(adminOrders).tw;
   const _dc=orderCounts(open);
@@ -8579,14 +8607,14 @@ function adminOverviewHTML(){
   const dinePending=_oc.dinePending, twPending=_oc.twPending;
   const twDone=_oc.twReady, cooking=_oc.cooking;
   return '<div style="display:flex;gap:14px;flex-wrap:wrap;font-weight:900;font-size:17px;margin:4px 0 12px">'+
-    '<span>堂食待接单'+boardBadge(dinePending)+'</span>'+
-    '<span>外带待确认/待付款'+boardBadge(twPending)+'</span>'+
-    '<span>可取餐'+boardBadge(twDone)+'</span><span>制作中'+boardBadge(cooking)+'</span>'+
-    '<button type="button" class="mini-btn" id="merchant-unlock-reset" style="margin-left:auto;height:44px;border-radius:99px">🔓 解锁/重置设备锁</button></div>'+
+    '<span>Dine-in pending 堂食待接单'+boardBadge(dinePending)+'</span>'+
+    '<span>Takeaway pending 外带待确认/待付款'+boardBadge(twPending)+'</span>'+
+    '<span>Ready 可取餐'+boardBadge(twDone)+'</span><span>Cooking 制作中'+boardBadge(cooking)+'</span>'+
+    '<button type="button" class="mini-btn" id="merchant-unlock-reset" style="margin-left:auto;height:44px;border-radius:99px">🔓 Unlock/reset device lock 解锁/重置设备锁</button></div>'+
     adminTableOverviewHTML(open)+
-    '<h3 style="margin:16px 0 8px">🥡 外带排队（'+twOpen.length+'）</h3>'+
+    '<h3 style="margin:16px 0 8px">🥡 Takeaway queue 外带排队（'+twOpen.length+'）</h3>'+
     (twOpen.length?takeawayQueueHTML(twOpen,'var(--admin-header-h,100px)')
-      :'<div class="empty">暂无外带订单</div>');
+      :'<div class="empty">No takeaway orders 暂无外带订单</div>');
 }
 function adminOrdersHTML(mode){
   mode=mode||'dinein';
@@ -10042,10 +10070,6 @@ function bindAdminTab(){
   main.querySelectorAll('[data-print]').forEach(b=>b.onclick=()=>{
     const o=adminOrders.find(x=>String(x.id)===String(b.dataset.print));
     if(o && !printOrderReceipt(o)) toast('打印被浏览器拦截，请再点一次');
-  });
-  main.querySelectorAll('[data-merge-table]').forEach(b=>b.onclick=()=>{
-    try{ openMergeModal(b.dataset.mergeTable); }
-    catch(e){ toast('拼桌打开失败：'+(e.message||e)); }
   });
   main.querySelectorAll('[data-unmerge-table]').forEach(b=>b.onclick=async()=>{
     const sec=b.dataset.unmergeTable;
