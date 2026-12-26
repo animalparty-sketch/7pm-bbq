@@ -5479,7 +5479,10 @@ function drawMenu(){
   const locked=tableOrderingBlocked();
   const cats = categories();
   if(!menuCache.length){ main.innerHTML='<div class="empty">Menu loading failed. 菜单加载失败，正在自动重试…<br><button class="mini-btn" onclick="location.reload()">Retry 重试</button></div>'; if(!window.__menuAutoRetry){window.__menuAutoRetry=true;setTimeout(()=>{if(!menuCache.length)location.reload();},2500);} return; }
-  let html = '<button type="button" class="mini-btn" id="my-orders-btn" style="position:sticky;top:8px;z-index:5;border-radius:99px;font-weight:900">🧾 My orders 我的订单</button>' + (orderingMode==='dinein'&&customerHistory(tableNo).length
+  /* deploy145: no "My orders 我的订单" button — it duplicated the
+     status strip above (both opened the whole-table sheet).
+     History/reorder stays. */
+  let html = (orderingMode==='dinein'&&customerHistory(tableNo).length
     ? '<button type="button" class="mini-btn customer-history-btn" id="customer-history">Order history 历史订单 · Reorder 再来一单</button>' : '') +
     '<div class="cats">' +
     ['全部'].concat(cats).map(c=>
@@ -5519,7 +5522,7 @@ function drawMenu(){
   main.innerHTML = html || '<div class="empty"><span class="big">7</span>No dishes 暂无菜品</div>';
   const catsEl=main.querySelector('.cats'); if(catsEl){catsEl.scrollLeft=oldScroll; const on=catsEl.querySelector('.cat.on'); if(on) catsEl.scrollLeft=Math.max(0,on.offsetLeft-catsEl.clientWidth/2+on.clientWidth/2);}
   main.querySelectorAll('button.cat[data-cat]').forEach(b=>b.onclick=()=>{curCat=b.dataset.cat;drawMenu();window.scrollTo(0,0);});
-  const moBtn=document.getElementById('my-orders-btn');if(moBtn)moBtn.onclick=()=>{const el=document.getElementById('my-orders-list');if(el)el.scrollIntoView({behavior:'smooth'});else openTableOrdersSheet()};const histBtn=document.getElementById('customer-history');
+  const histBtn=document.getElementById('customer-history');
   if(histBtn) histBtn.onclick=openCustomerHistory;
   bindSteppers(main);
   main.querySelectorAll('[data-dish-photo]').forEach(b=>b.onclick=()=>{
