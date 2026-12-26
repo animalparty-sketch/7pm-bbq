@@ -1687,6 +1687,13 @@ padding:10px 16px!important;font-size:16px;white-space:nowrap}
 .kds-stat,.kds-title,.kds-table{min-width:0;overflow-wrap:anywhere}
 .manual-entry-btn small{display:none}
 @media(max-width:640px){
+ /* deploy154 (Gemini P1): 7 sticky columns on a 360-412px
+    phone made each tile ~50px and wrapped labels 3-5 lines,
+    so the sticky dock ate half the screen. Narrow phones:
+    dock scrolls away (not sticky), 4 readable columns. */
+ .merchant-order-dock{position:static}
+ .merchant-order-dock .table-tiles{
+  grid-template-columns:repeat(4,minmax(0,1fr))}
  .merchant-order-dock .table-tile{min-height:52px}
  .merchant-order-dock .order-filters .dock-hint{display:block}
 }
@@ -8410,7 +8417,12 @@ let refreshAdminTimer=null;function refreshAdminDebounced(){clearTimeout(refresh
       const ae=document.activeElement;
       const typing=ae&&/^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)&&
         ae.closest&&ae.closest('#admin-main');
-      if(changed&&!typing&&document.getElementById('admin-main'))
+      const mName=document.getElementById('m-name');
+      const editingDish=adminTab==='menu'&&mName&&
+        (mName.value.trim()||document.getElementById('m-id').value||
+         dishFormImageUrl);
+      if(changed&&!typing&&!editingDish&&
+         document.getElementById('admin-main'))
         drawAdmin();
     }).catch(()=>{}); if(adminTableFilter&&!orders.some(o=>isOpenTableOrder(o)&&!isTakeawayOrder(o)&&String(o.table_no)===String(adminTableFilter)))adminTableFilter=null; adminMenu = menu; adminTableSessions = sessions || [];
     adminDeviceBlocks = blocks || [];
@@ -8924,15 +8936,22 @@ function groupTablesLabel(groupId,tables,short){
 }
 async function refreshBillGroupInfo(orders){
   const byGroup={};
+  /* deploy154 (Gemini P1/P2): only groups with an UNPAID round
+     need labels/tile state. Paid/closed groups were re-asked
+     every poll forever (RPC returns open groups only, so they
+     never entered the cache) and, if the RPC was missing,
+     degraded to per-table table_merge_status probes. */
   (orders||[]).forEach(o=>{
-    if(o.bill_group_id&&o.status!=='cancelled'&&o.table_no)
+    if(o.bill_group_id&&o.status!=='cancelled'&&o.table_no&&!isPaid(o))
       (byGroup[String(o.bill_group_id)]=
         byGroup[String(o.bill_group_id)]||new Set()).add(String(o.table_no));
   });
   const need=Object.entries(byGroup).filter(([gid,tables])=>{
     const hit=billGroupInfoCache[gid];
-    return !hit || hit.sig!==[...tables].sort().join(',')
-      || Date.now()-hit.at>5*60*1000;
+    if(!hit) return true;
+    if(hit.sig!==[...tables].sort().join(',')) return true;
+    /* negative (closed/unknown) entries: 15min TTL */
+    return Date.now()-hit.at>(hit.closed?15:5)*60*1000;
   });
   if(!need.length) return false;
   let changed=false;
@@ -8951,10 +8970,20 @@ async function refreshBillGroupInfo(orders){
   try{
     const rows=await DB.billGroupInfo(need.map(x=>x[0]));
     if(rows){
+      const seen=new Set();
       rows.forEach(r=>{
+        seen.add(String(r.bill_group_id));
         const modes={};
         (r.members||[]).forEach(m=>{ modes[String(m.table_no)]=m.mode; });
         put(String(r.bill_group_id),r.primary_table,modes);
+      });
+      /* deploy154: ids the RPC did not return are closed/
+         unknown -- negative-cache them instead of re-asking
+         on every poll. No role label is guessed for them. */
+      need.forEach(([gid,tables])=>{
+        if(!seen.has(gid))
+          billGroupInfoCache[gid]={closed:true,
+            sig:[...tables].sort().join(','),at:Date.now()};
       });
       return changed;
     }
