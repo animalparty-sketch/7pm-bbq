@@ -2290,11 +2290,21 @@ setInterval(()=>{ if(navigator.onLine) syncOfflineQueue(); },30000);
 
 /* ---- toppings 加料 ---- */
 function normalizeToppings(list){
-  return (Array.isArray(list)?list:[]).filter(t=>t&&(t.name||t.name_en)).map((t,i)=>({
-    id:String(t.id||('top-'+i+'-'+(t.name_en||t.name))),
-    name:String(t.name||t.name_en||''),name_en:String(t.name_en||''),
-    price:Math.round(Math.max(0,Number(t.price)||0)*100)/100,available:t.available!==false,
-    qty:Math.max(0,parseInt(t.qty)||0)}));
+  const byId=new Map();
+  (Array.isArray(list)?list:[]).filter(t=>t&&(t.name||t.name_en)).forEach((t,i)=>{
+    const top={id:String(t.id||('top-'+i+'-'+(t.name_en||t.name))),
+      name:String(t.name||t.name_en||''),name_en:String(t.name_en||''),
+      price:Math.round(Math.max(0,Number(t.price)||0)*100)/100,
+      available:t.available!==false,
+      qty:Math.max(0,parseInt(t.qty)||0)};
+    /* deploy133: same topping listed twice (EN+ZH duplicate) was
+       charged twice (17.98 vs 15.98). One entry per id, keep max qty
+       (qty>1 on the single entry still means extra portions). */
+    const prev=byId.get(top.id);
+    if(!prev) byId.set(top.id,top);
+    else prev.qty=Math.max(prev.qty,top.qty);
+  });
+  return [...byId.values()];
 }
 function dishToppings(m){ return normalizeToppings(m&&m.toppings).filter(t=>t.available); }
 function toppingNameHTML(t){
@@ -2388,7 +2398,7 @@ function syncPortions(it){
   const counts={};
   it.portions.flat().forEach(t=>{
     if(!counts[t.id]) counts[t.id]=Object.assign({},t,{qty:0});
-    counts[t.id].qty++; });
+    counts[t.id].qty+=Math.max(1,t.qty||1); });
   it.toppings=Object.values(counts);
   return it;
 }
@@ -2554,7 +2564,7 @@ function deviceHashOf(token){ let h1=0x811c9dc5,h2=0x01000193; const t=String(to
     h2=Math.imul(h2+t.charCodeAt(i),0x85ebca6b)>>>0; }
   return h1.toString(16).padStart(8,'0')+h2.toString(16).padStart(8,'0'); }
 const TABLE_SESSION_TTL_MS=6*60*60*1000;
-const TABLE_JOIN_WINDOW_MS=5*60*1000;
+const TABLE_JOIN_WINDOW_MS=180*60*1000; /* deploy133: settled 3h, guest reopen must not shrink to 5m */
 function deviceToken(){
   let t=LS.get('qr_device_token','');
   /* deploy123: a non-string/short stored value (legacy/corrupt)
@@ -2931,14 +2941,17 @@ function pricedOrderItems(items,menu){
     const qty=parseInt(it.qty);
     if(!(qty>=1&&qty<=99)) throw new Error('INVALID_QTY');
     const defs=normalizeToppings(dish.toppings);
+    const seenTop=new Set();
     const tops=normalizeToppings(it.toppings).filter(t=>t.qty>0).map(t=>{
       const def=defs.find(d=>d.id===t.id)||
         defs.find(d=>d.name===t.name&&t.name)||
         defs.find(d=>d.name_en===t.name_en&&t.name_en);
       if(!def||!def.available) throw new Error('INVALID_TOPPING');
+      if(seenTop.has(def.id)) return null; /* EN/ZH duplicate: charge once */
+      seenTop.add(def.id);
       return {id:def.id,name:def.name,name_en:def.name_en,
         price:def.price,available:true,qty:Math.min(9,t.qty)};
-    });
+    }).filter(Boolean);
     const price=Math.round((Number(dish.price)+toppingUnitTotal(tops))*100)/100;
     return {menu_item_id:dish.id,name:dish.name,name_en:dish.name_en||dishEn(dish),
       price,qty,remark:String(it.remark||'').slice(0,200),toppings:tops};
@@ -3122,6 +3135,7 @@ function pinLockText(r){
     ? 'Locked — try again in '+mins+' min ('+secs+'s). 已锁定，请 '+mins+' 分钟后再试（剩余 '+secs+' 秒）'
     : 'Locked — please try again later. 已锁定，请稍后再试';
 }
+function invalidateMenuCache(){ window.__menuCache=null; }
 const DB = {
   async getMenu(){
     if(!LIVE){
@@ -3579,7 +3593,10 @@ const DB = {
       const rpc=await merchantRpc('merchant_cancel_order',{p_order_id:id});
       if(rpc.missing) throw rpcMissingError('merchant_cancel_order');
       if(rpc.data!==true) throw flowError();
-      invalidateOpenOrdersCache(); return;
+      /* deploy133: cancel restocks server-side; 15s menu cache made
+         inventory still show 11 after cancel (12-11). Drop it so the
+         next refresh reads restored stock immediately. */
+      invalidateMenuCache(); invalidateOpenOrdersCache(); return;
     }
     const rpc=await merchantRpc('merchant_set_order_status',
       {p_order_id:id,p_status:status});
@@ -3625,6 +3642,7 @@ const DB = {
       {p_order_id:id,p_action:action});
     if(rpc.missing) throw new Error('Takeaway flow update not installed 外带流程 SQL 未执行');
     if(rpc.data!==true) throw flowError();
+    if(action==='cancel') invalidateMenuCache();
     invalidateOpenOrdersCache();
   },
   async modifyOrder(id,items,total){
@@ -3749,7 +3767,7 @@ const DB = {
     const {data,error} = await sb.rpc('cancel_order',
       {p_order_id:id,p_from_customer:true,p_session_token:deviceToken()});
     if(error) throw error;
-    if(data) return {ok:true,status:'cancelled'};
+    if(data){ invalidateMenuCache(); return {ok:true,status:'cancelled'}; }
     const current = await DB.getOrder(id);
     return {ok:false,status:current ? current.status : null};
   },
@@ -4476,11 +4494,12 @@ function sessionEndedBannerHTML(){
     '<span class="rescan-scan-cta">Scan now 点击扫码 ›</span></div>';
 }
 function joinWindowCountdownText(until){
-  const ms=new Date(until||0).getTime()-Date.now();
+  const ms=parseDbTime(until||0).getTime()-Date.now();
   if(!(ms>0)) return '00:00';
-  const sec=Math.ceil(ms/1000);
-  return String(Math.floor(sec/60)).padStart(2,'0')+':'+
-    String(sec%60).padStart(2,'0');
+  const sec=Math.ceil(ms/1000), h=Math.floor(sec/3600),
+    m=Math.floor(sec%3600/60), ss=sec%60;
+  return (h?h+':'+String(m).padStart(2,'0'):String(m).padStart(2,'0'))+
+    ':'+String(ss).padStart(2,'0');
 }
 function allowTablematesHTML(id){
   const open=!!tableSessionStatus.join_open;
@@ -4495,7 +4514,7 @@ async function allowTablemates(btn){
   try{
     const r=await DB.reopenTableJoinWindow(tableNo);
     tableSessionStatus=r.status;
-    if(r.ok) toast('Tablemates can join for 5 min 同桌5分钟内可加入');
+    if(r.ok) toast('Tablemates can join 同桌可加入 · '+joinWindowCountdownText(tableSessionStatus.join_window_until));
     else toast('Ask staff 请找店员');
   }catch(e){ toast(customerErrorText(e)); }
   drawTableLockBanner(); drawMenu(); drawCartBar();
@@ -6104,7 +6123,7 @@ async function renderOrderStatus(orderId){
   /* 实时 + 5 秒轮询兜底 */
   if(!window.__menuPg) window.__menuPg=DB.subscribe(onMenuRealtimeChange);
   if(!window.__menuRt) window.__menuRt=DB.subscribeBroadcast('menu',onMenuRealtimeChange);
-  DB.unsubscribe(window.__custRt);window.__custRt=DB.subscribeBroadcast('table:'+tableNo,()=>{draw();queueTableOrders();},st=>setRtConnected(st==='SUBSCRIBED'));window.__custRtTable=String(tableNo);custPoll=setInterval(async()=>{if(document.hidden)return;try{const b=JSON.stringify(menuCache.map(m=>[m.id,m.available,m.stock]));menuCache=await DB.getMenu();if(JSON.stringify(menuCache.map(m=>[m.id,m.available,m.stock]))!==b){const r=Object.values(cart).filter(c=>{const m=menuCache.find(x=>String(x.id)===String(c.menu_item_id));return !m||!m.available}).map(c=>{const m=menuCache.find(x=>String(x.id)===String(c.menu_item_id));return m?(m.name||m.name_en||''):''}).filter(Boolean);pruneCart();drawMenu();if(r.length)toast('已下架并移除购物车：'+r.join('、'));}}catch(e){}draw()},60000);
+  DB.unsubscribe(window.__custRt);window.__custRt=DB.subscribeBroadcast('table:'+tableNo,()=>{draw();queueTableOrders();refreshTableSessionStatus(true);},st=>setRtConnected(st==='SUBSCRIBED'));window.__custRtTable=String(tableNo);custPoll=setInterval(async()=>{if(document.hidden)return;try{const b=JSON.stringify(menuCache.map(m=>[m.id,m.available,m.stock]));menuCache=await DB.getMenu();if(JSON.stringify(menuCache.map(m=>[m.id,m.available,m.stock]))!==b){const r=Object.values(cart).filter(c=>{const m=menuCache.find(x=>String(x.id)===String(c.menu_item_id));return !m||!m.available}).map(c=>{const m=menuCache.find(x=>String(x.id)===String(c.menu_item_id));return m?(m.name||m.name_en||''):''}).filter(Boolean);pruneCart();drawMenu();if(r.length)toast('已下架并移除购物车：'+r.join('、'));}}catch(e){}draw()},60000);
 }
 
 async function renderModifyOrder(orderId){
@@ -8268,12 +8287,14 @@ function tableSessionActionsHTML(table,total){
   /* Merge must stay reachable for manual-order tables with no guest
      session (tester FAIL: button vanished entirely). Reopen/release
      still need a session. */
-  if(!sess) return mergeButtonHTML(table);
+  if(!sess) return '<span class="table-session-info">No active session 无会话 · New guests can order 新客可下单</span>'+
+    mergeButtonHTML(table);
   const open=sess.join_open ||
-    new Date(sess.join_window_until||0).getTime()>Date.now();
+    parseDbTime(sess.join_window_until||0).getTime()>Date.now();
   return '<span class="table-session-info">Devices 已加入 '+
       Number(sess.device_count||1)+' 台 · Join window 加入窗口 '+
-      (open?'Open 开放':'Closed 已关闭')+'</span>' +
+      (open?'Open 开放 · '+joinWindowCountdownText(sess.join_window_until)
+           :'Closed 已关闭')+'</span>' +
     '<button type="button" class="table-release-btn" data-reopen-join="'+esc(table)+
       '">Reopen join 重新开放加入</button>' +
     mergeButtonHTML(table) +
@@ -10042,7 +10063,7 @@ function adminSettingsHTML(){
     [0,15,30,60].map(n=>'<option value="'+n+'"'+
       (takeawayExpireMinutes()===n?' selected':'')+'>'+(n===0?'Off 不限制':n+' min '+n+' 分钟')+'</option>').join('') +
     '</select></div>' +
-    '<p style="color:var(--mut);font-size:13px;line-height:1.6">Unpaid takeaway orders auto-cancel about this long after ordering (stock is restored). Shortening applies to existing unpaid orders immediately. 外带下单后约此时长未付款自动取消并回补库存；调小会立即影响现有未付单。默认60分钟。</p>' +
+    '<p style="color:var(--mut);font-size:13px;line-height:1.6">Unpaid takeaway orders auto-cancel about this long after ordering (stock is restored). Shortening applies to existing unpaid orders immediately. 外带下单后约此时长未付款自动取消并回补库存；调小会立即影响现有未付单。Off = 不限制，不自动取消。</p>' +
     '<button class="big-btn" id="s-takeaway-expire-save">Save auto-cancel 保存自动取消</button>' +
     '<div class="field"><label>Business day cutoff 营业日切点（凌晨几点算新一天）· 当前 '+String(businessCutoffHour()).padStart(2,'0')+':00</label>' +
     '<select id="s-business-cutoff">' +
@@ -10448,8 +10469,14 @@ function bindAdminTab(){
     const table=b.dataset.reopenJoin; b.disabled=true;
     try{ const r=await DB.merchantReopenJoin(table);
       if(r&&r.ok===false) throw new Error('REOPEN_EMPTY');
-      toast('已重新开放加入 Join reopened · Table '+table+' 号桌');
-      refreshAdmin(false);
+      if(r&&r.join_window_until){
+        const sess=adminTableSession(table);
+        if(sess){ sess.join_window_until=r.join_window_until; sess.join_open=true; }
+        drawAdmin();
+      }
+      toast('已重新开放加入 Join reopened · Table '+table+' 号桌'+
+        (r&&r.join_window_until?' · '+joinWindowCountdownText(r.join_window_until):''));
+      refreshAdmin(false,true);
     }catch(e){ toast(/REOPEN_NOT_READY/.test(e.message||'')
       ? '后端未更新 Not ready' : 'Reopen failed 失败：'+e.message); }
     finally{ if(document.body.contains(b)) b.disabled=false; }
@@ -10465,7 +10492,7 @@ function bindAdminTab(){
       const _ok=await DB.releaseTableSession(table); if(_ok!==true) throw new Error('RELEASE_EMPTY');
       adminTableSessions=adminTableSessions.filter(x=>String(x.table_no)!==String(table));
       toast('Released 已释放新客可下单 · Table '+table+' 号桌（未付旧单保留）');
-      drawAdmin(); refreshAdmin(false);
+      drawAdmin(); refreshAdmin(false,true);
     }catch(e){ toast('Release failed 释放失败：'+e.message); }
     finally{ orderActionBusy.delete(key); if(document.body.contains(b)) b.disabled=false; }
   });
@@ -11015,7 +11042,7 @@ function bindAdminTab(){
       if(action==='cancel'){ o.status='cancelled'; o.paid=false; o.paid_method=''; }
       logOperation('takeaway_transition',{id,action});
       toast('Updated 已更新 · '+(o.pickup_no||''));
-      refreshAdmin(false);
+      refreshAdmin(false,action==='cancel');
     }catch(e){
       const cur=findAdminOrder(id)||o;
       const why=cur.status==='delivered'
@@ -11065,7 +11092,7 @@ function bindAdminTab(){
         cancelled:'Cancelled 已取消'}[next]||('已更新：'+STATUS[next]);
       showUndoToast(label+' · '+(isTakeawayOrder(o)?'Takeaway 外带 '+(takeawayNo(o)||''):'Table '+o.table_no+' 号桌'),
         {kind:'status',id,expectedStatus:next,restoreStatus:prev});
-      refreshAdmin(false);
+      refreshAdmin(false,next==='cancelled');
     }catch(e){
       if(isNetworkError(e)){
         queueOffline({kind:'status',id,status:next});
@@ -11396,7 +11423,7 @@ function bindAdminTab(){
       const n=parseInt(document.getElementById('s-takeaway-expire').value);
       if(n>0 && (takeawayExpireMinutes()===0 || n<takeawayExpireMinutes()) && !confirm('Shortening applies to existing unpaid takeaway orders immediately. 调小会立即取消超时的现有未付外带单，确定？')) return;
       try{ const m=await DB.saveTakeawayExpire(n);
-        toast('Auto-cancel saved 自动取消已保存：'+m+' min 分钟'); drawAdmin(); }
+        toast('Auto-cancel saved 自动取消已保存：'+(m===0?'Off 不限制':m+' min 分钟')); drawAdmin(); }
       catch(e){ toast(e.message); }
     };
     const cutoffSel=document.getElementById('s-business-cutoff');
@@ -11646,7 +11673,7 @@ function twStatusLabel(o){
 function twShellHTML(mainInner){
   return '<header class="top"><h1>🥡 Takeaway 外带</h1>'+
     '<div class="sub"><span class="pill">Pickup 到店自取</span>'+langToggleHTML()+
-    '<span>Order online, collect with your number 下单后凭取餐号到店取餐 · Unpaid orders auto-cancel in about '+takeawayExpireMinutes()+' min 未付款约'+takeawayExpireMinutes()+'分钟自动取消</span></div></header>'+
+    '<span>Order online, collect with your number 下单后凭取餐号到店取餐 · '+(takeawayExpireMinutes()>0?'Unpaid orders auto-cancel in about '+takeawayExpireMinutes()+' min 未付款约'+takeawayExpireMinutes()+'分钟自动取消':'Pay at counter when you collect 到店取餐时付款')+'</span></div></header>'+
     (twAddon?'<div class="banner"><b>Add-on to '+esc(twAddon.pickup_no||'')+
       ' — same pickup number. 加餐 '+esc(twAddon.pickup_no||'')+
       '，追加到原单，号码不变。</b></div>':'')+
