@@ -2084,8 +2084,21 @@ function orderCooldownSeconds(){
   return [0,10,30,60].includes(n) ? n : 30;
 }
 function takeawayExpireMinutes(){
-  const n=parseInt(LS.get('qr_takeaway_expire_minutes',60));
-  return [0,15,30,60].includes(n) ? n : 60;
+  /* deploy136 (Gemini P1-5): default 0 = unlimited. Backend is
+     set to 0; a fresh guest device with no cache must never be
+     told "auto-cancel in ~60 min". Bad/missing cache -> 0. */
+  const n=parseInt(LS.get('qr_takeaway_expire_minutes',0));
+  return [0,15,30,60].includes(n) ? n : 0;
+}
+function twExpireNoteText(){
+  return takeawayExpireMinutes()>0
+    ? 'Unpaid orders auto-cancel in about '+takeawayExpireMinutes()+
+      ' min 未付款约'+takeawayExpireMinutes()+'分钟自动取消'
+    : 'Pay at counter when you collect 到店取餐时付款';
+}
+function twSyncExpireNote(){
+  const el=document.getElementById('tw-expire-note');
+  if(el) el.textContent=twExpireNoteText();
 }
 function deviceIdleMinutes(){
   const n=parseInt(LS.get('qr_device_idle_minutes',15));
@@ -3285,6 +3298,19 @@ const DB = {
     if(error) return {merged:false,merged_disabled:false}; /* pre-123 backend */
     return data||{merged:false,merged_disabled:false};
   },
+  /* deploy136 (Gemini P0-1): atomic group pay. Returns paid ids,
+     or null when the RPC is not deployed yet (caller falls back
+     to per-round loop WITH rollback). Throws on real failure;
+     the RPC itself is all-or-nothing. */
+  async payBillGroup(groupId,ids){
+    if(!LIVE) return null;
+    const r=await merchantRpc('merchant_pay_bill_group',
+      {p_bill_group_id:groupId,p_order_ids:ids});
+    if(r.missing) return null;
+    const paid=(r.data&&r.data.paid_ids)||[];
+    invalidateOpenOrdersCache();
+    return paid.map(String);
+  },
   async unmergeTable(secondary){
     const r=await merchantRpc('merchant_unmerge_table',
       {p_secondary_table:String(secondary)});
@@ -4127,7 +4153,7 @@ const DB = {
   },
   async saveTakeawayExpire(n){
     n=parseInt(n);
-    if(![0,15,30,60].includes(n)) n=60;
+    if(![0,15,30,60].includes(n)) n=0;
     if(!LIVE){ LS.set('qr_takeaway_expire_minutes',n);
       logOperation('takeaway_expire',{minutes:n}); return n; }
     const rpc=await merchantRpc('merchant_save_takeaway_expire',{p_minutes:n});
@@ -5209,7 +5235,7 @@ async function renderCustomer(){
   syncCustomerStickyOffsets();
   tableOrdersCache=null; tableOrdersLoaded=false; tableOrdersError=false;
   drawTableOrders(); refreshTableOrders();
-  try{ [menuCache] = await Promise.all([DB.getMenu(),DB.getRemarkSettings(),DB.getTableCount(),DB.getDeviceCooldown().catch(()=>30),DB.getDeviceIdle().catch(()=>15),DB.getOrderCooldown().catch(()=>30),DB.getTakeawayExpire().catch(()=>60),DB.getBusinessCutoff().catch(()=>4),refreshTableSessionStatus(false)]); tableInvalid=tableFromQR && !isValidTableNo(tableNo); }
+  try{ [menuCache] = await Promise.all([DB.getMenu(),DB.getRemarkSettings(),DB.getTableCount(),DB.getDeviceCooldown().catch(()=>30),DB.getDeviceIdle().catch(()=>15),DB.getOrderCooldown().catch(()=>30),DB.getTakeawayExpire().catch(()=>0),DB.getBusinessCutoff().catch(()=>4),refreshTableSessionStatus(false)]); tableInvalid=tableFromQR && !isValidTableNo(tableNo); }
   catch(e){
     document.getElementById('cust-main').innerHTML =
       '<div class="empty">Load failed 加载失败<br>'+esc(customerErrorText(e))+
@@ -10782,8 +10808,23 @@ function bindAdminTab(){
         const gIds=gUnpaid.map(o=>String(o.id));
         if(gIds.some(x=>orderActionBusy.has(x))){ toast('处理中，请稍等 Processing…'); return; }
         gIds.forEach(x=>orderActionBusy.add(x));
+        const paidIds=[];
         try{
-          for(const go of gUnpaid) await DB.setPaid(go.id,true,false);
+          /* deploy136: atomic RPC first; only if it is missing
+             fall back to the loop, and then roll back every
+             round already marked paid if a later one fails
+             (Gemini P0-1: half-paid group on network drop). */
+          const atomic=await DB.payBillGroup(cur.bill_group_id,gIds);
+          if(atomic===null){
+            for(const go of gUnpaid){
+              await DB.setPaid(go.id,true,false);
+              paidIds.push(String(go.id));
+            }
+          }else{
+            if(atomic.length!==gIds.length)
+              throw new Error('GROUP_PAY_CHANGED');
+            paidIds.push(...atomic);
+          }
           [adminOrders,closingOrders||[]].forEach(list=>list.forEach(o=>{
             if(gIds.includes(String(o.id))){ o.paid=true; o.paid_method='cash'; } }));
           drawAdmin();
@@ -10791,7 +10832,18 @@ function bindAdminTab(){
             [...new Set(group.map(o=>o.table_no))].join('+')+' 号桌',
             {kind:'table-paid',ids:gIds});
           refreshAdmin(false);
-        }catch(e){ toast('Group paid failed 整组付款失败：'+e.message);
+        }catch(e){
+          let rollbackFailed=0;
+          for(const pid of paidIds){
+            try{ await DB.setPaid(pid,false,true); }
+            catch(e2){ rollbackFailed++; }
+          }
+          toast('Group paid failed 整组付款失败：'+e.message+
+            (paidIds.length
+              ? (rollbackFailed
+                 ? ' ⚠ '+rollbackFailed+' round(s) may still be paid, check before retrying 有轮次可能已标记付款，重试前先核对'
+                 : ' · 已回滚 rolled back')
+              : ''));
           refreshAdmin(false); }
         finally{ gIds.forEach(x=>orderActionBusy.delete(x)); }
         return;
@@ -11776,6 +11828,16 @@ async function twLoadOpen(){
       twOpen=(v&&typeof v==='object') ? v.open!==false : v!==false;
       twRememberOpen();
     }
+    /* deploy136: guest takeaway page never called
+       getTakeawayExpire(), so first paint used the local
+       default. Sync expire from the same settings payload. */
+    if(!rpc.missing && rpc.data &&
+       rpc.data.takeaway_unpaid_expire_minutes!=null){
+      const ev=rpc.data.takeaway_unpaid_expire_minutes;
+      const en=parseInt(ev&&typeof ev==='object'?ev.minutes:ev);
+      if([0,15,30,60].includes(en)){
+        LS.set('qr_takeaway_expire_minutes',en); twSyncExpireNote(); }
+    }
   }catch(e){ /* keep last-known state; banner stays as shown */ }
   twSyncClosedBanner();
   return twOpen;
@@ -11813,7 +11875,7 @@ function twStatusLabel(o){
 function twShellHTML(mainInner){
   return '<header class="top"><h1>🥡 Takeaway 外带</h1>'+
     '<div class="sub"><span class="pill">Pickup 到店自取</span>'+langToggleHTML()+
-    '<span>Order online, collect with your number 下单后凭取餐号到店取餐 · '+(takeawayExpireMinutes()>0?'Unpaid orders auto-cancel in about '+takeawayExpireMinutes()+' min 未付款约'+takeawayExpireMinutes()+'分钟自动取消':'Pay at counter when you collect 到店取餐时付款')+'</span></div></header>'+
+    '<span>Order online, collect with your number 下单后凭取餐号到店取餐 · <span id="tw-expire-note">'+twExpireNoteText()+'</span></span></div></header>'+
     (twAddon?'<div class="banner"><b>Add-on to '+esc(twAddon.pickup_no||'')+
       ' — same pickup number. 加餐 '+esc(twAddon.pickup_no||'')+
       '，追加到原单，号码不变。</b></div>':'')+
