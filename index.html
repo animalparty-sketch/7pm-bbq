@@ -546,7 +546,7 @@ border:1px solid var(--line);border-radius:10px;background:#fff}
 .modify-order-btn{width:100%;background:#fbf5e6;border:1px solid var(--gold);color:var(--ink);
 font-weight:700;font-size:15.5px;padding:14px;border-radius:12px;margin-top:11px;letter-spacing:.5px}
 .edit-line{display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:13px 0;border-bottom:1px dashed var(--line)}
-.edit-line:last-child{border-bottom:none}.edit-line .nm{flex:1 1 118px;min-width:118px;font-weight:650}
+.edit-line:last-child{border-bottom:none}.edit-line .nm{flex:1 1 118px;min-width:0;font-weight:650;overflow-wrap:anywhere}
 .edit-line .amt{min-width:66px;margin-left:auto;text-align:right;font-weight:750;color:var(--chili)}
 .edit-remove{background:transparent;border:1px solid #d9a49a;color:#9c2b1e;border-radius:9px;
 padding:7px 10px;font-weight:650;font-size:13px}.edit-remove:disabled{opacity:.35}
@@ -955,7 +955,7 @@ color:#9c2b1e!important;border:1px solid #e3c4bd;letter-spacing:.3px}
 .merchant-edit-row{border:1px solid var(--line);border-radius:14px;padding:12px;margin:10px 0;background:#fff}
 .merchant-edit-row .mer-head{display:flex;align-items:center;gap:10px}
 .merchant-edit-row .mer-name{flex:1;font-weight:800}
-.merchant-edit-add{display:flex;gap:8px;margin:12px 0}
+.merchant-edit-add{display:flex;gap:8px;margin:12px 0;flex-wrap:wrap}.merchant-edit-add>*{min-width:0}.merchant-edit-add input{flex:1 1 130px}.merchant-edit-add select{flex:1 1 120px}.merchant-edit-add #mer-add-dish{flex:2 1 180px}.merchant-edit-row .mer-name{min-width:0;overflow-wrap:anywhere}.merchant-edit-row .mer-head{flex-wrap:wrap}
 .merchant-edit-add select{flex:1;min-height:46px;padding:10px;border:1.5px solid var(--line);border-radius:12px;background:#fff}
 .btn-modify{background:#fff;border:1.5px solid #c9b896;color:var(--ink);border-radius:999px;
 padding:9px 16px;font-weight:800;cursor:pointer;min-height:42px}
@@ -3287,7 +3287,7 @@ const DB = {
        needed for a complete guarantee. */
     try{
       const cache=window.__openOrdersCache;
-      if(!cache || Date.now()-cache.at>5*60000){
+      if(!cache || Date.now()-cache.at>90000){
         try{
           const wide=await merchantRpc('merchant_list_orders',
             {p_limit:1000,p_from:null,p_to:null});
@@ -4735,7 +4735,7 @@ async function refreshActiveOrderPill(){ if(document.hidden)return;
     if(activeOrderOrders.length) startActiveOrderTimers();
   }
 }
-let tableOrdersCache=null,tableOrdersBusy=false,tableOrdersTimer=null,tableOrdersLoaded=false;
+let tableOrdersCache=null,tableOrdersBusy=false,tableOrdersTimer=null,tableOrdersLoaded=false,tableOrdersError=false;
 function drawTableOrders(){
   const el=document.getElementById('table-orders'); if(!el) return;
   if(!tableNo||orderingMode!=='dinein'){el.innerHTML='';return;}
@@ -4743,9 +4743,11 @@ function drawTableOrders(){
   const head='<div class="card"><h3 style="margin:0 0 8px">本桌订单 Table orders <small style="color:var(--mut)">只读 Read-only</small></h3>';
   if(!d||!Array.isArray(d.orders)||!d.orders.length){
     el.innerHTML=head+'<div style="color:var(--mut)">'+
-      (tableOrdersLoaded
-        ? '暂无可显示的本桌未付订单 No unpaid table orders to show'
-        : '正在加载本桌订单… Loading table orders…')+
+      (!tableOrdersLoaded
+        ? '正在加载本桌订单… Loading table orders…'
+        : tableOrdersError||!d
+        ? '本桌订单暂时无法显示，请刷新重试 Table orders unavailable — please refresh'
+        : '本桌暂无未付订单（已付/已结清不显示）No unpaid orders at this table (paid/settled hidden)')+
       '</div></div>';
     return;
   }
@@ -4763,8 +4765,8 @@ function drawTableOrders(){
 async function refreshTableOrders(){
   if(tableOrdersBusy||!tableNo||orderingMode!=='dinein') return;
   tableOrdersBusy=true;
-  try{ tableOrdersCache=await DB.tableSessionOrders(tableNo); }
-  catch(e){ tableOrdersCache=null; }
+  try{ tableOrdersCache=await DB.tableSessionOrders(tableNo); tableOrdersError=!tableOrdersCache; }
+  catch(e){ tableOrdersCache=null; tableOrdersError=true; }
   finally{ tableOrdersBusy=false; tableOrdersLoaded=true; }
   drawTableOrders();
 }
@@ -4803,7 +4805,7 @@ async function renderCustomer(){
     window.addEventListener('resize',syncCustomerStickyOffsets);
   }
   syncCustomerStickyOffsets();
-  tableOrdersCache=null; tableOrdersLoaded=false;
+  tableOrdersCache=null; tableOrdersLoaded=false; tableOrdersError=false;
   drawTableOrders(); refreshTableOrders();
   try{ [menuCache] = await Promise.all([DB.getMenu(),DB.getRemarkSettings(),DB.getTableCount(),DB.getDeviceCooldown().catch(()=>30),DB.getDeviceIdle().catch(()=>15),DB.getOrderCooldown().catch(()=>30),DB.getTakeawayExpire().catch(()=>60),DB.getBusinessCutoff().catch(()=>4),refreshTableSessionStatus(false)]); tableInvalid=tableFromQR && !isValidTableNo(tableNo); }
   catch(e){
@@ -4926,7 +4928,7 @@ function drawMenu(){
   main.innerHTML = html || '<div class="empty"><span class="big">7</span>No dishes 暂无菜品</div>';
   const catsEl=main.querySelector('.cats'); if(catsEl){catsEl.scrollLeft=oldScroll; const on=catsEl.querySelector('.cat.on'); if(on) catsEl.scrollLeft=Math.max(0,on.offsetLeft-catsEl.clientWidth/2+on.clientWidth/2);}
   main.querySelectorAll('button.cat[data-cat]').forEach(b=>b.onclick=()=>{curCat=b.dataset.cat;drawMenu();window.scrollTo(0,0);});
-  const moBtn=document.getElementById('my-orders-btn');if(moBtn)moBtn.onclick=()=>{const el=document.getElementById('my-orders-list');if(el)el.scrollIntoView({behavior:'smooth'});else toast('No orders yet 暂无订单')};const histBtn=document.getElementById('customer-history');
+  const moBtn=document.getElementById('my-orders-btn');if(moBtn)moBtn.onclick=()=>{const el=document.getElementById('my-orders-list');if(el)el.scrollIntoView({behavior:'smooth'});else{const t=document.getElementById('table-orders');if(t)t.scrollIntoView({behavior:'smooth'});toast('本机暂无订单记录；同桌订单见上方本桌订单 No orders on this phone; see Table orders above')}};const histBtn=document.getElementById('customer-history');
   if(histBtn) histBtn.onclick=openCustomerHistory;
   bindSteppers(main);
   main.querySelectorAll('[data-dish-photo]').forEach(b=>b.onclick=()=>{
@@ -5555,7 +5557,7 @@ function showReviewPrompt(order,opts){ opts=opts||{};
       '\u2605</button>').join('')+'</div>'+
     '<textarea class="review-comment" id="review-comment" maxlength="500" '+
     'placeholder="Comment 留言（可选）"></textarea>'+
-    '<p id="review-hint" style="color:var(--mut);font-size:13px;margin:10px 0 14px">Please rate to finish 请评分后完成</p>'+
+    '<p id="review-hint" style="color:var(--mut);font-size:13px;margin:10px 0 14px">Tap a star, then Submit to finish. Comment is optional. 点星后提交即可完成，留言可选。</p>'+
     '<div class="confirm-actions" style="grid-template-columns:1fr">'+
     '<button type="button" class="confirm-go" id="review-submit" disabled>'+
     'Submit review 提交评价</button>'+
@@ -5588,10 +5590,11 @@ function showReviewPrompt(order,opts){ opts=opts||{};
   if(closeBtn) closeBtn.onclick=done;
   submit.onclick=async()=>{
     if(!rating) return;
-    submit.disabled=true; submit.textContent='…';
+    submit.disabled=true; submit.textContent='Submitting… 提交中，请稍候';
     try{
-      await DB.submitReview(order.id,rating,
-        mask.querySelector('#review-comment').value);
+      await Promise.race([DB.submitReview(order.id,rating,
+        mask.querySelector('#review-comment').value),
+        new Promise((_,rej)=>setTimeout(()=>rej(new Error('REVIEW_TIMEOUT')),10000))]);
       const ids=reviewPromptedIds(); ids.push(String(order.id));
       LS.set('qr_review_prompted',ids.slice(-50));
       toast('Thanks for your review 谢谢评价');
@@ -5599,7 +5602,7 @@ function showReviewPrompt(order,opts){ opts=opts||{};
       /* failed submit keeps the modal: no bypass via error/close */
       submit.disabled=false;
       submit.textContent='Submit review 提交评价';
-      toast(customerErrorText(e)); return;
+      toast(String(e&&e.message||e).includes('REVIEW_TIMEOUT')?'Network slow — please tap Submit again 网络慢，请再点一次提交':customerErrorText(e)); return;
     }
     done();
   };
@@ -5859,7 +5862,7 @@ async function renderModifyOrder(orderId){
       '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">'+
       ['全部'].concat(modCats).map(c=>'<button type="button" class="cat'+
         (c===modCatState?' on':'')+'" data-mod-cat="'+esc(c)+'">'+esc(c)+'</button>').join('')+
-      '</div></div><div id="modify-rows">';
+      '</div><div id="modify-selected" style="color:var(--mut);font-size:13px;margin-bottom:6px"></div></div><div id="modify-rows">';
     menu.forEach(m=>{ html+=rowHTML('m:'+m.id,edit['m:'+m.id],m)
       .replace('data-edit-row=','data-mod-cat-row="'+esc(String(m.category||'').trim())+
         '" data-mod-search="'+esc(((m.name||'')+' '+(dishEn(m)||'')+' '+(m.category||'')).toLowerCase())+
@@ -5879,14 +5882,21 @@ async function renderModifyOrder(orderId){
         const q=(document.getElementById('modify-search')||{}).value||'';
         modSearchState=q;
         const needle=q.trim().toLowerCase();
+        let shown=0;
         main.querySelectorAll('[data-mod-cat-row]').forEach(row=>{
           const show=(modCatState==='全部'||row.dataset.modCatRow===modCatState)&&
              (!needle||(row.dataset.modSearch||'').includes(needle));
+          if(show)shown++;
           row.style.display=show?'':'none';
           const sib=row.nextElementSibling;
           if(sib&&sib.classList.contains('alloc-summary'))
             sib.style.display=show?'':'none';
         });
+        let nr=main.querySelector('#modify-no-result');
+        if(!shown){ if(!nr){nr=document.createElement('div');nr.id='modify-no-result';nr.className='empty';const rowsEl=main.querySelector('#modify-rows');if(rowsEl)rowsEl.appendChild(nr);} nr.textContent='无符合菜品，换个关键词或分类 No matching dish — try another search/category'; nr.style.display=''; }
+        else if(nr) nr.style.display='none';
+        const selEl=main.querySelector('#modify-selected');
+        if(selEl){const sel=Object.values(edit).filter(it=>it.qty>0);selEl.textContent=sel.length?('已选 Selected: '+sel.map(it=>(it.name||'')+' x'+it.qty).join('、')+'（筛选不影响已选）'):'';}
       };
       const ms=document.getElementById('modify-search');
       if(ms) ms.oninput=applyModFilter;
@@ -7366,9 +7376,9 @@ function startAdminPoll(){
       beep(); toast('待接单 '+pend.length+' 单，请处理'); }
   },60000);
 }
-let __refreshing=false,__fail=0;window.__fail=0;
-let refreshAdminTimer=null;function refreshAdminDebounced(){clearTimeout(refreshAdminTimer);refreshAdminTimer=setTimeout(()=>refreshAdmin(false),400);}async function refreshAdmin(first,force){ if(window.__authDead&&!first)return; if(first){window.__authDead=0; if(document.getElementById('admin-main')&&typeof startAdminPoll==='function')startAdminPoll();} if(first&&window.__lastManual&&Date.now()-window.__lastManual<3000)return; if(first)window.__lastManual=Date.now(); if(force)window.__menuCache=null;
-  if(__refreshing&&!first)return; __refreshing=true;
+let __refreshing=false,__refreshQueued=null,__fail=0;window.__fail=0;
+let refreshAdminTimer=null;function refreshAdminDebounced(){clearTimeout(refreshAdminTimer);refreshAdminTimer=setTimeout(()=>refreshAdmin(false),400);}async function refreshAdmin(first,force){ if(window.__authDead&&!first)return; if(first){window.__authDead=0; if(document.getElementById('admin-main')&&typeof startAdminPoll==='function')startAdminPoll();} if(first&&!force&&window.__lastManual&&Date.now()-window.__lastManual<3000)return; if(first)window.__lastManual=Date.now(); if(force)window.__menuCache=null;
+  if(__refreshing){__refreshQueued={first:!!first,force:!!force};return;} __refreshing=true;
   try{
     const _slow=window.__slowCache||(window.__slowCache={at:0});
     const _slowFresh=Date.now()-_slow.at<60000 && _slow.val;
@@ -7415,14 +7425,14 @@ let refreshAdminTimer=null;function refreshAdminDebounced(){clearTimeout(refresh
     }
     if(window.__knownItems && !first){
       orders.filter(o=>['cooking','served'].includes(o.status)).forEach(o=>{
-        const sig=JSON.stringify((o.items||[]).map(it=>[it.menu_item_id,it.qty-(o.return_items||[]).filter(r=>String(r.menu_item_id)===String(it.menu_item_id)).reduce((a,r)=>a+Number(r.qty||0),0),it.name||'']));
+        const sig=JSON.stringify((o.items||[]).map(it=>[it.menu_item_id,it.qty-(o.return_items||[]).filter(r=>String(r.menu_item_id)===String(it.menu_item_id)).reduce((a,r)=>a+Number(r.qty||0),0),it.name||'',it.remark||'']));
         const prev=window.__knownItems.get(o.id);
         if(prev && prev!==sig){
-          const oldMap={}; JSON.parse(prev).forEach(([id,q])=>oldMap[id]=(oldMap[id]||0)+q);
+          const oldMap={},oldRk={}; JSON.parse(prev).forEach(([id,q,n,rk])=>{oldMap[id]=(oldMap[id]||0)+q;oldRk[id]=rk||'';});
           const changes=(o.items||[]).map(it=>{
             const d=it.qty-(oldMap[it.menu_item_id]||0);
             delete oldMap[it.menu_item_id];
-            return d?((d>0?'加 ':'减 ')+Math.abs(d)+' × '+(it.name||'')):null;
+            const rk=(it.remark||'')!==(oldRk[it.menu_item_id]||'')?' 备注:'+(it.remark||'无'):''; return d?((d>0?'加 ':'减 ')+Math.abs(d)+' × '+(it.name||'')+rk):(rk?((it.name||'')+rk):null);
           }).filter(Boolean);
           Object.keys(oldMap).forEach(id=>changes.push('删 ×'+oldMap[id]));
           const oldList=JSON.parse(prev).map(([id,q,name])=>({name:name||id,qty:q}));
@@ -7431,7 +7441,7 @@ let refreshAdminTimer=null;function refreshAdminDebounced(){clearTimeout(refresh
       });
     }
     window.__knownItems=new Map(orders.map(o=>[o.id,
-      JSON.stringify((o.items||[]).map(it=>[it.menu_item_id,it.qty-(o.return_items||[]).filter(r=>String(r.menu_item_id)===String(it.menu_item_id)).reduce((a,r)=>a+Number(r.qty||0),0),it.name||'']))]));
+      JSON.stringify((o.items||[]).map(it=>[it.menu_item_id,it.qty-(o.return_items||[]).filter(r=>String(r.menu_item_id)===String(it.menu_item_id)).reduce((a,r)=>a+Number(r.qty||0),0),it.name||'',it.remark||'']))]));
     /* Union, never shrink: a partial/wide-fetch failure must not
        drop known ids, or returning orders false-beep/auto-print. */
     const mergedStatus=new Map(knownOrderStatus||[]);
@@ -7441,7 +7451,7 @@ let refreshAdminTimer=null;function refreshAdminDebounced(){clearTimeout(refresh
     try{ localStorage.setItem('qr_known_orders',JSON.stringify(
       {d:new Date().toDateString(),
        ids:[...knownOrderIds].slice(-2000)})); }catch(e){}
-    adminOrders = orders; adminMenu = menu; adminTableSessions = sessions || [];
+    adminOrders = orders; if(adminTableFilter&&!orders.some(o=>isOpenTableOrder(o)&&!isTakeawayOrder(o)&&String(o.table_no)===String(adminTableFilter)))adminTableFilter=null; adminMenu = menu; adminTableSessions = sessions || [];
     adminDeviceBlocks = blocks || [];
     /* don't wipe a half-typed stock/menu form on the 5s poll */
     const ae = document.activeElement;
@@ -7462,9 +7472,9 @@ let refreshAdminTimer=null;function refreshAdminDebounced(){clearTimeout(refresh
     __fail=0;window.__fail=0;
   }catch(e){ __fail++;window.__fail=__fail;
     const main=document.getElementById('admin-main');
-    if(main && first) main.innerHTML='<div class="empty">加载失败：'+esc(e.message)+
+    if(main && (first||force)) main.innerHTML='<div class="empty">加载失败：'+esc(e.message)+
       '<br><br><button class="mini-btn" onclick="refreshAdmin(true)">Retry 重试</button></div>';
-  }finally{__refreshing=false;}
+  }finally{__refreshing=false;if(__refreshQueued){const q=__refreshQueued;__refreshQueued=null;setTimeout(()=>refreshAdmin(q.first,q.force),0);}}
 }
 function fmtTime(iso){
   const d=parseDbTime(iso); if(isNaN(d)) return '';
@@ -7616,7 +7626,7 @@ function drawAdmin(){
   const syncBtn=document.getElementById('offline-sync-now');
   if(syncBtn) syncBtn.onclick=async()=>{ await syncOfflineQueue(); drawAdmin(); };
   const refreshBtn=document.getElementById('admin-refresh');
-  if(refreshBtn) refreshBtn.onclick=()=>refreshAdmin(false);
+  if(refreshBtn) refreshBtn.onclick=()=>{invalidateOpenOrdersCache();refreshAdmin(false,true);};
   const lockBtn=document.getElementById('admin-lock');
   if(lockBtn) lockBtn.onclick=()=>{
     lockClosing(true);
@@ -7633,14 +7643,14 @@ function elapsedText(ms){
 }
 function timerClass(ms){ return ms>=10*60000?'late':(ms>=5*60000?'warn':''); }
 function orderTimerHTML(o){
-  if(!['pending','cooking','served'].includes(o.status)) return '';
+  if(!['pending','confirmed','cooking','served','done'].includes(o.status)) return '';
   const created=new Date(o.created_at).getTime();
   if(isNaN(created)) return '';
   const ms=Math.max(0,Date.now()-created);
   const stageStart=(o.status==='pending') ? created :
     (o.accepted_at ? new Date(o.accepted_at).getTime() :
      (o.updated_at ? new Date(o.updated_at).getTime() : created));
-  const stageLabel=o.status==='pending' ? 'Waiting 等待接单' : 'Cooking 制作中';
+  const stageLabel=o.status==='pending'?'Waiting 等待接单':o.status==='confirmed'?(isPaid(o)?'Paid · awaiting kitchen 已付款待制作':'Awaiting payment 待付款'):o.status==='done'?'Ready 可取餐':'Cooking 制作中';
   return '<div><span class="order-timer '+timerClass(ms)+'" data-order-timer '+
     'data-created="'+esc(o.created_at)+'" data-stage-start="'+stageStart+'" '+
     'data-stage-label="'+stageLabel+'">'+
@@ -7654,6 +7664,10 @@ let adminTimerTick=null;
 function startOrderTimerTick(){
   if(adminTimerTick) return;
   adminTimerTick=setInterval(()=>{
+    document.querySelectorAll('[data-queue-wait]').forEach(el=>{
+      const created=new Date(el.dataset.queueWait).getTime();
+      if(!isNaN(created)) el.textContent='⏱ '+elapsedText(Math.max(0,Date.now()-created));
+    });
     document.querySelectorAll('[data-tile-elapsed]').forEach(el=>{
       const created=new Date(el.dataset.created).getTime();
       if(!isNaN(created)) el.textContent=elapsedText(Math.max(0,Date.now()-created));
@@ -7998,9 +8012,9 @@ function adminIdleTableSessionsHTML(open){
    A session started after the last payment is a new sitting. */
 function tablePaidClosed(table,open){
   if((open||[]).some(o=>String(o.table_no)===String(table))) return false;
-  const today=mytDateStr();
   const paid=adminOrders.filter(o=>String(o.table_no)===String(table) &&
-    o.status==='done' && isPaid(o) && mytDateStr(new Date(o.created_at))===today);
+    o.status==='done' && isPaid(o) &&
+    Date.now()-new Date(o.updated_at||o.created_at).getTime()<36*3600*1000);
   if(!paid.length) return false;
   const sess=adminTableSession(table);
   if(sess && sess.started_at){
@@ -8051,7 +8065,7 @@ function takeawayQueueHTML(list,stickyTop){
       '<span style="font-size:26px;font-weight:900;min-width:84px">'+esc(takeawayNo(o)||'—')+'</span>'+
       '<span style="font-weight:900;flex:1">'+esc(takeawayStateLabel(o))+'</span>'+
       '<span style="font-weight:800">'+money(o.total)+'</span>'+
-      '<span class="wait-time" style="font-weight:800;min-width:64px;text-align:right;color:'+
+      '<span class="wait-time" data-queue-wait="'+esc(o.created_at)+'" style="font-weight:800;min-width:64px;text-align:right;color:'+
       (waitMs<600000?'#555':waitMs<1200000?'#B26A00':'#C62828')+'">⏱ '+
       String(Math.floor(waitMs/60000)).padStart(2,'0')+':'+
       String(Math.floor(waitMs/1000)%60).padStart(2,'0')+'</span>'+
@@ -8371,7 +8385,7 @@ function drawMerchantModify(){
       sel.innerHTML=list.map(d=>'<option value="'+esc(d.id)+'">'+
         esc(d.label)+'</option>').join('')||
         '<option value="">无符合菜品 No matching dish</option>';
-      if(list.length) sel.value=list[0].id;
+      if(list.length) sel.value=list[0].id; const ab=mask.querySelector('#mer-add-btn'); if(ab)ab.disabled=!list.length;
     };
     mask.querySelector('#mer-add-search').oninput=applyMerFilter;
     mask.querySelector('#mer-add-cat').onchange=applyMerFilter;
