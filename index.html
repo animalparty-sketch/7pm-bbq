@@ -616,6 +616,30 @@ margin-top:10px;padding:12px 14px;border-radius:14px;background:#fbf5e6;border:1
 .to-unpaid strong{font-size:17px;font-weight:900;color:var(--chili)}
 .to-empty{padding:6px 4px 4px;font-size:13.5px;line-height:1.5}
 .to-round{padding:8px 0 6px}
+/* deploy144: menu top keeps only joined line + one status strip.
+   Whole-table orders live in a bottom sheet opened from the strip;
+   own pending rounds editable, tablemates/manual read-only. */
+#table-orders{display:none!important}
+.table-lock-slot{padding:6px 14px 0}
+.table-lock-banner.joined{padding:6px 8px 6px 12px;border-radius:999px;gap:8px}
+.table-lock-banner.joined b{font-size:13.5px;white-space:nowrap}
+.table-lock-banner.joined .allow-tablemates-btn{min-height:36px;padding:7px 12px;font-size:13px}
+.to-sheet-head{display:flex;align-items:flex-start;gap:10px;margin:2px 0 4px}
+.to-sheet-head h2{margin:0}
+.to-sheet-sub{color:var(--mut);font-size:13px;line-height:1.5;margin-top:2px}
+.to-sheet-unpaid{margin-left:auto;text-align:right;white-space:nowrap;color:var(--mut);font-size:12.5px;font-weight:700}
+.to-sheet-unpaid strong{display:block;color:var(--chili);font-size:21px;line-height:1.15}
+.to-owner{font-size:11px;font-weight:850;letter-spacing:.4px;border-radius:999px;padding:5px 9px;white-space:nowrap}
+.to-owner.mine{background:#eef6ef;color:#24513a;border:1px solid #b9d4c2}
+.to-owner.other{background:#fbf7ee;color:var(--mut);border:1px solid var(--line)}
+.to-actions{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 2px}
+.to-actions button{flex:1;min-height:44px;border-radius:12px;font-weight:850;font-size:14px;cursor:pointer}
+.to-actions .to-modify{background:#fbf5e6;border:1px solid var(--gold);color:var(--ink)}
+.to-actions .to-cancel{background:transparent;border:1px solid #c99a90;color:#9c2b1e}
+.to-actions .to-status-btn{background:#1d1712;border:1px solid #1d1712;color:#e8d9b8}
+.to-actions button:disabled{opacity:.45}
+@media(max-width:380px){.table-lock-banner.joined b{font-size:12.5px}
+.table-lock-banner.joined .allow-tablemates-btn{padding:7px 9px;font-size:12px}}
 
 .toast{background:#1d1712;color:#f3ead9;font-weight:600;border:1px solid #3a2f22}
 .empty .big{font-family:Georgia,serif;font-size:34px;color:var(--brass);filter:none}
@@ -4702,8 +4726,8 @@ function drawTableLockBanner(){
     slot.innerHTML='<div class="table-lock-banner" id="table-merged-banner" role="alert">'+
       '<span><b>本桌已拼桌 Table merged · T'+esc(tableNo)+' → 主桌 T'+
       esc(tableSessionStatus.merged_primary||'')+'</b><br>'+
-      '<span class="lock-note">本桌二维码已禁用，请扫主桌二维码点餐，或找店员。下方本桌订单只读显示。'+
-      'This table QR is disabled — scan the primary table QR to order, or ask staff. Table orders below are read-only.</span></span></div>';
+      '<span class="lock-note">本桌二维码已禁用，请扫主桌二维码点餐，或找店员。点下方状态条可只读查看本桌订单。'+
+      'This table QR is disabled — scan the primary table QR to order, or ask staff. Tap the status strip to view table orders read-only.</span></span></div>';
     return;
   }
   if(tableSessionEnded()){ slot.innerHTML=sessionEndedBannerHTML(); return; }
@@ -4780,7 +4804,7 @@ async function refreshTableSessionStatus(redraw){
   /* deploy121: session/token may have just changed (rescan rotation,
      join window opened) — reload read-only table orders with it. */
   if(typeof queueTableOrders==='function' &&
-     document.getElementById('table-orders')) queueTableOrders();
+     document.getElementById('active-order-slot')) queueTableOrders();
   return tableSessionStatus;
 }
 function demoBanner(){
@@ -5081,30 +5105,41 @@ function drawActiveOrderPill(){
   const app=document.getElementById('app');
   if(!slot || !app) return;
   const orders=activeOrderOrders;
-  if(!orders.length){
+  /* deploy144: one strip for the whole table. Own active order
+     gives status/elapsed; tablemates-only/manual rounds still get
+     a strip (from tableOrdersCache) so the sheet stays reachable
+     after removing the menu-top table-orders card. */
+  const tableRounds=(typeof tableOrdersCache!=='undefined' && tableOrdersCache &&
+    Array.isArray(tableOrdersCache.orders)) ? tableOrdersCache.orders : [];
+  if(!orders.length && !tableRounds.length){
     slot.innerHTML=''; app.classList.remove('has-active-order');
     stopActiveOrderTimers(); syncCustomerStickyOffsets(); return;
   }
-  const primary=orders[0], state=customerOrderState(primary);
-  const label=ACTIVE_ORDER_LABELS[state]||state;
-  const total=orders.reduce((sum,o)=>sum+Number(o.total||0),0);
-  const elapsed=elapsedText(activeOrderElapsedMs(primary,Date.now()));
+  const primary=orders[0]||null;
+  const state=primary ? customerOrderState(primary) :
+    (tableRounds.some(o=>o.status==='pending') ? 'pending' :
+     tableRounds.some(o=>['cooking','served','confirmed'].includes(o.status)) ? 'cooking' : 'done');
+  const label=primary ? (ACTIVE_ORDER_LABELS[state]||state) : 'Table orders 本桌订单';
+  const ownTotal=orders.reduce((sum,o)=>sum+Number(o.total||0),0);
+  const total=tableRounds.length ? Number(tableOrdersCache.unpaid_total||0) : ownTotal;
+  const roundCount=Math.max(orders.length,tableRounds.length);
+  const elapsed=primary ? elapsedText(activeOrderElapsedMs(primary,Date.now())) : '';
   const icon=state==='pending' ? '<span class="active-order-dot"></span>' :
     state==='cooking' ? iconSVG('grilled') : '✓';
-  const count=orders.length>1
-    ? '<span class="active-order-count" aria-hidden="true">'+orders.length+'</span>' : '';
+  const count=roundCount>1
+    ? '<span class="active-order-count" aria-hidden="true">'+roundCount+'</span>' : '';
   slot.innerHTML='<button type="button" class="active-order-pill '+state+'" '+
-    'id="active-order-pill" data-active-order="'+esc(primary.id)+'" data-state="'+state+'" '+
-    'aria-label="'+esc(label)+', Table '+esc(primary.table_no)+', '+esc(money(total))+', '+
-      esc(elapsed)+(orders.length>1?', '+orders.length+' orders':'')+'">'+
+    'id="active-order-pill" data-state="'+state+'" '+
+    'aria-label="'+esc(label)+', Table '+esc(tableNo)+', '+esc(money(total))+
+      (elapsed?', '+esc(elapsed):'')+', '+roundCount+' rounds, view table orders 查看本桌订单">'+
     '<span class="active-order-icon" aria-hidden="true">'+icon+count+'</span>'+
     '<span class="active-order-status">'+esc(label)+'</span>'+
     '<span class="active-order-sep" aria-hidden="true">·</span>'+
     '<span class="active-order-meta">'+esc(money(total))+'</span>' +
-    '<span class="active-order-elapsed" data-active-elapsed>'+esc(elapsed)+'</span>' +
+    (elapsed?'<span class="active-order-elapsed" data-active-elapsed>'+esc(elapsed)+'</span>':'') +
     '<span class="active-order-chev" aria-hidden="true">›</span></button>';
   app.classList.add('has-active-order');
-  document.getElementById('active-order-pill').onclick=()=>renderOrderStatus(primary.id);
+  document.getElementById('active-order-pill').onclick=()=>openTableOrdersSheet();
   syncCustomerStickyOffsets();
 }
 function startActiveOrderTimers(){
@@ -5112,7 +5147,7 @@ function startActiveOrderTimers(){
     activeOrderTick=setInterval(()=>{
       const primary=activeOrderOrders[0];
       const el=document.querySelector('[data-active-elapsed]');
-      if(!primary || !el){ stopActiveOrderTimers(); return; }
+      if(!primary || !el) return; /* deploy144 tablemates-only strip */
       el.textContent=elapsedText(activeOrderElapsedMs(primary,Date.now()));
       const paidSeen=paidSeenMap(tableNo);
       if(!document.hidden&&activeOrderOrders.some(o=>customerOrderState(o)==='paid' &&
@@ -5129,7 +5164,7 @@ async function refreshActiveOrderPill(){ if(document.hidden)return;
   const ids=[...new Set(trackedOrderIds(table)
     .concat(reviewCandidateIds(table)))];
   if(!ids.length){
-    activeOrderOrders=[]; drawActiveOrderPill(); drawTableOrders(); return;
+    activeOrderOrders=[]; drawTableOrders(); return;
   }
   try{
     const [fetched]=await Promise.all([DB.getOrderSummaries(ids),
@@ -5159,7 +5194,7 @@ async function refreshActiveOrderPill(){ if(document.hidden)return;
     prunePaidSeen(table,keep);
     activeOrderOrders=relevantCustomerOrders(
       keep.map(id=>byId.get(id)).filter(Boolean),now,table,tableSessionStatus);
-    drawActiveOrderPill(); drawTableOrders();
+    drawTableOrders();
     if(activeOrderOrders.length) startActiveOrderTimers();
   }catch(e){
     /* 网络短暂失败时保留现有 pill，5 秒后重试，不误删本机订单记录。 */
@@ -5167,31 +5202,36 @@ async function refreshActiveOrderPill(){ if(document.hidden)return;
   }
 }
 let tableOrdersCache=null,tableOrdersBusy=false,tableOrdersTimer=null,tableOrdersLoaded=false,tableOrdersError=false,tableOrdersPending=false;
-function drawTableOrders(){
-  const el=document.getElementById('table-orders'); if(!el) return;
-  if(!tableNo||orderingMode!=='dinein'){el.innerHTML='';return;}
+let tableOrdersSheetOpen=false;
+function ownTableOrderIds(){
+  const ids=new Set(trackedOrderIds(tableNo).map(String));
+  if(lastOrderId) ids.add(String(lastOrderId));
+  (activeOrderOrders||[]).forEach(o=>ids.add(String(o.id)));
+  return ids;
+}
+function tableOrdersSheetHTML(){
   const d=tableOrdersCache;
-  /* deploy129: redesigned read-only card — round header chips
-     (table / status / time / round total), item rows with the
-     amount right-aligned, remark small+muted under the dish,
-     prominent unpaid-total footer. */
-  const head='<div class="card to-card"><div class="to-head">'+
-    '<h3>本桌订单<span class="to-head-en">Table orders</span></h3>'+
-    (d&&Array.isArray(d.orders)&&d.orders.length
-      ? '<span class="to-unpaid">未付 Unpaid <strong>'+
-        money(d.unpaid_total)+'</strong></span>' : '')+
-    '<span class="to-readonly">只读 Read-only</span></div>';
-  if(!d||!Array.isArray(d.orders)||!d.orders.length){
-    /* deploy143: loaded + empty = no card at all (menu moves up);
-       loading/error stay as one compact line. */
-    if(tableOrdersLoaded&&!tableOrdersError){ el.innerHTML=''; return; }
-    el.innerHTML=head+'<div class="to-empty">'+
+  const cacheRounds=(d&&Array.isArray(d.orders))?d.orders:[];
+  const seen=new Set(cacheRounds.map(o=>String(o.id)));
+  /* Own paid round (pill grace) is excluded from unpaid RPC;
+     merge it back so tapping a Paid strip is never an empty sheet. */
+  const ownExtra=(activeOrderOrders||[]).filter(o=>!seen.has(String(o.id)));
+  const rounds=cacheRounds.concat(ownExtra);
+  const head='<button class="x" type="button" data-to-close aria-label="Close 关闭">✕</button>'+
+    '<div class="to-sheet-head"><div><h2>本桌订单 Table orders</h2>'+
+    '<div class="to-sheet-sub">T'+esc(tableNo)+' · '+esc(tableNo)+' 号桌 · '+
+    '自己的待接单可修改，同桌订单只读<br>Your pending rounds can be edited; tablemates are read-only</div></div>'+
+    (rounds.length?'<div class="to-sheet-unpaid">未付 Unpaid<strong>'+
+      money(d?d.unpaid_total:0)+'</strong></div>':'')+'</div>';
+  if(!rounds.length){
+    return head+'<div class="to-empty">'+
       (!tableOrdersLoaded
         ? '正在加载本桌订单… Loading table orders…'
-        : '本桌订单暂时无法显示 Table orders unavailable '+
-          '<button type="button" class="mini-btn" onclick="refreshTableOrders()">重试 Retry</button>')+
-      '</div></div>';
-    return;
+        : tableOrdersError
+          ? '本桌订单暂时无法显示 Table orders unavailable '+
+            '<button type="button" class="mini-btn" data-to-retry>重试 Retry</button>'
+          : '暂无本桌未付订单<br>No unpaid orders at this table')+
+      '</div><button class="ghost-btn" type="button" data-to-close>Menu 菜单</button>';
   }
   const ST={pending:'待接单 Pending',confirmed:'已确认 Confirmed',
     cooking:'制作中 Cooking',served:'制作中 Cooking',
@@ -5204,32 +5244,30 @@ function drawTableOrders(){
         hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(t);
     }catch(e){ return ''; }
   };
-  const pillIds=new Set((activeOrderOrders||[]).map(o=>String(o.id)));
-  el.innerHTML=head+
-    d.orders.map(o=>{
-      const time=hm(o.created_at);
-      /* deploy143: single round already on the pill (status+total+
-         elapsed) — repeating its head chip row is the clutter.
-         Multi-round / tablemate / merged rounds keep their head. */
-      const showHead=d.orders.length>1||!pillIds.has(String(o.id));
-      return '<div class="to-round">'+(showHead
-        ? '<div class="to-round-head">'+
-          '<span class="to-chip to-chip-table">T'+esc(o.table_no)+
-            ' · '+esc(o.table_no)+' 号桌</span>'+
-          '<span class="to-chip to-status to-status-'+esc(o.status||'')+'">'+
-            esc(ST[o.status]||STATUS[o.status]||o.status)+'</span>'+
-          (time?'<span class="to-time">'+time+'</span>':'')+
-          '<span class="to-round-total">'+money(o.total)+'</span></div>'
-        : '')+
-    /* deploy127: dishNameHTML (name_en/name, lang-keep) like every
-       other order view — raw esc(i.name) let the EN language
-       stripper eat the Chinese dish name, leaving only "[1]".
-       remark/note: backend returns both; drop the internal
-       manual-order marker so guests don't see "[Manual]". */
+  const ownIds=ownTableOrderIds();
+  return head+rounds.map(o=>{
+    const mine=ownIds.has(String(o.id));
+    const time=hm(o.created_at);
+    const paid=isPaid(o);
+    const actions=mine
+      ? '<div class="to-actions">'+
+        (o.status==='pending'&&!paid
+          ? '<button type="button" class="to-modify" data-to-modify="'+esc(o.id)+'">Modify 修改我的单</button>'+
+            '<button type="button" class="to-cancel" data-to-cancel="'+esc(o.id)+'">Cancel 取消</button>'
+          : '<button type="button" class="to-status-btn" data-to-status="'+esc(o.id)+'">Order status 订单状态</button>')+
+        '</div>'
+      : '';
+    return '<div class="to-round"><div class="to-round-head">'+
+      '<span class="to-chip to-chip-table">T'+esc(o.table_no)+
+        ' · '+esc(o.table_no)+' 号桌</span>'+
+      '<span class="to-chip to-status to-status-'+esc(o.status||'')+'">'+
+        esc(ST[o.status]||STATUS[o.status]||o.status)+'</span>'+
+      '<span class="to-owner '+(mine?'mine':'other')+'">'+
+        (mine?'我的单 Mine':'同桌 · 只读 Read-only')+'</span>'+
+      (paid?'<span class="to-owner mine">Paid 已付款</span>':'')+
+      (time?'<span class="to-time">'+time+'</span>':'')+
+      '<span class="to-round-total">'+money(o.total)+'</span></div>'+
     (o.items||[]).map(i=>{
-      /* deploy131: manual/internal remarks never shown to guests
-         (merchant test/internal notes e.g. "[手动单 Manual] d125-…").
-         Only the guest's own remark (少辣 etc.) is displayed. */
       const _rawNote=String(i.remark||i.note||'').trim();
       const note=(/^\[(?:手动单\s*)?Manual\]/i.test(_rawNote)||
         /^d\d+[-_]/i.test(_rawNote)||/\b(?:cleanup|consecutive|merge-(?:disable|release))\b/i.test(_rawNote))
@@ -5240,9 +5278,56 @@ function drawTableOrders(){
         '<span class="to-item-amt">'+itemAmountHTML(i)+'</span></div>'+
         (note?'<div class="to-remark lang-keep">'+esc(note)+'</div>':'')+
         toppingsHTML(i,o.items)+'</div>';
-    }).join('')+
-    '</div>';
-    }).join('')+'</div>';
+    }).join('')+actions+'</div>';
+  }).join('')+
+  '<button class="ghost-btn" type="button" data-to-close>Back to menu 返回菜单</button>';
+}
+function bindTableOrdersSheet(d){
+  d.querySelectorAll('[data-to-close]').forEach(b=>b.onclick=()=>closeDrawer());
+  const retry=d.querySelector('[data-to-retry]');
+  if(retry) retry.onclick=()=>refreshTableOrders();
+  d.querySelectorAll('[data-to-modify]').forEach(b=>b.onclick=()=>{
+    const id=b.dataset.toModify; closeDrawer(); renderModifyOrder(id);
+  });
+  d.querySelectorAll('[data-to-status]').forEach(b=>b.onclick=()=>{
+    const id=b.dataset.toStatus; closeDrawer(); renderOrderStatus(id);
+  });
+  d.querySelectorAll('[data-to-cancel]').forEach(b=>b.onclick=async()=>{
+    const id=b.dataset.toCancel;
+    const rounds=((tableOrdersCache&&tableOrdersCache.orders)||[])
+      .concat(activeOrderOrders||[]);
+    const o=rounds.find(x=>String(x.id)===String(id))||{id,table_no:tableNo,total:0};
+    if(!await confirmMerchantAction(o,'Cancel order?','确定取消？','Cancel','取消',true)) return;
+    b.disabled=true; b.textContent='…';
+    try{
+      const result=await DB.customerCancelOrder(id);
+      toast(result&&result.ok?'Cancelled 已取消':'Ask staff 请找店员');
+      if(result&&result.ok) forgetCustomerOrder(tableNo,id);
+    }catch(e){ toast(customerErrorText(e)); }
+    await Promise.all([refreshTableOrders(),refreshActiveOrderPill()]);
+  });
+}
+function drawTableOrders(){
+  /* deploy144: no card on menu top. Sync the one status strip;
+     redraw the sheet in place only while it is open. */
+  drawActiveOrderPill();
+  if(!tableOrdersSheetOpen) return;
+  const d=document.getElementById('drawer');
+  if(!d||!d.classList.contains('open')){ tableOrdersSheetOpen=false; return; }
+  const top=d.scrollTop;
+  d.innerHTML=tableOrdersSheetHTML();
+  bindTableOrdersSheet(d);
+  d.scrollTop=top;
+}
+async function openTableOrdersSheet(){
+  const mask=document.getElementById('drawer-mask');
+  const d=document.getElementById('drawer');
+  if(!mask||!d) return;
+  tableOrdersSheetOpen=true;
+  mask.classList.add('open'); d.classList.add('open');
+  d.innerHTML=tableOrdersSheetHTML();
+  bindTableOrdersSheet(d);
+  await refreshTableOrders();
 }
 async function refreshTableOrders(){
   if(!tableNo||orderingMode!=='dinein') return;
@@ -5292,7 +5377,6 @@ async function renderCustomer(){
     demoBanner() +
     '<div class="table-lock-slot" id="table-lock-slot"></div>' +
     '<div class="active-order-slot" id="active-order-slot"></div>' +
-    '<section id="table-orders"></section>' +
     '<main id="cust-main"><div class="skel" style="height:46px;margin-top:14px"></div>'+
     '<div class="skel" style="height:102px"></div><div class="skel" style="height:102px"></div>'+
     '<div class="skel" style="height:102px"></div></main>' +
@@ -5305,7 +5389,7 @@ async function renderCustomer(){
     window.addEventListener('resize',syncCustomerStickyOffsets);
   }
   syncCustomerStickyOffsets();
-  tableOrdersCache=null; tableOrdersLoaded=false; tableOrdersError=false;
+  tableOrdersCache=null; tableOrdersLoaded=false; tableOrdersError=false; tableOrdersSheetOpen=false;
   drawTableOrders(); refreshTableOrders();
   try{ [menuCache] = await Promise.all([DB.getMenu(),DB.getRemarkSettings(),DB.getTableCount(),DB.getDeviceCooldown().catch(()=>30),DB.getDeviceIdle().catch(()=>15),DB.getOrderCooldown().catch(()=>30),DB.getTakeawayExpire().catch(()=>0),DB.getBusinessCutoff().catch(()=>4),refreshTableSessionStatus(false)]); tableInvalid=tableFromQR && !isValidTableNo(tableNo); }
   catch(e){
@@ -5435,7 +5519,7 @@ function drawMenu(){
   main.innerHTML = html || '<div class="empty"><span class="big">7</span>No dishes 暂无菜品</div>';
   const catsEl=main.querySelector('.cats'); if(catsEl){catsEl.scrollLeft=oldScroll; const on=catsEl.querySelector('.cat.on'); if(on) catsEl.scrollLeft=Math.max(0,on.offsetLeft-catsEl.clientWidth/2+on.clientWidth/2);}
   main.querySelectorAll('button.cat[data-cat]').forEach(b=>b.onclick=()=>{curCat=b.dataset.cat;drawMenu();window.scrollTo(0,0);});
-  const moBtn=document.getElementById('my-orders-btn');if(moBtn)moBtn.onclick=()=>{const el=document.getElementById('my-orders-list');if(el)el.scrollIntoView({behavior:'smooth'});else{const t=document.getElementById('table-orders');if(t)t.scrollIntoView({behavior:'smooth'});toast('本机暂无订单记录；同桌订单见上方本桌订单 No orders on this phone; see Table orders above')}};const histBtn=document.getElementById('customer-history');
+  const moBtn=document.getElementById('my-orders-btn');if(moBtn)moBtn.onclick=()=>{const el=document.getElementById('my-orders-list');if(el)el.scrollIntoView({behavior:'smooth'});else openTableOrdersSheet()};const histBtn=document.getElementById('customer-history');
   if(histBtn) histBtn.onclick=openCustomerHistory;
   bindSteppers(main);
   main.querySelectorAll('[data-dish-photo]').forEach(b=>b.onclick=()=>{
@@ -5638,11 +5722,13 @@ function drawCartBar(){
   document.getElementById('open-cart').onclick = openDrawer;
 }
 function openDrawer(){
+  if(typeof tableOrdersSheetOpen!=='undefined') tableOrdersSheetOpen=false;
   document.getElementById('drawer-mask').classList.add('open');
   document.getElementById('drawer').classList.add('open');
   drawDrawer();
 }
 function closeDrawer(){
+  if(typeof tableOrdersSheetOpen!=='undefined') tableOrdersSheetOpen=false;
   document.getElementById('drawer-mask').classList.remove('open');
   document.getElementById('drawer').classList.remove('open');
 }
