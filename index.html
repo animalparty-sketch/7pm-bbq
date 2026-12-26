@@ -3418,6 +3418,13 @@ const DB = {
     if(!LIVE) return businessCutoffHour();
     try{
       const rpc=await readRpc('public_shop_settings',{});
+      /* deploy147: same payload carries business start time */
+      if(!rpc.missing && rpc.data && rpc.data.business_start_time!=null){
+        const sv=rpc.data.business_start_time;
+        const sn=parseInt(sv&&typeof sv==='object'?sv.minutes:sv);
+        if(Number.isInteger(sn) && sn>=0 && sn<1440)
+          LS.set('qr_business_start_minutes',sn);
+      }
       if(!rpc.missing && rpc.data && rpc.data.business_day_cutoff_hour!=null){
         const v=rpc.data.business_day_cutoff_hour;
         const n=parseInt(v&&typeof v==='object'?v.hour:v);
@@ -3436,6 +3443,31 @@ const DB = {
     if(rpc.missing) throw rpcMissingError('merchant_save_business_cutoff');
     LS.set('qr_business_cutoff_hour',n);
     logOperation('business_cutoff',{hour:n});
+    return n;
+  },
+  async getBusinessStart(){
+    if(!LIVE) return businessStartMinutes();
+    try{
+      const rpc=await readRpc('public_shop_settings',{});
+      if(!rpc.missing && rpc.data && rpc.data.business_start_time!=null){
+        const v=rpc.data.business_start_time;
+        const n=parseInt(v&&typeof v==='object'?v.minutes:v);
+        if(Number.isInteger(n) && n>=0 && n<1440){
+          LS.set('qr_business_start_minutes',n); return n; }
+      }
+    }catch(e){}
+    return businessStartMinutes();
+  },
+  async saveBusinessStart(n){
+    n=parseInt(n);
+    if(!Number.isInteger(n) || n<0 || n>=1440)
+      throw new Error('营业开始时间无效 Invalid business start time');
+    if(!LIVE){ LS.set('qr_business_start_minutes',n);
+      logOperation('business_start',{minutes:n}); return n; }
+    const rpc=await merchantRpc('merchant_save_business_start',{p_minutes:n});
+    if(rpc.missing) throw rpcMissingError('merchant_save_business_start');
+    LS.set('qr_business_start_minutes',n);
+    logOperation('business_start',{minutes:n});
     return n;
   },
   async listTableSessions(){
@@ -4351,7 +4383,9 @@ const DB = {
       menu_items:menu,orders:orders,order_items:orderItems,
       daily_closings:closings,
       settings:{shopName:CFG.shopName,currency:CFG.currency||'RM',
-        receipt:receiptSettings(),remark:await DB.getRemarkSettings(),table_count:await DB.getTableCount()}};
+        receipt:receiptSettings(),remark:await DB.getRemarkSettings(),table_count:await DB.getTableCount(),
+        business_cutoff_hour:businessCutoffHour(),
+        business_start_minutes:businessStartMinutes()}};
   },
   async restoreBackup(data){
     if(!data || data.app!=='7pm-bbq' || !Array.isArray(data.menu_items) ||
@@ -7092,6 +7126,7 @@ function syncBusinessCutoff(force){
   __cutoffSyncPromise=(async()=>{
   try{
     const before=businessCutoffHour();
+    const beforeStart=businessStartMinutes();
     const n=await DB.getBusinessCutoff();
     __cutoffSyncAt=Date.now();
     if(n!==before){
@@ -7099,6 +7134,14 @@ function syncBusinessCutoff(force){
       const sel=document.getElementById('s-business-cutoff');
       const dirty=sel && sel.dataset.dirty==='1';
       if(!dirty && typeof drawAdmin==='function' &&
+         document.getElementById('admin-main') &&
+         ['settings','closing'].includes(adminTab)) drawAdmin();
+    }else if(businessStartMinutes()!==beforeStart){
+      /* deploy147: start changed on another device; stats only,
+         orders already cover the whole cutoff window */
+      const dirtyStart=document.querySelector(
+        '[data-biz-start-input][data-dirty="1"]');
+      if(!dirtyStart && typeof drawAdmin==='function' &&
          document.getElementById('admin-main') &&
          ['settings','closing'].includes(adminTab)) drawAdmin();
     }
@@ -7123,6 +7166,71 @@ function businessRangeLabel(dateStr){
   const r=businessDayRange(dateStr), cut=String(businessCutoffHour()).padStart(2,'0')+':00';
   return mytDateStr(new Date(r.start))+' '+cut+' \u2192 '+
     mytDateStr(new Date(r.end))+' '+cut;
+}
+/* deploy147: business START time (default 17:00, shop opens 17:00).
+   Orders inside the cutoff window but before start are pre-open
+   (morning tests): excluded from every revenue/stat/recon number,
+   still listed separately in Closing. Cutoff stays 04:00; setting
+   start = cutoff (04:00) counts everything. After-midnight orders
+   before cutoff belong to the previous business day and are after
+   that day's start, so they always count. */
+function businessStartMinutes(){
+  const n=parseInt(LS.get('qr_business_start_minutes',1020));
+  return Number.isInteger(n) && n>=0 && n<1440 ? n : 1020;
+}
+function businessStartLabel(min){
+  const n=min==null?businessStartMinutes():min;
+  return String(Math.floor(n/60)).padStart(2,'0')+':'+
+    String(n%60).padStart(2,'0');
+}
+function effectiveBusinessStartMinutes(){
+  return Math.max(businessStartMinutes(),businessCutoffHour()*60);
+}
+function isPreOpenOrder(o){
+  if(!o || !o.created_at) return false;
+  const t=parseDbTime(o.created_at).getTime();
+  if(isNaN(t)) return false;
+  const biz=businessDateStr(parseDbTime(o.created_at));
+  const start=mytDayRange(biz).start+
+    effectiveBusinessStartMinutes()*60000;
+  return t<start;
+}
+function countedClosingOrders(orders){
+  return (orders||[]).filter(o=>!isPreOpenOrder(o));
+}
+function bindBusinessStartControls(){
+  document.querySelectorAll('[data-biz-start-input]').forEach(inp=>{
+    inp.onchange=()=>{ inp.dataset.dirty='1'; };
+  });
+  document.querySelectorAll('[data-biz-start-save]').forEach(btn=>{
+    btn.onclick=async()=>{
+      const inp=document.getElementById(btn.dataset.target);
+      const m=String(inp&&inp.value||'').match(/^(\d{1,2}):(\d{2})$/);
+      if(!m){ toast('请选营业开始时间 Pick a business start time'); return; }
+      const n=parseInt(m[1])*60+parseInt(m[2]);
+      const cut=businessCutoffHour()*60;
+      if(n<cut){ toast('营业开始不能早于切点 '+businessStartLabel(cut)+
+        '；想全部计入就设 '+businessStartLabel(cut)+
+        ' Start cannot be before cutoff'); return; }
+      btn.disabled=true;
+      try{
+        const saved=await DB.saveBusinessStart(n);
+        if(LIVE){
+          const verified=await DB.getBusinessStart();
+          if(verified!==saved) throw new Error(
+            '保存后服务器仍为 '+businessStartLabel(verified)+'，请重试');
+        }
+        toast('Business start saved 营业开始已保存：'+
+          businessStartLabel(saved)+'（之前单不计营业额）');
+        drawAdmin();
+      }catch(e){
+        toast('Business start save failed 营业开始保存失败：'+e.message+
+          (LIVE?'（请确认已运行 deploy147 SQL）':''));
+      }finally{
+        if(document.body.contains(btn)) btn.disabled=false;
+      }
+    };
+  });
 }
 function orderRefund(o){
   return r2((o.return_items||[])
@@ -7158,7 +7266,9 @@ function closingStats(orders,dateStr){
      takeaway not yet out of the kitchen); due = revenue + unpaid
      non-cancelled; cancelled never counts; order.total is already
      net of returns, refunds are shown, never deducted twice. */
-  const list=orders||[];
+  const allOrders=orders||[];
+  const preOpen=allOrders.filter(o=>isPreOpenOrder(o));
+  const list=allOrders.filter(o=>!isPreOpenOrder(o));
   const done=list.filter(o=>o.status==='done'||o.status==='delivered');
   const cancelled=list.filter(o=>o.status==='cancelled');
   const nonCancelled=list.filter(o=>o.status!=='cancelled');
@@ -7170,6 +7280,7 @@ function closingStats(orders,dateStr){
     ['pending','confirmed','cooking','done'].includes(o.status));
   const active=list.filter(o=>
     ['pending','confirmed','cooking','served'].includes(o.status));
+  const openUnpaid=active.filter(o=>!isPaid(o));
   const sum=arr=>r2(arr.reduce((s,o)=>s+Number(o.total||0),0));
   const revenue=sum(paidList), revenueAll=sum(nonCancelled);
   const dishMap={};
@@ -7236,6 +7347,14 @@ function closingStats(orders,dateStr){
   }).filter(x=>x.devices>1).sort((a,b)=>b.maxGapMin-a.maxGapMin);
   const maxDeviceGapMin=deviceGaps.length?deviceGaps[0].maxGapMin:0;
   return {date:dateStr,byType,totalOrders:list.length,
+    rawTotalOrders:allOrders.length,
+    preOpenOrders:preOpen.length,
+    preOpenAmount:sum(preOpen.filter(o=>o.status!=='cancelled')),
+    preOpenCancelled:preOpen.filter(o=>o.status==='cancelled').length,
+    businessStartMinutes:effectiveBusinessStartMinutes(),
+    businessStartLabel:businessStartLabel(effectiveBusinessStartMinutes()),
+    openUnpaidOrders:openUnpaid.length,
+    openUnpaidAmount:sum(openUnpaid),
     nonCancelledOrders:nonCancelled.length,completed:done.length,
     deviceGaps,maxDeviceGapMin,
     cancelled:cancelled.length,cancelledAmount:sum(cancelled),
@@ -7258,7 +7377,8 @@ function closingCSV(orders){
   const head=['Order No. 单号','Order ID','DateTime (MYT) 时间','Table 桌号',
     'Type 类型','Pickup No. 取餐号','Customer 顾客','Phone 电话','Pickup 取餐时间',
     'Status 状态','Paid 已付款','Total (RM) 合计','Device 设备',
-    'Modified 修改时间','Items 明细','Remarks 备注','Gross 毛额','Refund 退款','Net 净额','Refund reason 退款原因'];
+    'Modified 修改时间','Items 明细','Remarks 备注','Gross 毛额','Refund 退款','Net 净额','Refund reason 退款原因',
+    'Counted in revenue 计入营业额','Counted Net 计入净额'];
   const rows=(orders||[]).slice()
     .sort((a,b)=>new Date(a.created_at)-new Date(b.created_at)).map(o=>[
       shortOrderNo(o),o.id,fmtMYT(o.created_at),
@@ -7279,7 +7399,13 @@ function closingCSV(orders){
       ((o.status==='cancelled'?0:Number(o.total||0))+orderRefund(o)).toFixed(2),
       orderRefund(o).toFixed(2),
       (o.status==='cancelled'?0:Number(o.total||0)).toFixed(2),
-      (o.return_items||[]).map(r=>r.reason).filter(Boolean).join('; ')
+      (o.return_items||[]).map(r=>r.reason).filter(Boolean).join('; '),
+      /* deploy147: pre-open rows stay for audit, flagged, and
+         SUM(Counted Net) = due; SUM(Net) would add morning tests */
+      o.status==='cancelled'?'No 已取消':
+        (isPreOpenOrder(o)?'No 开业前测试':'Yes 计入'),
+      (o.status==='cancelled'||isPreOpenOrder(o)?0:
+        Number(o.total||0)).toFixed(2)
     ].map(cell).join(','));
   return '\ufeff'+[head.map(cell).join(',')].concat(rows).join('\r\n');
 }
@@ -7296,6 +7422,9 @@ function closingReceiptHTML(st){
     row('Orders','订单',st.totalOrders+' (done '+st.completed+
       ' / cancelled '+st.cancelled+' / open '+st.active+')') +
     row('Avg order','平均单价',money(st.avgOrder)) +
+    (st.preOpenOrders?row('Pre-open excluded','开业前测试不计入',
+      st.preOpenOrders+' · '+money(st.preOpenAmount)+
+      ' (before '+esc(st.businessStartLabel||'17:00')+')'):'') +
     (st.byType?row('Dine-in','堂食',money(st.byType.dinein.revenue)+
       ' ('+st.byType.dinein.orders+')')+
     row('Takeaway','外带',money(st.byType.takeaway.revenue)+
@@ -9732,7 +9861,8 @@ async function loadDashboard(force){
   if(adminTab==='closing' && closingUnlocked()) drawAdmin();
 }
 function dashboardStats(orders,menu){
-  const st=closingStats(orders||[],closingDate);
+  orders=countedClosingOrders(orders);
+  const st=closingStats(orders,closingDate);
   const done=(orders||[]).filter(o=>
     o.status==='done'||o.status==='delivered');
   /* deploy146: tables used = tables with paid dine-in (same basis as
@@ -9775,7 +9905,8 @@ function dashboardStats(orders,menu){
   const peak=st.byHour.reduce((a,b)=>b.revenue>a.revenue?b:a,st.byHour[0]);
   const monthMap={};
   (dashMonthly||orders||[])
-    .filter(o=>o.status!=='cancelled'&&isPaid(o)).forEach(o=>{
+    .filter(o=>o.status!=='cancelled'&&isPaid(o)&&!isPreOpenOrder(o))
+    .forEach(o=>{
     const m=businessDateStr(o.created_at).slice(0,7);
     if(!monthMap[m]) monthMap[m]={month:m,orders:0,revenue:0};
     monthMap[m].orders++;
@@ -9840,7 +9971,7 @@ function reconSnapshotForClosing(dateStr,st){
 }
 function reconPanelHTML(st,orders){
   const d=reconData(), diff=reconDiff(st,d);
-  const list=orders||[];
+  const list=countedClosingOrders(orders);
   const unpaid=list.filter(o=>
     (o.status==='done'||o.status==='delivered')&&!isPaid(o));
   const active=list.filter(o=>
@@ -9919,7 +10050,8 @@ function reconPanelHTML(st,orders){
     reconDiffText(diff)+'</div>'+'<button type="button" class="big-btn no-print" id="recon-print" style="margin-top:12px">Print recon result 打印对账结果</button></div>';
 }
 function reconReceiptHTML(st,orders){
-  const d=reconData(), diff=reconDiff(st,d), list=orders||[];
+  const d=reconData(), diff=reconDiff(st,d),
+    list=countedClosingOrders(orders);
   const unpaid=list.filter(o=>
     (o.status==='done'||o.status==='delivered')&&!isPaid(o));
   const active=list.filter(o=>
@@ -10038,7 +10170,7 @@ function dashboardHTML(){
         st.paidOrders+' 单</span></span><b>'+money(st.paidAmount)+'</b></div>' +
       '<div class="rank-row"><span>Done unpaid 完成未付:&nbsp;<span style="color:var(--mut)">'+
         st.doneUnpaidOrders+' 单</span></span><b>'+money(st.doneUnpaidAmount)+'</b></div>' +
-      '<div class="rank-row"><span>Open unpaid 进行中未付:&nbsp;<span style="color:var(--mut)">'+(orders||[]).filter(o=>['pending','confirmed','cooking','served'].includes(o.status)&&!isPaid(o)).length+' 单</span></span><b>'+money((orders||[]).filter(o=>['pending','confirmed','cooking','served'].includes(o.status)&&!isPaid(o)).reduce((n,o)=>n+Number(o.total||0),0))+'</b></div>' +
+      '<div class="rank-row"><span>Open unpaid 进行中未付:&nbsp;<span style="color:var(--mut)">'+st.openUnpaidOrders+' 单</span></span><b>'+money(st.openUnpaidAmount)+'</b></div>' +
       '<div class="dash-note" style="margin-top:9px">'+
       'Counter payment is marked manually on each order card. 柜台付款在订单卡上手动标记。</div></div>',
     reviews:(()=>{ const rv=dashReviews||{avg:0,count:0,reviews:[]};
@@ -10101,14 +10233,77 @@ function dashboardHTML(){
       'tap Customize 显示设置 to show some 点显示设置打开。</div>';
   return html;
 }
+/* deploy147: every order in the selected business day, toggle to
+   show; pre-open tests listed separately via filter, never hidden
+   from audit, just out of the money numbers above. */
+function closingAllOrdersHTML(){
+  const all=(closingOrders||[]).slice().sort((a,b)=>
+    parseDbTime(a.created_at)-parseDbTime(b.created_at));
+  const pre=all.filter(o=>isPreOpenOrder(o));
+  const counted=all.filter(o=>!isPreOpenOrder(o));
+  const cancelled=all.filter(o=>o.status==='cancelled');
+  const open=!!window.__closingAllOrdersOpen;
+  const filter=window.__closingOrdersFilter||'all';
+  const shown=filter==='preopen'?pre:filter==='counted'?counted:
+    filter==='cancelled'?cancelled:all;
+  const where=o=>isTakeawayOrder(o)
+    ?'Takeaway 外带 '+(esc(takeawayNo(o))||'—')
+    :(o.table_no?'Table '+esc(o.table_no)+'号桌':'No table 无桌号');
+  const items=o=>(o.items||[]).map(it=>
+    esc((it.name_en||dishEn(it)||it.name||'')+' '+(it.name||''))+
+    ' ×'+esc(it.qty)).join(', ');
+  let html='<div class="card" id="closing-all-orders" style="margin-top:14px">'+
+    '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;'+
+    'justify-content:space-between"><div><h3 style="margin:0">'+
+    'All orders 本营业日全部订单 '+all.length+'单</h3>'+
+    '<div style="color:var(--mut);font-size:13px;margin-top:4px">'+
+    'Counted 计入 '+counted.length+'单 · Pre-open 开业前测试 '+
+    pre.length+'单（'+businessStartLabel(effectiveBusinessStartMinutes())+
+    ' 前，不计营业额）· Cancelled 已取消 '+cancelled.length+'单</div></div>'+
+    '<button type="button" class="mini-btn" id="closing-all-orders-toggle">'+
+    (open?'Hide orders 隐藏订单':'Show all orders 显示全部订单')+
+    '</button></div>';
+  if(open){
+    html+='<div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0">'+
+      [['all','All 全部 '+all.length],
+       ['counted','Counted 计入营业 '+counted.length],
+       ['preopen','Pre-open 开业前测试 '+pre.length],
+       ['cancelled','Cancelled 已取消 '+cancelled.length]]
+      .map(x=>'<button type="button" class="mini-btn'+
+        (filter===x[0]?' primary':'')+
+        '" data-closing-orders-filter="'+x[0]+'">'+x[1]+'</button>')
+      .join('')+'</div>';
+    html+=shown.length?shown.map(o=>{
+      const isPre=isPreOpenOrder(o);
+      return '<div style="border-top:1px solid var(--line,#e5ddd0);'+
+        'padding:9px 0;'+(isPre?'opacity:.75':'')+'">'+
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;'+
+        'justify-content:space-between"><b>'+where(o)+'</b>'+
+        '<b>'+money(o.total)+'</b></div>'+
+        '<div style="color:var(--mut);font-size:13px">'+
+        esc(fmtDateTime(o.created_at))+' · '+
+        esc(STATUS[o.status]||o.status)+' · '+
+        (isPaid(o)?'Paid 已付':'Unpaid 未付')+
+        (isPre?' · <span style="color:#B45309;font-weight:900">'+
+          '开业前测试 · 不计入 Pre-open excluded</span>':'')+
+        (o.status==='cancelled'?' · <span style="font-weight:900">'+
+          '已取消 Cancelled</span>':'')+'</div>'+
+        (items(o)?'<div style="font-size:13.5px;margin-top:3px">'+
+          items(o)+'</div>':'')+'</div>';
+    }).join('')
+      :'<div class="dash-empty">No orders in this filter 此筛选暂无订单</div>';
+  }
+  return html+'</div>';
+}
 function adminClosingHTML(){
   if(!closingDate) closingDate=businessDateStr();
   if(!closingOrders && !closingLoading) setTimeout(()=>loadClosing(false),0);
   let html='<div class="closing-head"><div>' +
-    '<h3 style="margin:0 0 4px">Closing 结账统计</h3>' + (()=>{const st=closingStats(closingOrders||[],closingDate);const due=st.revenueAll,got=st.revenue,diff=r2(got-due);const col=diff===0?'#2FA84F':(diff<0?'#E5484D':'#C9A227');const label=diff===0?'平账 Balanced':(diff<0?'少收 Short':'多收 Over');return '<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:end;margin:8px 0"><span>应收 Due <b style="font-size:24px;color:#C9A227">'+money(due)+'</b></span><span>实收 Received <b style="font-size:24px;color:#C9A227">'+money(got)+'</b></span><span style="font-size:32px;font-weight:900;color:'+col+'">'+label+' '+money(Math.abs(diff))+'</span></div>'+((st.unpaidOrders||st.takeawayUndelivered)?'<div style="background:#3A1D1F;color:#ffd9db;border-radius:10px;padding:8px 12px;font-weight:900;margin:6px 0">⚠ 未付 '+st.unpaidOrders+' 单 · 外带未交付 '+st.takeawayUndelivered+' 单（不计入实收）</div>':'<div style="color:#2FA84F;font-weight:900">✓ 无未付/未交付</div>')+'<div style="color:'+(st.refundAmount?'#7C5CD6':'#888')+';font-weight:900">退款 Refunds -'+money(st.refundAmount)+'（已从实收扣除）</div>'})() +
+    '<h3 style="margin:0 0 4px">Closing 结账统计</h3>' + (()=>{const st=closingStats(closingOrders||[],closingDate);const due=st.revenueAll,got=st.revenue,diff=r2(got-due);const col=diff===0?'#2FA84F':(diff<0?'#E5484D':'#C9A227');const label=diff===0?'平账 Balanced':(diff<0?'少收 Short':'多收 Over');return '<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:end;margin:8px 0"><span>应收 Due <b style="font-size:24px;color:#C9A227">'+money(due)+'</b></span><span>实收 Received <b style="font-size:24px;color:#C9A227">'+money(got)+'</b></span><span style="font-size:32px;font-weight:900;color:'+col+'">'+label+' '+money(Math.abs(diff))+'</span></div>'+((st.unpaidOrders||st.takeawayUndelivered)?'<div style="background:#3A1D1F;color:#ffd9db;border-radius:10px;padding:8px 12px;font-weight:900;margin:6px 0">⚠ 未付 '+st.unpaidOrders+' 单 · 外带未交付 '+st.takeawayUndelivered+' 单（不计入实收）</div>':'<div style="color:#2FA84F;font-weight:900">✓ 无未付/未交付</div>')+'<div style="color:'+(st.refundAmount?'#7C5CD6':'#888')+';font-weight:900">退款 Refunds -'+money(st.refundAmount)+'（已从实收扣除）</div>'+(st.preOpenOrders?'<div style="color:#B45309;font-weight:900">开业前测试 Pre-open '+st.preOpenOrders+' 单 · '+money(st.preOpenAmount)+'（'+st.businessStartLabel+' 前，不计入营业额，见下方全部订单）</div>':'')})() +
     '<div style="color:var(--mut);font-size:13px">Business day (MYT) 营业日 · '+
       esc(closingDate)+' · '+esc(businessRangeLabel(closingDate))+
       ' · Cutoff 切点 '+String(businessCutoffHour()).padStart(2,'0')+':00'+
+      ' · Start 营业开始 '+businessStartLabel(effectiveBusinessStartMinutes())+
       (closingSnapshot?' &nbsp;<span class="closed-badge">Closed 已结账</span>':'')+
     '</div></div>' +
     '<div class="closing-actions no-print">' +
@@ -10122,6 +10317,10 @@ function adminClosingHTML(){
     '<button class="mini-btn" id="closing-csv-range">Export CSV range 导出CSV区间</button>' +
     '<button class="mini-btn" id="closing-csv-all">Export CSV all 导出CSV全部</button>' +
     '<button class="mini-btn" id="closing-print">Print closing 打印结账单</button>' +
+    '<span class="field"><label>Business start 营业开始（之前不计营业额）</label>' +
+    '<input type="time" id="closing-business-start" data-biz-start-input value="'+
+      businessStartLabel()+'"></span>' +
+    '<button class="mini-btn" data-biz-start-save data-target="closing-business-start">Save start 保存营业开始</button>' +
     backupButtonsHTML()+
     '<button class="mini-btn primary" id="closing-close">'+
       (closingSnapshot?'Re-close 重新结账':'Close day 今日结账')+'</button>' +
@@ -10135,6 +10334,7 @@ function adminClosingHTML(){
   loadDashWidgets();
   loadDashboard(false);
   html += dashboardHTML();
+  html += closingAllOrdersHTML();
   return html;
 }
 function categoryTilesHTML(){
@@ -10509,6 +10709,12 @@ function adminSettingsHTML(){
     '</select></div>' +
     '<p style="color:var(--mut);font-size:13px;line-height:1.6">Closing and business-date grouping use this cutoff (default 04:00): orders after midnight before the cutoff count to the previous business day. Closing 与营业日归属按此切点（默认凌晨4点）：零点后切点前的单算前一营业日。</p>' +
     '<button class="big-btn" id="s-business-cutoff-save">Save cutoff 保存切点</button>' +
+    '<div class="field"><label>Business start time 营业开始时间 · 当前 '+
+      businessStartLabel()+'</label>' +
+    '<input type="time" id="s-business-start" data-biz-start-input value="'+
+      businessStartLabel()+'"></div>' +
+    '<p style="color:var(--mut);font-size:13px;line-height:1.6">Orders before this time in the business day (morning tests) are excluded from revenue and all Closing stats, but still listed separately under Closing → All orders. Default 17:00. Set it to the cutoff (04:00) to count everything. 营业日里这个时间之前的单（早上测试单）不计营业额和结账统计，但在结账页「全部订单」单独列出。默认17:00；设成切点04:00就是全部计入。切点不变，仍是凌晨4点。</p>' +
+    '<button class="big-btn" data-biz-start-save data-target="s-business-start">Save business start 保存营业开始</button>' +
     '<div class="field"><label>Order cooldown 下单冷却（同一手机两单最小间隔，服务器强制）</label>' +
     '<select id="s-order-cooldown">' +
     [0,10,30,60].map(n=>'<option value="'+n+'"'+
@@ -11292,6 +11498,19 @@ function bindAdminTab(){
       lockClosing(true); closingGateNeedsFocus=true; drawAdmin();
       toast('Closing locked 结账已锁定');
     };
+    bindBusinessStartControls();
+    const allOrdersToggle=document.getElementById(
+      'closing-all-orders-toggle');
+    if(allOrdersToggle) allOrdersToggle.onclick=()=>{
+      window.__closingAllOrdersOpen=!window.__closingAllOrdersOpen;
+      drawAdmin();
+    };
+    document.querySelectorAll('[data-closing-orders-filter]')
+      .forEach(b=>b.onclick=()=>{
+        window.__closingOrdersFilter=b.dataset.closingOrdersFilter;
+        window.__closingAllOrdersOpen=true;
+        drawAdmin();
+      });
     const dateInp=document.getElementById('closing-date');
     if(dateInp) dateInp.onchange=()=>{
       closingDate=dateInp.value||businessDateStr();
@@ -11406,8 +11625,8 @@ function bindAdminTab(){
     const closeBtn=document.getElementById('closing-close');
     if(closeBtn) closeBtn.onclick=async()=>{
       const st=closingStats(closingOrders||[],closingDate);
-      const activeAmt=r2((closingOrders||[])
-        .filter(o=>['pending','cooking','served'].includes(o.status))
+      const activeAmt=r2(countedClosingOrders(closingOrders)
+        .filter(o=>['pending','confirmed','cooking','served'].includes(o.status))
         .reduce((n,o)=>n+Number(o.total||0),0));
       const warn=(st.active?('\n⚠ Open 进行中 '+orderCountText(st.active)+' '+
           money(activeAmt).replace(/^RM/,'RM ')+' not finished 未完成 — tomorrow will not balance 明天对不上.'):'')+
@@ -11901,6 +12120,7 @@ function bindAdminTab(){
         toast('Auto-cancel saved 自动取消已保存：'+(m===0?'Off 不限制':m+' min 分钟')); drawAdmin(); }
       catch(e){ toast(e.message); }
     };
+    bindBusinessStartControls();
     const cutoffSel=document.getElementById('s-business-cutoff');
     if(cutoffSel) cutoffSel.onchange=()=>{ cutoffSel.dataset.dirty='1'; };
     const cutoffSave=document.getElementById('s-business-cutoff-save');
