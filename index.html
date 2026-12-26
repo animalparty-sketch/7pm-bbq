@@ -2985,6 +2985,54 @@ const DB = {
       return {ok:true,status:await DB.getTableSessionStatus(table)};
     return {ok:false,status:await DB.getTableSessionStatus(table)};
   },
+  async tableSessionOrders(table){
+    if(!LIVE) return null;
+    const {data,error}=await sb.rpc('table_session_orders',
+      {p_table_no:String(table||''),p_session_token:deviceToken()});
+    if(error) return null; return data;
+  },
+  async mergeTables(primary,secondary){
+    const r=await merchantRpc('merchant_merge_tables',
+      {p_primary_table:String(primary),p_secondary_table:String(secondary)});
+    if(r.missing) throw new Error('MERGE_NOT_READY');
+    return r.data;
+  },
+  async unmergeTable(secondary){
+    const r=await merchantRpc('merchant_unmerge_table',
+      {p_secondary_table:String(secondary)});
+    if(r.missing) throw new Error('MERGE_NOT_READY');
+    return r.data;
+  },
+  async merchantReopenJoin(table){
+    const r=await merchantRpc('merchant_reopen_table_join',
+      {p_table_no:String(table||'')});
+    if(r.missing) throw new Error('REOPEN_NOT_READY');
+    return r.data;
+  },
+  async getBusinessCutoff(){
+    if(!LIVE) return businessCutoffHour();
+    try{
+      const rpc=await readRpc('public_shop_settings',{});
+      if(!rpc.missing && rpc.data && rpc.data.business_day_cutoff_hour!=null){
+        const v=rpc.data.business_day_cutoff_hour;
+        const n=parseInt(v&&typeof v==='object'?v.hour:v);
+        if([0,2,3,4,5,6].includes(n)){
+          LS.set('qr_business_cutoff_hour',n); return n; }
+      }
+    }catch(e){}
+    return businessCutoffHour();
+  },
+  async saveBusinessCutoff(n){
+    n=parseInt(n);
+    if(![0,2,3,4,5,6].includes(n)) n=4;
+    if(!LIVE){ LS.set('qr_business_cutoff_hour',n);
+      logOperation('business_cutoff',{hour:n}); return n; }
+    const rpc=await merchantRpc('merchant_save_business_cutoff',{p_hour:n});
+    if(rpc.missing) throw rpcMissingError('merchant_save_business_cutoff');
+    LS.set('qr_business_cutoff_hour',n);
+    logOperation('business_cutoff',{hour:n});
+    return n;
+  },
   async listTableSessions(){
     if(!LIVE){
       return Object.keys(demoTableSessions()).map(table=>{
@@ -3492,7 +3540,7 @@ const DB = {
     return rpc.data;
   },
   async listOrdersForDate(dateStr){
-    const range = mytDayRange(dateStr);
+    const range = businessDayRange(dateStr);
     if(!LIVE){
       return LS.get('qr_orders',[]).filter(o=>{
         const t=new Date(o.created_at).getTime();
@@ -4687,6 +4735,34 @@ async function refreshActiveOrderPill(){ if(document.hidden)return;
     if(activeOrderOrders.length) startActiveOrderTimers();
   }
 }
+let tableOrdersCache=null,tableOrdersBusy=false,tableOrdersTimer=null;
+function drawTableOrders(){
+  const el=document.getElementById('table-orders'); if(!el) return;
+  const d=tableOrdersCache;
+  if(!d||!Array.isArray(d.orders)||!d.orders.length){el.innerHTML='';return;}
+  el.innerHTML='<div class="card"><h3 style="margin:0 0 8px">本桌订单 Table orders <small style="color:var(--mut)">只读 Read-only</small></h3>'+
+    d.orders.map(o=>
+    '<div class="to-round"><div><b>Table '+esc(o.table_no)+' · '+
+    esc(STATUS[o.status]||o.status)+' · '+money(o.total)+'</b></div>'+
+    (o.items||[]).map(i=>'<div class="order-line"><span>'+esc(i.name)+' x'+Number(i.qty||0)+
+      (i.note?' <span class="r lang-keep">('+esc(i.note)+')</span>':'')+
+      '</span><span>'+money(Number(i.price||0)*Number(i.qty||0))+'</span></div>').join('')+
+    '</div>').join('')+
+    '<div class="sum-row grand"><span>未付合计 Unpaid</span><span>'+
+    money(d.unpaid_total)+'</span></div></div>';
+}
+async function refreshTableOrders(){
+  if(tableOrdersBusy||!tableNo||orderingMode!=='dinein') return;
+  tableOrdersBusy=true;
+  try{ tableOrdersCache=await DB.tableSessionOrders(tableNo); }
+  catch(e){ tableOrdersCache=null; }
+  finally{ tableOrdersBusy=false; }
+  drawTableOrders();
+}
+function queueTableOrders(){
+  clearTimeout(tableOrdersTimer);
+  tableOrdersTimer=setTimeout(refreshTableOrders,400);
+}
 async function renderCustomer(){
   orderingMode='dinein';
   stopActiveOrderTimers(); activeOrderOrders=[];
@@ -4705,6 +4781,7 @@ async function renderCustomer(){
     demoBanner() +
     '<div class="table-lock-slot" id="table-lock-slot"></div>' +
     '<div class="active-order-slot" id="active-order-slot"></div>' +
+    '<section id="table-orders"></section>' +
     '<main id="cust-main"><div class="skel" style="height:46px;margin-top:14px"></div>'+
     '<div class="skel" style="height:102px"></div><div class="skel" style="height:102px"></div>'+
     '<div class="skel" style="height:102px"></div></main>' +
@@ -4717,7 +4794,7 @@ async function renderCustomer(){
     window.addEventListener('resize',syncCustomerStickyOffsets);
   }
   syncCustomerStickyOffsets();
-  try{ [menuCache] = await Promise.all([DB.getMenu(),DB.getRemarkSettings(),DB.getTableCount(),DB.getDeviceCooldown().catch(()=>30),DB.getDeviceIdle().catch(()=>15),DB.getOrderCooldown().catch(()=>30),DB.getTakeawayExpire().catch(()=>60),refreshTableSessionStatus(false)]); tableInvalid=tableFromQR && !isValidTableNo(tableNo); }
+  try{ [menuCache] = await Promise.all([DB.getMenu(),DB.getRemarkSettings(),DB.getTableCount(),DB.getDeviceCooldown().catch(()=>30),DB.getDeviceIdle().catch(()=>15),DB.getOrderCooldown().catch(()=>30),DB.getTakeawayExpire().catch(()=>60),DB.getBusinessCutoff().catch(()=>4),refreshTableSessionStatus(false)]); tableInvalid=tableFromQR && !isValidTableNo(tableNo); }
   catch(e){
     document.getElementById('cust-main').innerHTML =
       '<div class="empty">Load failed 加载失败<br>'+esc(customerErrorText(e))+
@@ -4737,7 +4814,8 @@ async function renderCustomer(){
   if(!window.__menuPg) window.__menuPg=DB.subscribe(onMenuRealtimeChange);
   if(!window.__menuRt) window.__menuRt=DB.subscribeBroadcast('menu',onMenuRealtimeChange);
   clearInterval(window.__menuPoll); window.__menuPoll=setInterval(()=>{if(document.hidden||!document.getElementById('cust-main'))return;onMenuRealtimeChange();},60000);
-  refreshActiveOrderPill();
+  refreshActiveOrderPill(); refreshTableOrders();
+  clearInterval(window.__tableOrdersPoll); window.__tableOrdersPoll=setInterval(()=>{if(!document.hidden)refreshTableOrders();},60000);
   tableLockPoll=setInterval(()=>{ if(document.hidden)return;
     if(!document.getElementById('table-lock-slot')){ clearInterval(tableLockPoll); return; }
     refreshTableSessionStatus(true);
@@ -5674,7 +5752,7 @@ async function renderOrderStatus(orderId){
   /* 实时 + 5 秒轮询兜底 */
   if(!window.__menuPg) window.__menuPg=DB.subscribe(onMenuRealtimeChange);
   if(!window.__menuRt) window.__menuRt=DB.subscribeBroadcast('menu',onMenuRealtimeChange);
-  DB.unsubscribe(window.__custRt);window.__custRt=DB.subscribeBroadcast('table:'+tableNo,()=>draw(),st=>setRtConnected(st==='SUBSCRIBED'));window.__custRtTable=String(tableNo);custPoll=setInterval(async()=>{if(document.hidden)return;try{const b=JSON.stringify(menuCache.map(m=>[m.id,m.available,m.stock]));menuCache=await DB.getMenu();if(JSON.stringify(menuCache.map(m=>[m.id,m.available,m.stock]))!==b){const r=Object.values(cart).filter(c=>{const m=menuCache.find(x=>String(x.id)===String(c.menu_item_id));return !m||!m.available}).map(c=>{const m=menuCache.find(x=>String(x.id)===String(c.menu_item_id));return m?(m.name||m.name_en||''):''}).filter(Boolean);pruneCart();drawMenu();if(r.length)toast('已下架并移除购物车：'+r.join('、'));}}catch(e){}draw()},60000);
+  DB.unsubscribe(window.__custRt);window.__custRt=DB.subscribeBroadcast('table:'+tableNo,()=>{draw();queueTableOrders();},st=>setRtConnected(st==='SUBSCRIBED'));window.__custRtTable=String(tableNo);custPoll=setInterval(async()=>{if(document.hidden)return;try{const b=JSON.stringify(menuCache.map(m=>[m.id,m.available,m.stock]));menuCache=await DB.getMenu();if(JSON.stringify(menuCache.map(m=>[m.id,m.available,m.stock]))!==b){const r=Object.values(cart).filter(c=>{const m=menuCache.find(x=>String(x.id)===String(c.menu_item_id));return !m||!m.available}).map(c=>{const m=menuCache.find(x=>String(x.id)===String(c.menu_item_id));return m?(m.name||m.name_en||''):''}).filter(Boolean);pruneCart();drawMenu();if(r.length)toast('已下架并移除购物车：'+r.join('、'));}}catch(e){}draw()},60000);
 }
 
 async function renderModifyOrder(orderId){
@@ -5762,7 +5840,19 @@ async function renderModifyOrder(orderId){
       }
       return h;
     };
-    menu.forEach(m=>{ html+=rowHTML('m:'+m.id,edit['m:'+m.id],m); });
+    const modCats=[...new Set(menu.map(m=>String(m.category||'').trim()).filter(Boolean))];
+    html+='<div class="modify-filter"><input id="modify-search" type="search" '+
+      'placeholder="Search 搜索菜名" style="width:100%;padding:11px 13px;'+
+      'border:1px solid var(--line);border-radius:10px;margin-bottom:8px">'+
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">'+
+      ['全部'].concat(modCats).map(c=>'<button type="button" class="cat'+
+        (c==='全部'?' on':'')+'" data-mod-cat="'+esc(c)+'">'+esc(c)+'</button>').join('')+
+      '</div></div><div id="modify-rows">';
+    menu.forEach(m=>{ html+=rowHTML('m:'+m.id,edit['m:'+m.id],m)
+      .replace('data-edit-row=','data-mod-cat-row="'+esc(String(m.category||'').trim())+
+        '" data-mod-search="'+esc(((m.name||'')+' '+(dishEn(m)||'')+' '+(m.category||'')).toLowerCase())+
+        '" data-edit-row='); });
+    html+='</div>';
     Object.keys(edit).filter(k=>k.startsWith('x:')).forEach(key=>{
       html+=rowHTML(key,edit[key],null);
     });
@@ -5773,6 +5863,30 @@ async function renderModifyOrder(orderId){
       '<button class="big-btn" id="save-modify">Save 保存 · '+money(total())+'</button>'+
       '<button class="ghost-btn" id="cancel-modify">Back 返回</button>';
     main.innerHTML=html;
+    { let modCat='全部';
+      const applyModFilter=()=>{
+        const q=(document.getElementById('modify-search')||{}).value||'';
+        const needle=q.trim().toLowerCase();
+        main.querySelectorAll('[data-mod-cat-row]').forEach(row=>{
+          const key=row.dataset.editRow, it=edit[key];
+          const show=(it&&it.qty>0)||
+            ((modCat==='全部'||row.dataset.modCatRow===modCat)&&
+             (!needle||(row.dataset.modSearch||'').includes(needle)));
+          row.style.display=show?'':'none';
+          const sib=row.nextElementSibling;
+          if(sib&&sib.classList.contains('alloc-summary'))
+            sib.style.display=show?'':'none';
+        });
+      };
+      const ms=document.getElementById('modify-search');
+      if(ms) ms.oninput=applyModFilter;
+      main.querySelectorAll('[data-mod-cat]').forEach(b=>b.onclick=()=>{
+        modCat=b.dataset.modCat;
+        main.querySelectorAll('[data-mod-cat]').forEach(x=>
+          x.classList.toggle('on',x===b));
+        applyModFilter();
+      });
+    }
     const setQty=(key,qty)=>{
       const it=edit[key]; if(!it) return;
       const dish=menu.find(m=>String(m.id)===String(it.menu_item_id));
@@ -6303,6 +6417,18 @@ function mytDayRange(dateStr){
   const start = base - 8*3600*1000; /* MYT midnight = 16:00 UTC previous day */
   return {start, end:start+24*3600*1000};
 }
+function businessCutoffHour(){
+  const n=parseInt(LS.get('qr_business_cutoff_hour',4));
+  return [0,2,3,4,5,6].includes(n) ? n : 4;
+}
+function businessDateStr(d){
+  const t=(d?new Date(d):new Date()).getTime()-businessCutoffHour()*3600*1000;
+  return mytDateStr(new Date(t));
+}
+function businessDayRange(dateStr){
+  const r=mytDayRange(dateStr), off=businessCutoffHour()*3600*1000;
+  return {start:r.start+off,end:r.end+off};
+}
 function mytHour(iso){
   const h=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kuala_Lumpur',
     hour:'2-digit',hourCycle:'h23'}).format(new Date(iso));
@@ -6328,6 +6454,7 @@ const r2 = n => Math.round(Number(n||0)*100)/100;
 function closingStats(orders,dateStr){
   const list=orders||[];
   const done=list.filter(o=>o.status==='done'||o.status==='delivered');
+  const soldPaid=done.filter(o=>isPaid(o));
   const twPaid=list.filter(o=>isTakeawayOrder(o)&&isPaid(o)&&o.status!=='cancelled');
   const twUnpaid=list.filter(o=>isTakeawayOrder(o)&&!isPaid(o)&&o.status!=='cancelled');
   const twUndelivered=list.filter(o=>isTakeawayOrder(o)&&
@@ -6340,7 +6467,7 @@ function closingStats(orders,dateStr){
     revenueAll=sum(nonCancelled);
   const dishMap={};
   let itemsSold=0;
-  done.forEach(o=>(o.items||[]).forEach(it=>{
+  soldPaid.forEach(o=>(o.items||[]).forEach(it=>{
     const qty=Number(it.qty||0), amt=r2(Number(it.price||0)*qty);
     itemsSold+=qty;
     const norm=v=>String(v||'').trim().toLowerCase().replace(/\s+/g,' ');
@@ -6352,7 +6479,7 @@ function closingStats(orders,dateStr){
   const topDishes=Object.values(dishMap)
     .sort((a,b)=>b.qty-a.qty||b.revenue-a.revenue).slice(0,10);
   const byHour=Array.from({length:24},(_,h)=>({hour:h,orders:0,revenue:0}));
-  done.forEach(o=>{ const b=byHour[mytHour(o.created_at)];
+  soldPaid.forEach(o=>{ const b=byHour[mytHour(o.created_at)];
     b.orders++; b.revenue=r2(b.revenue+Number(o.total||0)); });
   const byType={
     dinein:{orders:0,revenue:0},takeaway:{orders:0,revenue:0}};
@@ -6361,7 +6488,7 @@ function closingStats(orders,dateStr){
   twPaid.forEach(o=>{
     byType.takeaway.orders++; byType.takeaway.revenue=r2(byType.takeaway.revenue+Number(o.total||0)); });
   const tableMap={};
-  done.forEach(o=>{ const t=isTakeawayOrder(o)?'外带 Takeaway':String(o.table_no||'');
+  soldPaid.forEach(o=>{ const t=isTakeawayOrder(o)?'外带 Takeaway':String(o.table_no||'');
     if(!tableMap[t]) tableMap[t]={table:t,orders:0,revenue:0};
     tableMap[t].orders++; tableMap[t].revenue=r2(tableMap[t].revenue+Number(o.total||0)); });
   const byTable=Object.values(tableMap).sort((a,b)=>b.revenue-a.revenue);
@@ -6396,12 +6523,12 @@ function closingStats(orders,dateStr){
       spanMin:firsts.length>1?Math.round((firsts[firsts.length-1]-firsts[0])/60000):0};
   }).filter(x=>x.devices>1).sort((a,b)=>b.maxGapMin-a.maxGapMin);
   const maxDeviceGapMin=deviceGaps.length?deviceGaps[0].maxGapMin:0;
-  return {date:dateStr,byType,totalOrders:list.length,completed:done.length,
+  return {date:dateStr,byType,totalOrders:nonCancelled.length,completed:done.length,
     deviceGaps,maxDeviceGapMin,
-    cancelled:cancelled.length,cancelledAmount:sum(cancelled),refundAmount:r2(list.reduce((a,o)=>a+(o.return_items||[]).reduce((x,r)=>x+Number(r.amount||0),0),0)),
+    cancelled:cancelled.length,cancelledAmount:sum(cancelled),refundAmount:r2(nonCancelled.reduce((a,o)=>a+(o.return_items||[]).reduce((x,r)=>x+Number(r.amount||0),0),0)),
     active:active.length,pending:list.filter(o=>o.status==='pending').length,
     cooking:list.filter(o=>['cooking','served'].includes(o.status)).length,
-    revenue,revenueAll,avgOrder:done.length?r2(revenue/done.length):0,
+    revenue,revenueAll,avgOrder:soldPaid.length?r2(revenue/soldPaid.length):0,
     itemsSold,topDishes,byHour,byTable,paidOrders,paidAmount,unpaidOrders,unpaidAmount,
     takeawayUnpaid:twUnpaid.length,takeawayUnpaidAmount:sum(twUnpaid),
     takeawayUndelivered:twUndelivered.length,
@@ -7524,15 +7651,18 @@ function annotateTableSessions(orders){
     if(!o) return;
     o._isAddOn=false; o._tableSessionId=''; o._tableSessionDate='';
     o._tableOrderCount=1; o._tableOpenCount=1;
-    o._tableTotal=Number(o.total||0);
+    o._tableTotal=Number(o.total||0); o._billGroupId=o.bill_group_id||'';
     o._tableUnpaidTotal=isPaid(o)?0:Number(o.total||0);
   });
   const byTableDay=new Map();
-  (orders||[]).filter(o=>o&&o.table_no&&o.status!=='cancelled').forEach(o=>{
+  (orders||[]).filter(o=>o&&o.table_no&&o.status!=='cancelled'&&!isTakeawayOrder(o)).forEach(o=>{
     const created=new Date(o.created_at);
     if(isNaN(created)) return;
-    const date=mytDateStr(created), key=String(o.table_no)+'|'+date;
-    if(!byTableDay.has(key)) byTableDay.set(key,{date,list:[]});
+    /* deploy112 #5: group by table+session sequence, never calendar
+       date — a sitting crossing midnight stays one card. A new
+       session starts only after prior rounds all done+paid. */
+    const key=String(o.table_no);
+    if(!byTableDay.has(key)) byTableDay.set(key,{date:businessDateStr(created),list:[]});
     byTableDay.get(key).list.push(o);
   });
   byTableDay.forEach((group,key)=>{
@@ -7550,7 +7680,7 @@ function annotateTableSessions(orders){
       if(!session){ session=[]; sessions.push(session); seq++; }
       o._tableSessionId=key+'#'+seq;
       o._tableSessionDate=group.date;
-      o._isAddOn=group.date===today && session.length>0;
+      o._isAddOn=session.length>0;
       o._roundNo=session.length+1;
       session.push(o);
     });
@@ -7591,6 +7721,16 @@ function takeawayStateLabel(o){
 function adminTableSession(table){
   return (adminTableSessions||[]).find(x=>String(x.table_no)===String(table)) || null;
 }
+function mergeErrorText(e){
+  const m=String((e&&e.message)||e||'');
+  if(m.includes('MERGE_SAME_TABLE')) return '同一桌不能拼 Same table';
+  if(m.includes('MERGE_PRIMARY_NOT_OPEN')) return '主桌未开台 Primary not open';
+  if(m.includes('MERGE_SECONDARY_EMPTY')) return '副桌无未付单 No unpaid orders';
+  if(m.includes('MERGE_SECONDARY_GROUPED')) return '副桌已在其他账单组,先拆分 Already grouped';
+  if(m.includes('MERGE_NOT_READY')) return '拼桌未就绪(后端未更新) Not ready';
+  if(m.includes('MERCHANT_AUTH')) return '请重新登录 Please re-login';
+  return '操作失败 Failed：'+m;
+}
 function tableSessionActionsHTML(table,total){
   const sess=adminTableSession(table);
   if(!sess) return '';
@@ -7599,6 +7739,10 @@ function tableSessionActionsHTML(table,total){
   return '<span class="table-session-info">Devices 已加入 '+
       Number(sess.device_count||1)+' 台 · Join window 加入窗口 '+
       (open?'Open 开放':'Closed 已关闭')+'</span>' +
+    '<button type="button" class="table-release-btn" data-reopen-join="'+esc(table)+
+      '">Reopen join 重新开放加入</button>' +
+    '<button type="button" class="table-release-btn" data-merge-table="'+esc(table)+
+      '">Merge 拼桌</button>' +
     '<button type="button" class="table-release-btn" data-release-table="'+esc(table)+
       '" data-release-total="'+Number(total||0)+'">Release new table 释放开新桌</button>';
 }
@@ -7717,6 +7861,14 @@ function tableCardHTML(rounds){
     '<div class="table-card-head"><div class="table-card-title">Table '+esc(first.table_no)+
     ' · '+esc(first.table_no)+' 号桌' +
     '<small>'+sorted.length+' rounds · Add-on 加菜合并</small></div>' +
+    (new Set(sorted.map(o=>String(o.table_no))).size>1
+      ? '<div class="table-card-totals">Merged 拼桌: '+
+        [...new Set(sorted.map(o=>String(o.table_no)))].map(t=>
+          'Table '+esc(t)+' 未付 '+money(sorted.filter(o=>String(o.table_no)===t&&!isPaid(o))
+            .reduce((a,o)=>a+Number(o.total||0),0))+
+          (t!==String(first.table_no)
+            ? ' <button type="button" class="table-release-btn" data-unmerge-table="'+esc(t)+'">Unmerge 拆分</button>' : '')
+        ).join(' · ')+'</div>' : '') +
     '<div class="table-card-totals">Table total 本桌合计 <b>'+money(total)+'</b><br>' +
     '<span class="unpaid">Unpaid 未付 <b>'+money(unpaid)+'</b></span></div></div>' +
     '<div class="table-rounds">' +
@@ -8017,15 +8169,23 @@ function drawMerchantModify(){
         '<div class="alloc-summary">'+portionGroups(it).map(g=>portionGroupHTML(g)).join('<br>')+'</div></div>':'')+
       '</div>';
   }).join('');
+  const merCats=[...new Set(adminMenu.filter(m=>m.available)
+    .map(m=>String(m.category||'').trim()).filter(Boolean))];
   const addOptions=adminMenu.filter(m=>m.available).map(m=>
-    '<option value="'+esc(m.id)+'">'+esc(dishEn(m)||m.name)+' '+esc(m.name)+
+    '<option value="'+esc(m.id)+'" data-cat="'+esc(String(m.category||'').trim())+
+    '" data-search="'+esc(((m.name||'')+' '+(dishEn(m)||'')+' '+(m.category||'')).toLowerCase())+
+    '">'+esc(dishEn(m)||m.name)+' '+esc(m.name)+
     ' · '+money(m.price)+'</option>').join('');
   mask.innerHTML='<div class="confirm-box merchant-edit-box">'+
     '<h3>Modify order 修改订单 · '+(merchantEdit.order_type==='takeaway'
       ? '🥡 Takeaway 外带 '+esc(merchantEdit.pickup_no||'')
       : 'Table '+esc(merchantEdit.table_no)+' '+esc(merchantEdit.table_no)+' 号桌')+'</h3>'+
     '<div id="merchant-edit-rows">'+rows+'</div>'+
-    orderRemarkHTML(enabledRemarkPresets().map(remarkValue).filter(v=>String(merchantEdit.remark||'').split(/[、；;]/).map(x=>x.trim()).includes(v)),merchantEdit.remark,'data-mer-order-chip','data-mer-order-remark')+'<div class="merchant-edit-add"><select id="mer-add-dish">'+addOptions+'</select>'+
+    orderRemarkHTML(enabledRemarkPresets().map(remarkValue).filter(v=>String(merchantEdit.remark||'').split(/[、；;]/).map(x=>x.trim()).includes(v)),merchantEdit.remark,'data-mer-order-chip','data-mer-order-remark')+'<div class="merchant-edit-add"><input id="mer-add-search" type="search" '+
+    'placeholder="Search 搜索" style="padding:10px;border:1px solid var(--line);border-radius:10px">'+
+    '<select id="mer-add-cat"><option value="">全部 All</option>'+
+    merCats.map(c=>'<option value="'+esc(c)+'">'+esc(c)+'</option>').join('')+'</select>'+
+    '<select id="mer-add-dish">'+addOptions+'</select>' +
     '<button type="button" class="ghost-btn" id="mer-add-btn">+ Add dish 加菜</button></div>'+
     '<div class="sum-row grand"><span>Total 合计</span><span id="mer-total">'+
     money(merchantEditTotal())+'</span></div>'+
@@ -8100,6 +8260,21 @@ function drawMerchantModify(){
   });
   mask.querySelectorAll('[data-mer-order-remark]').forEach(inp=>inp.oninput=()=>{
     merchantEdit.remark=inp.value.slice(0,200); updateRemarkCount(inp); });
+  { const applyMerFilter=()=>{
+      const q=(mask.querySelector('#mer-add-search').value||'').trim().toLowerCase();
+      const cat=mask.querySelector('#mer-add-cat').value;
+      let first=null;
+      mask.querySelectorAll('#mer-add-dish option').forEach(op=>{
+        const show=(!cat||op.dataset.cat===cat)&&
+          (!q||(op.dataset.search||'').includes(q));
+        op.hidden=!show; if(show&&!first) first=op;
+      });
+      const sel=mask.querySelector('#mer-add-dish');
+      if(first) sel.value=first.value;
+    };
+    mask.querySelector('#mer-add-search').oninput=applyMerFilter;
+    mask.querySelector('#mer-add-cat').onchange=applyMerFilter;
+  }
   mask.querySelector('#mer-add-btn').onclick=()=>{
     const dish=adminMenu.find(m=>
       String(m.id)===String(mask.querySelector('#mer-add-dish').value));
@@ -8243,7 +8418,17 @@ function adminOrdersHTML(mode){
     o.status==='done'&&!isPaid(o)).length;
   const units=[], unitBySession=new Map(), displayed=new Set();
   open.forEach(o=>{
-    if(o._tableSessionId && o._tableOrderCount>1){
+    if(o.bill_group_id){
+      const gkey='bg:'+o.bill_group_id;
+      if(!unitBySession.has(gkey)){
+        const rounds=adminOrders.filter(x=>x.bill_group_id===o.bill_group_id&&
+          x.status!=='cancelled'&&!isTakeawayOrder(x))
+          .sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
+        const unit={key:gkey,rounds,firstOpen:o};
+        unitBySession.set(gkey,unit); units.push(unit);
+        rounds.forEach(x=>displayed.add(String(x.id)));
+      }
+    }else if(o._tableSessionId && o._tableOrderCount>1){
       if(!unitBySession.has(o._tableSessionId)){
         const rounds=tableSessionOrders(o._tableSessionId);
         const unit={key:o._tableSessionId,rounds,firstOpen:o};
@@ -8287,7 +8472,7 @@ function adminOrdersHTML(mode){
   if(mode==='takeaway' && !twShown.length)
     html += '<div class="empty">No takeaway orders 暂无外带订单</div>';
   const closedToday = closingSnapshot &&
-    closingSnapshot.business_date===mytDateStr();
+    closingSnapshot.business_date===businessDateStr();
   if(finished.length && closedToday && !showFinishedAfterClose)
     html += '<h3 style="margin:22px 0 12px;color:var(--mut)">Finished 已结束（'+finished.length+
       '）· Closed today 今日已结账</h3>' +
@@ -8457,7 +8642,7 @@ function bindKitchen(){
 
 async function loadClosing(force){
   if(!closingUnlocked()) return;
-  if(!closingDate) closingDate=mytDateStr();
+  if(!closingDate) closingDate=businessDateStr();
   if(closingLoading) return;
   if(closingOrders && !force) return;
   closingLoading=true;
@@ -8918,7 +9103,7 @@ function dashboardHTML(){
   return html;
 }
 function adminClosingHTML(){
-  if(!closingDate) closingDate=mytDateStr();
+  if(!closingDate) closingDate=businessDateStr();
   if(!closingOrders && !closingLoading) setTimeout(()=>loadClosing(false),0);
   let html='<div class="closing-head"><div>' +
     '<h3 style="margin:0 0 4px">Closing 结账统计</h3>' + (()=>{const orders=closingOrders||[];const due=orders.filter(o=>o.status!=='cancelled').reduce((a,o)=>a+Number(o.total||0),0);const got=orders.filter(o=>o.status!=='cancelled'&&o.paid).reduce((a,o)=>a+Number(o.total||0),0);const diff=got-due;const refund=orders.reduce((a,o)=>a+(o.return_items||[]).filter(r=>r.paid||r.prev_paid||o.paid).reduce((x,r)=>x+Number(r.amount||0),0)+(o.refund_ledger||[]).reduce((x,r)=>x+Number(r.amount||0),0),0);const unpaid=orders.filter(o=>o.status!=='cancelled'&&!o.paid).length;const undel=orders.filter(o=>o.order_type==='takeaway'&&o.status==='done').length;const col=diff===0?'#2FA84F':(diff<0?'#E5484D':'#C9A227');const label=diff===0?'平账 Balanced':(diff<0?'少收 Short':'多收 Over');return '<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:end;margin:8px 0"><span>应收 Due <b style="font-size:24px;color:#C9A227">'+money(due)+'</b></span><span>实收 Received <b style="font-size:24px;color:#C9A227">'+money(got)+'</b></span><span style="font-size:32px;font-weight:900;color:'+col+'">'+label+' '+money(diff)+'</span></div>'+((unpaid||undel)?'<div style="background:#3A1D1F;color:#ffd9db;border-radius:10px;padding:8px 12px;font-weight:900;margin:6px 0">⚠ 未付 '+unpaid+' 单 · 未交付 '+undel+' 单（不计入实收）</div>':'<div style="color:#2FA84F;font-weight:900">✓ 无未付/未交付</div>')+'<div style="color:'+(refund?'#7C5CD6':'#888')+';font-weight:900">退款 Refunds -'+money(refund)+'</div>'})() +
@@ -9289,6 +9474,14 @@ function adminSettingsHTML(){
     '</select></div>' +
     '<p style="color:var(--mut);font-size:13px;line-height:1.6">Unpaid takeaway orders auto-cancel about this long after ordering (stock is restored). Shortening applies to existing unpaid orders immediately. 外带下单后约此时长未付款自动取消并回补库存；调小会立即影响现有未付单。默认60分钟。</p>' +
     '<button class="big-btn" id="s-takeaway-expire-save">Save auto-cancel 保存自动取消</button>' +
+    '<div class="field"><label>Business day cutoff 营业日切点（凌晨几点算新一天）</label>' +
+    '<select id="s-business-cutoff">' +
+    [0,2,3,4,5,6].map(n=>'<option value="'+n+'"'+
+      (businessCutoffHour()===n?' selected':'')+'>'+
+      String(n).padStart(2,'0')+':00</option>').join('') +
+    '</select></div>' +
+    '<p style="color:var(--mut);font-size:13px;line-height:1.6">Closing and business-date grouping use this cutoff (default 04:00): orders after midnight before the cutoff count to the previous business day. Closing 与营业日归属按此切点（默认凌晨4点）：零点后切点前的单算前一营业日。</p>' +
+    '<button class="big-btn" id="s-business-cutoff-save">Save cutoff 保存切点</button>' +
     '<div class="field"><label>Order cooldown 下单冷却（同一手机两单最小间隔，服务器强制）</label>' +
     '<select id="s-order-cooldown">' +
     [0,10,30,60].map(n=>'<option value="'+n+'"'+
@@ -9664,6 +9857,43 @@ function bindAdminTab(){
   main.querySelectorAll('[data-print]').forEach(b=>b.onclick=()=>{
     const o=adminOrders.find(x=>String(x.id)===String(b.dataset.print));
     if(o && !printOrderReceipt(o)) toast('打印被浏览器拦截，请再点一次');
+  });
+  main.querySelectorAll('[data-merge-table]').forEach(b=>b.onclick=async()=>{
+    const primary=b.dataset.mergeTable;
+    const secondary=prompt('拼入哪一桌? Merge which table into '+primary+'?');
+    if(!secondary||!secondary.trim()) return;
+    if(String(secondary.trim())===String(primary)){
+      toast('同一桌不能拼 Same table'); return; }
+    if(!await confirmDialog('Merge 拼桌',
+      'Table '+secondary.trim()+' 未付单并入 Table '+primary+
+      ' 账单组?原桌号保留,副桌释放。','Merge 拼桌')) return;
+    b.disabled=true;
+    try{ const r=await DB.mergeTables(primary,secondary.trim());
+      toast('已拼桌 Merged · RM'+
+        Number((r&&r.group_unpaid_total)||0).toFixed(2));
+      invalidateOpenOrdersCache(); refreshAdmin(true);
+    }catch(e){ toast(mergeErrorText(e)); }
+    finally{ if(document.body.contains(b)) b.disabled=false; }
+  });
+  main.querySelectorAll('[data-unmerge-table]').forEach(b=>b.onclick=async()=>{
+    const sec=b.dataset.unmergeTable;
+    if(!await confirmDialog('Unmerge 拆分',
+      'Table '+sec+' 未付单拆出账单组?','Unmerge 拆分')) return;
+    b.disabled=true;
+    try{ await DB.unmergeTable(sec); toast('已拆分 Unmerged');
+      invalidateOpenOrdersCache(); refreshAdmin(true);
+    }catch(e){ toast(mergeErrorText(e)); }
+    finally{ if(document.body.contains(b)) b.disabled=false; }
+  });
+  main.querySelectorAll('[data-reopen-join]').forEach(b=>b.onclick=async()=>{
+    const table=b.dataset.reopenJoin; b.disabled=true;
+    try{ const r=await DB.merchantReopenJoin(table);
+      if(r&&r.ok===false) throw new Error('REOPEN_EMPTY');
+      toast('已重新开放加入 Join reopened · Table '+table+' 号桌');
+      refreshAdmin(false);
+    }catch(e){ toast(/REOPEN_NOT_READY/.test(e.message||'')
+      ? '后端未更新 Not ready' : 'Reopen failed 失败：'+e.message); }
+    finally{ if(document.body.contains(b)) b.disabled=false; }
   });
   main.querySelectorAll('[data-release-table]').forEach(b=>b.onclick=async()=>{
     const table=b.dataset.releaseTable, key='release:'+table;
@@ -10565,6 +10795,14 @@ function bindAdminTab(){
       if(n>0 && (takeawayExpireMinutes()===0 || n<takeawayExpireMinutes()) && !confirm('Shortening applies to existing unpaid takeaway orders immediately. 调小会立即取消超时的现有未付外带单，确定？')) return;
       try{ const m=await DB.saveTakeawayExpire(n);
         toast('Auto-cancel saved 自动取消已保存：'+m+' min 分钟'); drawAdmin(); }
+      catch(e){ toast(e.message); }
+    };
+    const cutoffSave=document.getElementById('s-business-cutoff-save');
+    if(cutoffSave) cutoffSave.onclick=async()=>{
+      try{ const n=await DB.saveBusinessCutoff(
+          document.getElementById('s-business-cutoff').value);
+        closingDate=null;
+        toast('Cutoff saved 切点已保存：'+String(n).padStart(2,'0')+':00'); drawAdmin(); }
       catch(e){ toast(e.message); }
     };
     const orderCoolSave=document.getElementById('s-order-cooldown-save');
