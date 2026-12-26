@@ -1527,6 +1527,52 @@ html,body{max-width:100%;overflow-x:hidden}
  .manual-order-foot .primary-btn{grid-area:submit;width:100%}
 }
 
+
+/* deploy139: manual modal footer cropped half (screenshot: in-app
+   browser, footer buttons cut at screen bottom), table grid ate
+   the modal, remark 180 vs 200 mismatch.
+   Root: box max-height:100dvh-16 centred in a padded mask — in-app
+   browsers report dvh taller than the visible area, and the fixed
+   sections (title+tables96+search+cats+tray+remark+2-row footer)
+   exceeded short viewports while overflow:hidden hid the excess,
+   so the footer was half off-screen. Fix: mask = visible height
+   with safe-area padding, box height:100%, compact fixed sections,
+   one-row footer; list is the only scroller and shrinks first. */
+.confirm-mask.manual-mask{height:100vh;height:100dvh;align-items:stretch;
+padding:8px;padding-bottom:calc(8px + env(safe-area-inset-bottom))}
+.manual-mask .manual-order-box{height:100%;max-height:100%;min-height:0;
+margin:0 auto;padding:12px 12px 10px}
+.manual-order-box h3{font-size:18px;margin:0 0 6px!important}
+/* table grid: 16 tables in 8 cols x 2 rows, all visible, ~81px
+   total instead of a 96px scroll box of 46px buttons */
+#mdine-tables{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));
+gap:5px;max-height:none;overflow:visible;margin-bottom:8px}
+.mdine-table-btn{min-width:0;width:100%;height:38px;padding:0;
+font-size:14.5px;font-weight:750;border-radius:10px}
+.manual-order-box .mp-search{min-height:48px;padding:10px 48px 10px 14px}
+.manual-order-box .mp-cats{padding:6px 2px 4px}
+.manual-order-box .mp-chip{min-height:40px;padding:7px 13px;font-size:15px}
+.manual-order-box .mp-tray{margin-top:6px;padding:7px 10px}
+.manual-order-box .mp-tray-head{margin-bottom:4px}
+.manual-order-box .mp-none{padding:0 2px 2px;font-size:13px}
+.manual-order-box .mp-remark{margin-top:7px;padding:9px 10px!important}
+.manual-order-box [data-remark-count]{margin-top:2px!important;font-size:11px}
+/* footer: always one row (total | cancel | create), never cropped */
+.manual-order-foot{grid-template-columns:minmax(80px,1fr) auto auto!important;
+grid-template-areas:none!important;gap:8px;margin-top:8px;padding-top:8px;
+border-top:1px solid var(--line)}
+.manual-order-foot b{grid-area:auto;font-size:18px!important;white-space:nowrap}
+.manual-order-foot .ghost-btn{grid-area:auto;padding:10px 12px;min-height:50px}
+.manual-order-foot .primary-btn{grid-area:auto;width:auto;min-height:50px;
+padding:10px 16px!important;font-size:16px;white-space:nowrap}
+@media(max-height:700px){
+ .manual-order-box h3{font-size:16px}
+ .mdine-table-btn{height:34px}
+ .manual-order-box .mp-search{min-height:44px}
+ .manual-order-box .mp-chip{min-height:36px}
+ .manual-order-box .mp-tray:has(.mp-none){display:none}
+}
+
 @media print{.manual-entry-row{display:none!important}}
 </style>
 </head>
@@ -9814,7 +9860,7 @@ function adminClosingHTML(){
   if(!closingDate) closingDate=businessDateStr();
   if(!closingOrders && !closingLoading) setTimeout(()=>loadClosing(false),0);
   let html='<div class="closing-head"><div>' +
-    '<h3 style="margin:0 0 4px">Closing 结账统计</h3>' + (()=>{const orders=closingOrders||[];const due=orders.filter(o=>o.status!=='cancelled').reduce((a,o)=>a+Number(o.total||0),0);const got=orders.filter(o=>o.status!=='cancelled'&&o.paid).reduce((a,o)=>a+Number(o.total||0),0);const diff=got-due;const refund=orders.reduce((a,o)=>a+(o.return_items||[]).filter(r=>r.paid||r.prev_paid||o.paid).reduce((x,r)=>x+Number(r.amount||0),0)+(o.refund_ledger||[]).reduce((x,r)=>x+Number(r.amount||0),0),0);const unpaid=orders.filter(o=>o.status!=='cancelled'&&!o.paid).length;const undel=orders.filter(o=>o.order_type==='takeaway'&&o.status==='done').length;const col=diff===0?'#2FA84F':(diff<0?'#E5484D':'#C9A227');const label=diff===0?'平账 Balanced':(diff<0?'少收 Short':'多收 Over');return '<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:end;margin:8px 0"><span>应收 Due <b style="font-size:24px;color:#C9A227">'+money(due)+'</b></span><span>实收 Received <b style="font-size:24px;color:#C9A227">'+money(got)+'</b></span><span style="font-size:32px;font-weight:900;color:'+col+'">'+label+' '+money(diff)+'</span></div>'+((unpaid||undel)?'<div style="background:#3A1D1F;color:#ffd9db;border-radius:10px;padding:8px 12px;font-weight:900;margin:6px 0">⚠ 未付 '+unpaid+' 单 · 未交付 '+undel+' 单（不计入实收）</div>':'<div style="color:#2FA84F;font-weight:900">✓ 无未付/未交付</div>')+'<div style="color:'+(refund?'#7C5CD6':'#888')+';font-weight:900">退款 Refunds -'+money(refund)+'</div>'})() +
+    '<h3 style="margin:0 0 4px">Closing 结账统计</h3>' + (()=>{const orders=closingOrders||[];const due=orders.filter(o=>o.status!=='cancelled').reduce((a,o)=>a+Number(o.total||0),0);/* deploy137 Copilot P1-2: isPaid() not o.paid - legacy paid=false+paid_method is received, not unpaid */const got=orders.filter(o=>o.status!=='cancelled'&&isPaid(o)).reduce((a,o)=>a+Number(o.total||0),0);const diff=got-due;const refund=orders.reduce((a,o)=>a+(o.return_items||[]).filter(r=>r.paid||r.prev_paid||isPaid(o)).reduce((x,r)=>x+Number(r.amount||0),0)+(o.refund_ledger||[]).reduce((x,r)=>x+Number(r.amount||0),0),0);const unpaid=orders.filter(o=>o.status!=='cancelled'&&!isPaid(o)).length;const undel=orders.filter(o=>o.order_type==='takeaway'&&o.status==='done').length;const col=diff===0?'#2FA84F':(diff<0?'#E5484D':'#C9A227');const label=diff===0?'平账 Balanced':(diff<0?'少收 Short':'多收 Over');return '<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:end;margin:8px 0"><span>应收 Due <b style="font-size:24px;color:#C9A227">'+money(due)+'</b></span><span>实收 Received <b style="font-size:24px;color:#C9A227">'+money(got)+'</b></span><span style="font-size:32px;font-weight:900;color:'+col+'">'+label+' '+money(diff)+'</span></div>'+((unpaid||undel)?'<div style="background:#3A1D1F;color:#ffd9db;border-radius:10px;padding:8px 12px;font-weight:900;margin:6px 0">⚠ 未付 '+unpaid+' 单 · 未交付 '+undel+' 单（不计入实收）</div>':'<div style="color:#2FA84F;font-weight:900">✓ 无未付/未交付</div>')+'<div style="color:'+(refund?'#7C5CD6':'#888')+';font-weight:900">退款 Refunds -'+money(refund)+'</div>'})() +
     '<div style="color:var(--mut);font-size:13px">Business day (MYT) 营业日 · '+
       esc(closingDate)+' · Cutoff 切点 '+String(businessCutoffHour()).padStart(2,'0')+':00'+
       (closingSnapshot?' &nbsp;<span class="closed-badge">Closed 已结账</span>':'')+
@@ -9870,6 +9916,33 @@ function categoryTilesHTML(){
     '<span class="ci">'+iconSVG('plus')+'</span><span class="ce">New category</span>' +
     '<span class="cz">新分类</span></button>';
 }
+/* deploy138: menu price guard. Hard cap RM9999 (dish or topping);
+   at/above RM1000 saving needs an explicit confirm, so a typo
+   like 9999 can no longer save silently. */
+const MENU_PRICE_CAP=9999, MENU_PRICE_CONFIRM_AT=1000;
+function clearDishForm(){
+  /* deploy138: full reset to a blank NEW-dish form. Used by the
+     Clear button and after every successful save, so the saved
+     row's id/name/price/category/photo/stock/toppings/combo
+     cannot leak into the next dish (previously only the photo
+     global was cleared and topping/combo rows + category were
+     re-rendered into the "new" form). Not called on save
+     failure, so the merchant can fix and retry. */
+  ['m-id','m-name','m-name-en','m-price','m-emoji','m-desc',
+   'm-stock','m-default-stock','m-image-url','new-cat-en','new-cat-zh']
+    .forEach(id=>{ const el=document.getElementById(id);
+      if(el) el.value=''; });
+  const sort=document.getElementById('m-sort'); if(sort) sort.value='0';
+  const panel=document.getElementById('m-new-cat');
+  if(panel) panel.style.display='none';
+  setDishFormCategory('烤串','Skewers','skewers');
+  const fi=document.getElementById('m-image-file'); if(fi) fi.value='';
+  setDishFormImage(''); dishFormToppings=[]; dishFormCombo=[];
+  const topBox=document.getElementById('m-toppings');
+  if(topBox){ topBox.innerHTML=toppingAdminRowsHTML(); bindToppingAdmin(); }
+  const comboBox=document.getElementById('m-combo');
+  if(comboBox){ comboBox.innerHTML=comboAdminRowsHTML(); bindComboAdmin(); }
+}
 function toppingAdminRowsHTML(){
   if(!dishFormToppings.length)
     return '<div style="color:var(--mut);font-size:13px">No toppings yet 暂无加料</div>';
@@ -9877,7 +9950,7 @@ function toppingAdminRowsHTML(){
     '<div class="topping-admin-row" data-topping-row="'+i+'">' +
     '<input data-top-field="name_en" placeholder="English e.g. Cheese" value="'+esc(t.name_en||'')+'">' +
     '<input data-top-field="name" placeholder="中文 如：芝士" value="'+esc(t.name||'')+'">' +
-    '<input class="tp-price" data-top-field="price" type="number" min="0" step="0.10" placeholder="RM" value="'+esc(priceInputValue(t.price))+'">' +
+    '<input class="tp-price" data-top-field="price" type="number" min="0" max="'+MENU_PRICE_CAP+'" step="0.10" placeholder="RM" value="'+esc(priceInputValue(t.price))+'">' +
     '<label class="switch" title="Available 供应"><input data-top-field="available" type="checkbox"'+
       (t.available!==false?' checked':'')+'><i></i></label><span style="font-size:12px">Available 供应</span>' +
     '<button type="button" class="mini-btn danger" data-top-remove="'+i+'">Remove 删除</button></div>').join('');
@@ -9961,7 +10034,7 @@ function adminMenuHTML(){
     '<div class="form-grid">' +
     '<div class="field"><label>Dish name (Chinese) 菜名（中文）*</label><input id="m-name" placeholder="如：椰浆饭"></div>' +
     '<div class="field"><label>English name 英文名（选填）</label><input id="m-name-en" placeholder="e.g. Nasi Lemak"></div>' +
-    '<div class="field"><label>Price 价格（'+esc(CUR)+'）*</label><input id="m-price" type="number" step="0.10" min="0" placeholder="8.50"></div>' +
+    '<div class="field"><label>Price 价格（'+esc(CUR)+'）*</label><input id="m-price" type="number" step="0.10" min="0" max="'+MENU_PRICE_CAP+'" placeholder="8.50"></div>' +
     '<div class="field" style="grid-column:1/-1"><label>Category 分类（点选）</label>' +
     '<input type="hidden" id="m-cat" value="'+esc(dishFormCategory)+'">' +
     '<div class="cat-tiles" id="m-cat-tiles">'+categoryTilesHTML()+'</div>' +
@@ -11304,24 +11377,32 @@ function bindAdminTab(){
       if(priceInp.value!=='') priceInp.value=priceInputValue(priceInp.value); };
     main.querySelectorAll('[data-top-field="price"]').forEach(inp=>{
       inp.onchange=()=>{ if(inp.value!=='') inp.value=priceInputValue(inp.value); }; });
-    document.getElementById('m-clear').onclick=()=>{
-      ['m-id','m-name','m-name-en','m-price','m-emoji','m-desc','m-stock','m-default-stock']
-        .forEach(id=>document.getElementById(id).value='');
-      setDishFormCategory('烤串','Skewers','skewers');
-      document.getElementById('m-sort').value='0';
-      const fi=document.getElementById('m-image-file'); if(fi) fi.value='';
-      setDishFormImage(''); dishFormToppings=[];
-      const topBox=document.getElementById('m-toppings');
-      if(topBox){ topBox.innerHTML=toppingAdminRowsHTML(); bindToppingAdmin(); }
-      dishFormCombo=[];
-      const comboBox=document.getElementById('m-combo');
-      if(comboBox){ comboBox.innerHTML=comboAdminRowsHTML(); bindComboAdmin(); }
-    };
+    document.getElementById('m-clear').onclick=()=>clearDishForm();
     document.getElementById('m-save').onclick=async()=>{
       if(dishImageUploading){ toast('图片上传中，请稍等'); return; }
       const name=document.getElementById('m-name').value.trim();
       const price=Math.round(parseFloat(document.getElementById('m-price').value)*100)/100;
-      if(!name || isNaN(price)){ toast('菜名和价格必填'); return; }
+      if(!name || isNaN(price)){ toast('菜名和价格必填 Dish name and price required'); return; }
+      /* deploy138: hard cap, never silently clamp a typo. */
+      if(price<0 || price>MENU_PRICE_CAP){
+        toast('价格须在 RM0–'+MENU_PRICE_CAP+' Price must be RM0-'+MENU_PRICE_CAP);
+        const pi=document.getElementById('m-price'); if(pi) pi.focus();
+        return; }
+      const formToppings=collectDishFormToppings();
+      const formCombo=collectDishFormCombo();
+      const badTop=formToppings.find(t=>!(t.price>=0)||t.price>MENU_PRICE_CAP);
+      if(badTop){
+        toast('加料价格须在 RM0–'+MENU_PRICE_CAP+' Topping price must be RM0-'+MENU_PRICE_CAP);
+        return; }
+      /* deploy138: unusually high price (e.g. 9999) needs confirm. */
+      const highTops=formToppings.filter(t=>t.price>=MENU_PRICE_CONFIRM_AT);
+      if(price>=MENU_PRICE_CONFIRM_AT || highTops.length){
+        const lines=[name+' · '+money(price)].concat(highTops.map(t=>
+          '加料 Topping '+(t.name_en||t.name||'')+' · '+money(t.price)));
+        if(!await confirmDialog('价格很高，确认保存？ Very high price',
+          lines.join('\n')+'\n\n请核对是否多打了数字。Check for an extra digit.',
+          'Save anyway 仍要保存',true)) return;
+      }
       const id=document.getElementById('m-id').value;
       const old = adminMenu.find(x=>String(x.id)===String(id));
       const item={id:id||uid(),name,name_en:document.getElementById('m-name-en').value.trim(),price,
@@ -11332,13 +11413,17 @@ function bindAdminTab(){
         image_url:dishFormImageUrl,
         description:document.getElementById('m-desc').value.trim(),
         sort_order:parseInt(document.getElementById('m-sort').value)||0,
-        stock:collectDishFormCombo().length?null:
+        stock:formCombo.length?null:
           parseStockInput(document.getElementById('m-stock').value),
         default_stock:parseStockInput(document.getElementById('m-default-stock').value),
-        available:old?old.available:true,toppings:collectDishFormToppings(),
-        combo_components:collectDishFormCombo()};
-      try{ await DB.saveMenuItem(item); dishFormImageUrl=''; toast('已保存：'+name); }
-      catch(e){ toast('保存失败：'+e.message); }
+        available:old?old.available:true,toppings:formToppings,
+        combo_components:formCombo};
+      try{ await DB.saveMenuItem(item);
+        /* deploy138: clear saved-row residue so the next save is a
+           new dish, not an overwrite/carried toppings+combo. */
+        clearDishForm();
+        toast('已保存：'+name+' · 表单已清空，可新增下一道 Saved, form cleared for a new dish'); }
+      catch(e){ toast('保存失败 Save failed：'+e.message); }
       if(document.activeElement) document.activeElement.blur();
       refreshAdmin(false,true);
     };
@@ -12564,8 +12649,7 @@ function setupManualPicker(mask,prefix,cart,totalId,submitId){
             +'<button type="button" data-mp-dec="'+esc(e.m.id)+'" '
             +'aria-label="-1 '+esc(dishAltText(e.m))+'">−</button></span>'
           ).join('')+'</div>'
-        : '<div class="mp-none">未选菜 — 点菜品整行即可 +1<br>'
-          +'Nothing selected — tap a dish row to add</div>');
+        : '<div class="mp-none">未选菜 · 点菜品整行 +1 / Nothing selected</div>');
     const totalEl=document.getElementById(totalId);
     if(totalEl) totalEl.innerHTML='<span class="mp-foot-total">'
       +'<small>合计 Total · '+count+' 件</small>'+money(total)+'</span>';
@@ -12609,11 +12693,11 @@ function setupManualPicker(mask,prefix,cart,totalId,submitId){
 let manualTwCart={}, manualTwBusy=false, manualTwOrderId=null;
 function openManualTakeaway(){
   manualTwCart={}; manualTwOrderId=twUuid();
-  const mask=document.createElement('div'); mask.className='confirm-mask'; mask.id='manual-tw-modal';
+  const mask=document.createElement('div'); mask.className='confirm-mask manual-mask'; mask.id='manual-tw-modal';
   mask.innerHTML='<div class="confirm-box manual-order-box">'
     +'<h3 style="margin:0 0 8px">🥡 手动外带 Manual takeaway</h3>'
     +manualPickerHTML('mtw')
-    +'<input id="mtw-remark" class="mp-remark" maxlength="200" placeholder="备注 Remark（可选，max 200）" oninput="updateRemarkCount(this)" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'+remarkCountHTML(0,200)
+    +'<input id="mtw-remark" class="mp-remark" maxlength="180" placeholder="备注 Remark（可选，max 180）" oninput="updateRemarkCount(this)" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'+remarkCountHTML(0,180)
     +'<div class="manual-order-foot">'
     +'<b id="mtw-total" style="font-size:20px">RM0.00</b>'
     +'<button class="ghost-btn" id="mtw-cancel">取消 Cancel</button>'
@@ -12629,7 +12713,7 @@ function openManualTakeaway(){
     manualTwBusy=true;
     const btn=document.getElementById('mtw-submit'); btn.disabled=true; btn.textContent='开单中…';
     try{
-      const remark='[手动单 Manual] '+(document.getElementById('mtw-remark').value||'').trim();
+      const remark='[手动单 Manual] '+(document.getElementById('mtw-remark').value||'').trim().slice(0,180);
       let order;
       if(!LIVE){ order=twDemoPlace(items,'','',new Date(),remark,{id:twUuid(),token:twToken()}); }
       else if(merchantToken()){
@@ -12674,12 +12758,12 @@ function openManualDineIn(presetTable){
   manualDineTable=(Number.isInteger(_pt)&&_pt>=1&&
     _pt<=((typeof tableCount!=='undefined'&&tableCount)||14))?_pt:null;
   manualDineOrderId=uid();
-  const mask=document.createElement('div'); mask.className='confirm-mask'; mask.id='manual-dine-modal';
+  const mask=document.createElement('div'); mask.className='confirm-mask manual-mask'; mask.id='manual-dine-modal';
   mask.innerHTML='<div class="confirm-box manual-order-box">'
     +'<h3 id="mdine-title" style="margin:0 0 8px">🍽 手动堂食 Manual dine-in'+(manualDineTable?' · T'+manualDineTable:' · 请选择桌号 Select table')+'</h3>'
-    +'<div id="mdine-tables" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px"></div>'
+    +'<div id="mdine-tables"></div>'
     +manualPickerHTML('mdine')
-    +'<input id="mdine-remark" class="mp-remark" maxlength="200" placeholder="备注 Remark（可选，max 200）" oninput="updateRemarkCount(this)" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'+remarkCountHTML(0,200)
+    +'<input id="mdine-remark" class="mp-remark" maxlength="180" placeholder="备注 Remark（可选，max 180）" oninput="updateRemarkCount(this)" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'+remarkCountHTML(0,180)
     +'<div class="manual-order-foot">'
     +'<b id="mdine-total" style="font-size:20px">RM0.00</b>'
     +'<button class="ghost-btn" id="mdine-cancel">取消 Cancel</button>'
@@ -12688,7 +12772,7 @@ function openManualDineIn(presetTable){
   const drawTables=()=>{
     const n=(typeof tableCount!=='undefined'&&tableCount)||14;
     document.getElementById('mdine-tables').innerHTML=Array.from({length:n},(_,i)=>i+1).map(t=>
-      '<button class="mini-btn" data-mdine-table="'+t+'" style="min-width:46px;height:40px;font-size:16px;'
+      '<button class="mini-btn mdine-table-btn" data-mdine-table="'+t+'" style="'
       +(manualDineTable===t?'background:#1d1712;color:#fff;font-weight:900':'')+'">T'+t+'</button>').join('');
     mask.querySelectorAll('[data-mdine-table]').forEach(b=>b.onclick=()=>{manualDineTable=Number(b.dataset.mdineTable);const _t=document.getElementById('mdine-title');if(_t)_t.textContent='🍽 手动堂食 Manual dine-in · T'+manualDineTable;drawTables();});
   };
@@ -12697,7 +12781,7 @@ function openManualDineIn(presetTable){
   document.getElementById('mdine-cancel').onclick=()=>closeActiveModalIf('manual-dine-modal');
   document.getElementById('mdine-submit').onclick=async()=>{
     if(manualDineBusy) return;
-    const remark='[手动单 Manual] '+(document.getElementById('mdine-remark').value||'').trim();
+    const remark='[手动单 Manual] '+(document.getElementById('mdine-remark').value||'').trim().slice(0,180);
     const items=Object.keys(manualDineCart).map((id,i)=>{const m=(adminMenu||[]).find(x=>String(x.id)===String(id));
       return m?{menu_item_id:m.id,name:m.name,name_en:m.name_en||'',price:m.price,qty:manualDineCart[id],remark:i===0?remark:'',toppings:[]}:null;}).filter(Boolean);
     if(!manualDineTable){ toast('请选择桌号 Select a table first'); return; }
