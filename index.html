@@ -3962,7 +3962,10 @@ const DB = {
     if(rpc.missing) throw rpcMissingError('merchant_list_orders');
     return rpc.data||[];
   },
-  /* CSV export: MYT date range inclusive, or all when dates null */
+  /* deploy146: range dates are BUSINESS days (cutoff-to-cutoff, e.g.
+     25th = 25 04:00 -> 26 04:00), same as single-day Closing. Was
+     calendar mytDayRange, so 00:00-04:00 landed on the wrong day and
+     yesterday evening was missing from a range export. */
   async listOrdersRange(fromDate,toDate){
     if(!fromDate && !toDate){
       if(!LIVE) return LS.get('qr_orders',[]).slice();
@@ -3971,8 +3974,8 @@ const DB = {
       if(rpc.missing) throw rpcMissingError('merchant_list_orders');
       return rpc.data||[];
     }
-    const start=mytDayRange(fromDate||toDate).start;
-    const end=mytDayRange(toDate||fromDate).end;
+    const start=businessDayRange(fromDate||toDate).start;
+    const end=businessDayRange(toDate||fromDate).end;
     if(!LIVE) return LS.get('qr_orders',[]).filter(o=>{
       const t=new Date(o.created_at).getTime();
       return t>=start && t<end; });
@@ -4344,7 +4347,7 @@ const DB = {
     orders.forEach(o=>(o.items||[]).forEach(it=>
       orderItems.push(Object.assign({},it,{order_id:it.order_id||o.id}))));
     return {app:'7pm-bbq',version:1,exported_at:new Date().toISOString(),
-      business_date:businessDate||mytDateStr(),
+      business_date:businessDate||businessDateStr(),
       menu_items:menu,orders:orders,order_items:orderItems,
       daily_closings:closings,
       settings:{shopName:CFG.shopName,currency:CFG.currency||'RM',
@@ -7077,11 +7080,16 @@ function businessCutoffHour(){
   const n=parseInt(LS.get('qr_business_cutoff_hour',4));
   return [0,2,3,4,5,6].includes(n) ? n : 4;
 }
-let __cutoffSyncAt=0, __cutoffSyncing=false;
-async function syncBusinessCutoff(force){
-  if(__cutoffSyncing) return businessCutoffHour();
-  if(!force && Date.now()-__cutoffSyncAt<30000) return businessCutoffHour();
+let __cutoffSyncAt=0, __cutoffSyncing=false, __cutoffSyncPromise=null;
+function syncBusinessCutoff(force){
+  /* deploy146: callers that compute a day range must await the real
+     sync; returning the stale local hour let Closing load a
+     midnight-to-midnight range that then overwrote the fixed one. */
+  if(__cutoffSyncing && __cutoffSyncPromise) return __cutoffSyncPromise;
+  if(!force && Date.now()-__cutoffSyncAt<30000)
+    return Promise.resolve(businessCutoffHour());
   __cutoffSyncing=true;
+  __cutoffSyncPromise=(async()=>{
   try{
     const before=businessCutoffHour();
     const n=await DB.getBusinessCutoff();
@@ -7096,7 +7104,9 @@ async function syncBusinessCutoff(force){
     }
     return n;
   }catch(e){ return businessCutoffHour(); }
-  finally{ __cutoffSyncing=false; }
+  finally{ __cutoffSyncing=false; __cutoffSyncPromise=null; }
+  })();
+  return __cutoffSyncPromise;
 }
 function businessDateStr(d){
   const t=(d?new Date(d):new Date()).getTime()-businessCutoffHour()*3600*1000;
@@ -7105,6 +7115,20 @@ function businessDateStr(d){
 function businessDayRange(dateStr){
   const r=mytDayRange(dateStr), off=businessCutoffHour()*3600*1000;
   return {start:r.start+off,end:r.end+off};
+}
+/* deploy146: show the actual window so the date picker is unambiguous:
+   business date = the day it STARTS, e.g. 2026-12-25 04:00 -> 2026-12-26 04:00
+   (yesterday 15:00 to today 04:00 is all inside the 25th). */
+function businessRangeLabel(dateStr){
+  const r=businessDayRange(dateStr), cut=String(businessCutoffHour()).padStart(2,'0')+':00';
+  return mytDateStr(new Date(r.start))+' '+cut+' \u2192 '+
+    mytDateStr(new Date(r.end))+' '+cut;
+}
+function orderRefund(o){
+  return r2((o.return_items||[])
+      .filter(r=>r.paid||r.prev_paid||isPaid(o))
+      .reduce((x,r)=>x+Number(r.amount||0),0) +
+    (o.refund_ledger||[]).reduce((x,r)=>x+Number(r.amount||0),0));
 }
 function mytHour(iso){
   const h=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kuala_Lumpur',
@@ -7129,57 +7153,67 @@ function fmtMYT(iso){
 }
 const r2 = n => Math.round(Number(n||0)*100)/100;
 function closingStats(orders,dateStr){
+  /* deploy146 unified calibre, one basis everywhere on the page:
+     revenue/paid = non-cancelled + paid (any status, incl. paid
+     takeaway not yet out of the kitchen); due = revenue + unpaid
+     non-cancelled; cancelled never counts; order.total is already
+     net of returns, refunds are shown, never deducted twice. */
   const list=orders||[];
   const done=list.filter(o=>o.status==='done'||o.status==='delivered');
-  const soldPaid=done.filter(o=>isPaid(o));
-  const twPaid=list.filter(o=>isTakeawayOrder(o)&&isPaid(o)&&o.status!=='cancelled');
-  const twUnpaid=list.filter(o=>isTakeawayOrder(o)&&!isPaid(o)&&o.status!=='cancelled');
+  const cancelled=list.filter(o=>o.status==='cancelled');
+  const nonCancelled=list.filter(o=>o.status!=='cancelled');
+  const paidList=nonCancelled.filter(o=>isPaid(o));
+  const unpaidList=nonCancelled.filter(o=>!isPaid(o));
+  const doneUnpaid=done.filter(o=>!isPaid(o));
+  const twUnpaid=unpaidList.filter(o=>isTakeawayOrder(o));
   const twUndelivered=list.filter(o=>isTakeawayOrder(o)&&
     ['pending','confirmed','cooking','done'].includes(o.status));
-  const cancelled=list.filter(o=>o.status==='cancelled');
-  const active=list.filter(o=>['pending','cooking','served'].includes(o.status));
-  const nonCancelled=list.filter(o=>o.status!=='cancelled');
+  const active=list.filter(o=>
+    ['pending','confirmed','cooking','served'].includes(o.status));
   const sum=arr=>r2(arr.reduce((s,o)=>s+Number(o.total||0),0));
-  const revenue=r2(sum(done.filter(o=>!isTakeawayOrder(o)&&isPaid(o)))+sum(twPaid)),
-    revenueAll=sum(nonCancelled);
+  const revenue=sum(paidList), revenueAll=sum(nonCancelled);
   const dishMap={};
   let itemsSold=0;
-  soldPaid.forEach(o=>(o.items||[]).forEach(it=>{
-    const qty=Number(it.qty||0), amt=r2(Number(it.price||0)*qty);
-    itemsSold+=qty;
-    const norm=v=>String(v||'').trim().toLowerCase().replace(/\s+/g,' ');
-    const key='nm:'+(norm(it.name_en||dishEn(it))||norm(it.name));
-    if(!dishMap[key]) dishMap[key]={name:it.name||'',name_en:it.name_en||dishEn(it),
-      qty:0,revenue:0};
-    dishMap[key].qty+=qty; dishMap[key].revenue=r2(dishMap[key].revenue+amt);
-  }));
-  const topDishes=Object.values(dishMap)
+  const norm=v=>String(v||'').trim().toLowerCase().replace(/\s+/g,' ');
+  const dishKey=it=>'nm:'+(norm(it.name_en||dishEn(it))||norm(it.name));
+  paidList.forEach(o=>{
+    (o.items||[]).forEach(it=>{
+      const qty=Number(it.qty||0), amt=r2(Number(it.price||0)*qty);
+      itemsSold+=qty;
+      const key=dishKey(it);
+      if(!dishMap[key]) dishMap[key]={name:it.name||'',name_en:it.name_en||dishEn(it),
+        qty:0,revenue:0};
+      dishMap[key].qty+=qty; dishMap[key].revenue=r2(dishMap[key].revenue+amt);
+    });
+    /* returns come off the same dish so hot-list money nets to revenue */
+    (o.return_items||[]).forEach(r=>{
+      const key=dishKey(r), qty=Number(r.qty||0);
+      itemsSold-=qty;
+      if(!dishMap[key]) dishMap[key]={name:r.name||'',name_en:r.name_en||dishEn(r),
+        qty:0,revenue:0};
+      dishMap[key].qty-=qty;
+      dishMap[key].revenue=r2(dishMap[key].revenue-Number(r.amount||0));
+    });
+  });
+  const topDishes=Object.values(dishMap).filter(d=>d.qty>0||d.revenue>0)
     .sort((a,b)=>b.qty-a.qty||b.revenue-a.revenue).slice(0,10);
   const byHour=Array.from({length:24},(_,h)=>({hour:h,orders:0,revenue:0}));
-  soldPaid.forEach(o=>{ const b=byHour[mytHour(o.created_at)];
+  paidList.forEach(o=>{ const b=byHour[mytHour(o.created_at)];
     b.orders++; b.revenue=r2(b.revenue+Number(o.total||0)); });
   const byType={
     dinein:{orders:0,revenue:0},takeaway:{orders:0,revenue:0}};
-  done.filter(o=>!isTakeawayOrder(o)&&isPaid(o)).forEach(o=>{
-    byType.dinein.orders++; byType.dinein.revenue=r2(byType.dinein.revenue+Number(o.total||0)); });
-  twPaid.forEach(o=>{
-    byType.takeaway.orders++; byType.takeaway.revenue=r2(byType.takeaway.revenue+Number(o.total||0)); });
+  paidList.forEach(o=>{
+    const b=isTakeawayOrder(o)?byType.takeaway:byType.dinein;
+    b.orders++; b.revenue=r2(b.revenue+Number(o.total||0)); });
   const tableMap={};
-  soldPaid.forEach(o=>{ const t=isTakeawayOrder(o)?'Takeaway 外带':
-      (o.table_no?String(o.table_no):'No table 无桌号'); /* deploy142 blank table */
+  paidList.forEach(o=>{ const t=isTakeawayOrder(o)?'Takeaway 外带':
+      (o.table_no?String(o.table_no):'No table 无桌号');
     if(!tableMap[t]) tableMap[t]={table:t,orders:0,revenue:0};
     tableMap[t].orders++; tableMap[t].revenue=r2(tableMap[t].revenue+Number(o.total||0)); });
   const byTable=Object.values(tableMap).sort((a,b)=>b.revenue-a.revenue);
-  let paidOrders=0, paidAmount=0, unpaidOrders=0, unpaidAmount=0;
-  done.forEach(o=>{
-    if(isPaid(o)){ paidOrders++; paidAmount=r2(paidAmount+Number(o.total||0)); }
-    else { unpaidOrders++; unpaidAmount=r2(unpaidAmount+Number(o.total||0)); }
-  });
-  /* Same table, different devices: first order per device that day,
-     max gap between consecutive device first-orders (late joiner). */
   const devByTable={};
   nonCancelled.forEach(o=>{
-    if(!o.device_hash || isTakeawayOrder(o) || !o.table_no) return; /* deploy142 */
+    if(!o.device_hash || isTakeawayOrder(o) || !o.table_no) return;
     const t=String(o.table_no||''), at=new Date(o.created_at).getTime();
     if(!devByTable[t]) devByTable[t]={};
     const d=devByTable[t][o.device_hash] ||
@@ -7201,13 +7235,18 @@ function closingStats(orders,dateStr){
       spanMin:firsts.length>1?Math.round((firsts[firsts.length-1]-firsts[0])/60000):0};
   }).filter(x=>x.devices>1).sort((a,b)=>b.maxGapMin-a.maxGapMin);
   const maxDeviceGapMin=deviceGaps.length?deviceGaps[0].maxGapMin:0;
-  return {date:dateStr,byType,totalOrders:nonCancelled.length,completed:done.length,
+  return {date:dateStr,byType,totalOrders:list.length,
+    nonCancelledOrders:nonCancelled.length,completed:done.length,
     deviceGaps,maxDeviceGapMin,
-    cancelled:cancelled.length,cancelledAmount:sum(cancelled),refundAmount:r2(nonCancelled.reduce((a,o)=>a+(o.return_items||[]).reduce((x,r)=>x+Number(r.amount||0),0),0)),
+    cancelled:cancelled.length,cancelledAmount:sum(cancelled),
+    refundAmount:r2(list.reduce((a,o)=>a+orderRefund(o),0)),
     active:active.length,pending:list.filter(o=>o.status==='pending').length,
-    cooking:list.filter(o=>['cooking','served'].includes(o.status)).length,
-    revenue,revenueAll,avgOrder:soldPaid.length?r2(revenue/soldPaid.length):0,
-    itemsSold,topDishes,byHour,byTable,paidOrders,paidAmount,unpaidOrders,unpaidAmount,
+    cooking:list.filter(o=>['confirmed','cooking','served'].includes(o.status)).length,
+    revenue,revenueAll,avgOrder:paidList.length?r2(revenue/paidList.length):0,
+    itemsSold,topDishes,byHour,byTable,
+    paidOrders:paidList.length,paidAmount:revenue,
+    unpaidOrders:unpaidList.length,unpaidAmount:sum(unpaidList),
+    doneUnpaidOrders:doneUnpaid.length,doneUnpaidAmount:sum(doneUnpaid),
     takeawayUnpaid:twUnpaid.length,takeawayUnpaidAmount:sum(twUnpaid),
     takeawayUndelivered:twUndelivered.length,
     takeawayUndeliveredAmount:sum(twUndelivered)};
@@ -7228,17 +7267,18 @@ function closingCSV(orders){
       o.customer_name||'',o.customer_phone||'',
       o.pickup_time?fmtMYT(o.pickup_time):'',
       STATUS[o.status]||o.status,paidLabel(o),
-      Number(o.total||0).toFixed(2),o.device_hash||'',
+      (o.status==='cancelled'?0:Number(o.total||0)).toFixed(2),o.device_hash||'',
       o.modified_at?fmtMYT(o.modified_at):'',
       (o.items||[]).map(it=>((it.name_en||dishEn(it)||it.name)+' '+(it.name||''))
         .trim()+' x'+it.qty+(it.remark?' ('+it.remark+')':'')+
         ((it.toppings||[]).filter(t=>t.qty>0).map(t=>
           ' +'+(t.name_en||t.name)+' x'+(t.qty*Math.max(1,Number(it.qty)||1))).join(''))).join('; '),
       (o.items||[]).map(it=>it.remark).filter(Boolean).join('; '),
-      (Number(o.total||0)+(o.return_items||[]).reduce((a,r)=>a+Number(r.amount||0),0)).toFixed(2),
-      ((o.return_items||[]).reduce((a,r)=>a+Number(r.amount||0),0)+
-       (o.refund_ledger||[]).reduce((a,r)=>a+Number(r.amount||0),0)).toFixed(2),
-      Number(o.total||0).toFixed(2),
+      /* deploy146: gross - refund = net on every row; cancelled net 0
+         so Excel SUM(Net) equals due, not due + cancelled totals */
+      ((o.status==='cancelled'?0:Number(o.total||0))+orderRefund(o)).toFixed(2),
+      orderRefund(o).toFixed(2),
+      (o.status==='cancelled'?0:Number(o.total||0)).toFixed(2),
       (o.return_items||[]).map(r=>r.reason).filter(Boolean).join('; ')
     ].map(cell).join(','));
   return '\ufeff'+[head.map(cell).join(',')].concat(rows).join('\r\n');
@@ -7251,7 +7291,7 @@ function closingReceiptHTML(st){
     '<span class="rc-copy">DAILY CLOSING <span class="rc-zh">· 今日结账</span></span>' +
     '<div class="rc-meta">'+esc(st.date)+' (MYT)</div></div>' +
     '<div class="rc-hr"></div>' +
-    row('Revenue (completed)','营业额',money(st.revenue)) +
+    row('Revenue (paid)','营业额（已付）',money(st.revenue)) +
     row('All non-cancelled','未取消合计',money(st.revenueAll)) +
     row('Orders','订单',st.totalOrders+' (done '+st.completed+
       ' / cancelled '+st.cancelled+' / open '+st.active+')') +
@@ -7265,6 +7305,7 @@ function closingReceiptHTML(st){
     '<div><b>Payment <span class="rc-zh">付款</span></b></div>' +
     row('Paid','已付款',money(st.paidAmount)+' ('+st.paidOrders+')') +
     row('Unpaid','未付款',money(st.unpaidAmount)+' ('+st.unpaidOrders+')') +
+    row('Due (paid+unpaid)','应收（已付+未付）',money(st.revenueAll)) +
     (st.takeawayUnpaid!=null
       ? row('Takeaway unpaid (not revenue)','外带未付款（不计收入）',
           money(st.takeawayUnpaidAmount)+' ('+st.takeawayUnpaid+')')+
@@ -7290,7 +7331,7 @@ async function downloadBackup(businessDate){
   const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
   const a=document.createElement('a');
   a.href=URL.createObjectURL(blob);
-  a.download='7pm-bbq-backup-'+(businessDate||mytDateStr())+'.json';
+  a.download='7pm-bbq-backup-'+(businessDate||businessDateStr())+'.json';
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(()=>URL.revokeObjectURL(a.href),2000);
   return data;
@@ -9571,11 +9612,16 @@ function bindKitchen(){
 
 async function loadClosing(force){
   if(!closingUnlocked()) return;
-  if(!closingDate) closingDate=businessDateStr();
   if(closingLoading) return;
   if(closingOrders && !force) return;
   closingLoading=true;
   try{
+    /* deploy146: server cutoff first, then date+range. Loading with a
+       stale local cutoff (e.g. 0) fetched midnight-to-midnight and the
+       in-flight result overwrote the corrected business-day range,
+       so last night showed only 00:00-04:00. */
+    await syncBusinessCutoff(false);
+    if(!closingDate) closingDate=businessDateStr();
     const [orders,snap]=await Promise.all([
       DB.listOrdersForDate(closingDate),
       DB.getClosing(closingDate).catch(()=>null)]);
@@ -9637,7 +9683,7 @@ async function loadDashWidgets(){
   }catch(e){}
 }
 function dashRangeDates(){
-  const end=closingDate||mytDateStr();
+  const end=closingDate||businessDateStr();
   if(dashRange==='today') return {from:end,to:end,
     label:end+' · Today 今日'};
   const d=new Date(end+'T12:00:00+08:00');
@@ -9672,7 +9718,7 @@ async function loadDashboard(force){
       catch(e){ if(!dashReviews) dashReviews={avg:0,count:0,reviews:[]}; }
     }
     if(dashWidgetOn('monthly')){
-      const end=closingDate||mytDateStr();
+      const end=closingDate||businessDateStr();
       const mk=end.slice(0,7);
       if(force || dashMonthlyKey!==mk || !dashMonthly){
         const start=new Date(Date.UTC(+end.slice(0,4),+end.slice(5,7)-6,1))
@@ -9687,10 +9733,15 @@ async function loadDashboard(force){
 }
 function dashboardStats(orders,menu){
   const st=closingStats(orders||[],closingDate);
-  const done=(orders||[]).filter(o=>o.status==='done');
-  /* deploy142: takeaway/blank table_no is not a used table (was +1) */
+  const done=(orders||[]).filter(o=>
+    o.status==='done'||o.status==='delivered');
+  /* deploy146: tables used = tables with paid dine-in (same basis as
+     byTable/per-table money); seatings/duration stay physical done */
   const dineDone=done.filter(o=>o.table_no && !isTakeawayOrder(o));
-  const tables=new Set(dineDone.map(o=>String(o.table_no)));
+  const paidDineTables=new Set((orders||[])
+    .filter(o=>o.status!=='cancelled'&&isPaid(o)&&o.table_no&&
+      !isTakeawayOrder(o)).map(o=>String(o.table_no)));
+  const tables=paidDineTables;
   /* Seatings: same table, orders >90 min apart = next party (approx). */
   const byTableOrders={};
   dineDone.forEach(o=>{ const t=String(o.table_no);
@@ -9723,15 +9774,16 @@ function dashboardStats(orders,menu){
     return s!==null && s>0 && s<=lowStockThreshold(); });
   const peak=st.byHour.reduce((a,b)=>b.revenue>a.revenue?b:a,st.byHour[0]);
   const monthMap={};
-  (dashMonthly||orders||[]).filter(o=>o.status==='done').forEach(o=>{
-    const m=mytDateStr(o.created_at).slice(0,7);
+  (dashMonthly||orders||[])
+    .filter(o=>o.status!=='cancelled'&&isPaid(o)).forEach(o=>{
+    const m=businessDateStr(o.created_at).slice(0,7);
     if(!monthMap[m]) monthMap[m]={month:m,orders:0,revenue:0};
     monthMap[m].orders++;
     monthMap[m].revenue=r2(monthMap[m].revenue+Number(o.total||0));
   });
   const monthly=Object.values(monthMap).sort((a,b)=>a.month<b.month?-1:1);
   return Object.assign({},st,{
-    perTableAvg:tables.size?r2(st.revenue/tables.size):0,
+    perTableAvg:tables.size?r2(st.byType.dinein.revenue/tables.size):0,
     tablesUsed:tables.size,seatings,
     turnoverPerTable:tableCount?Math.round(seatings/tableCount*100)/100:0,
     avgDurationMin:durCount?Math.round(durTotal/durCount):0,
@@ -9755,24 +9807,23 @@ function reconData(){ const d=LS.get(reconKey(),null);
     (d&&typeof d==='object')?d:{}); }
 function reconNum(v){ return Number(v)||0; }
 function reconMoney(v){ return money(v).replace(/^RM/,'RM '); }
-/* v2 identity: diff = (cash counted - float + cash expense) + transfer net
-   - (paid total - refunds). Cash counted already includes the float and is
-   already after refunds/expenses left the drawer, so float is deducted,
-   expense added back, and refunds reduce expected instead of actual. */
+/* deploy146 identity: diff = (cash counted - float + cash expense)
+   + transfer net - paid total. Order totals are already net of
+   returns/refunds, so the manual refund field is record-only;
+   deducting it again double-counted every refund. */
 function reconDiff(st,d){ return r2((reconNum(d.cash)-reconNum(d.float)
-  +reconNum(d.expense))+reconNum(d.transfer)
-  -(st.paidAmount-reconNum(d.refund))); }
+  +reconNum(d.expense))+reconNum(d.transfer)-st.paidAmount); }
 function reconDiffText(diff){ return Math.abs(diff)<0.005?'✓ Balanced 对平':
   'Difference 差额 '+reconMoney(diff)+(diff<0?' (short 少收)':' (over 多收)'); }
 function reconBreakdownText(st,d){
   const cashNet=r2(reconNum(d.cash)-reconNum(d.float)+reconNum(d.expense));
   const actual=r2(cashNet+reconNum(d.transfer));
-  const expected=r2(st.paidAmount-reconNum(d.refund));
+  const expected=r2(st.paidAmount);
   return 'Cash net 现金净额 '+reconMoney(cashNet)+' (counted 实点 '+reconMoney(reconNum(d.cash))+
     ' − float 备用金 '+reconMoney(reconNum(d.float))+' + expense 支出 '+reconMoney(reconNum(d.expense))+
     ') + Transfer 转账 '+reconMoney(reconNum(d.transfer))+' = Actual 实收 '+reconMoney(actual)+
-    ' · Expected net 应收净额 '+reconMoney(expected)+' (paid 已付 '+reconMoney(st.paidAmount)+
-    ' − refund 退款 '+reconMoney(reconNum(d.refund))+')'; }
+    ' · Expected 应收已付 '+reconMoney(expected)+' (paid 已付, already net of refunds 已扣退款'+
+    (reconNum(d.refund)?', refund recorded 退款记录 '+reconMoney(reconNum(d.refund)):'')+')'; }
 /* Snapshot for Close day: only the single-day recon for closingDate itself
    (qr_recon_<date>_<date>), never a multi-day range entry. Returns null when
    nothing was filled in, so a blank panel does not save a fake shortfall. */
@@ -9790,11 +9841,14 @@ function reconSnapshotForClosing(dateStr,st){
 function reconPanelHTML(st,orders){
   const d=reconData(), diff=reconDiff(st,d);
   const list=orders||[];
-  const unpaid=list.filter(o=>o.status==='done'&&!isPaid(o));
-  const active=list.filter(o=>['pending','cooking','served'].includes(o.status));
+  const unpaid=list.filter(o=>
+    (o.status==='done'||o.status==='delivered')&&!isPaid(o));
+  const active=list.filter(o=>
+    ['pending','confirmed','cooking','served'].includes(o.status));
   const cancelled=list.filter(o=>o.status==='cancelled');
   const sumAmt=arr=>r2(arr.reduce((n,o)=>n+Number(o.total||0),0));
-  const printToday=printQueue().filter(j=>mytDateStr(j.at)===mytDateStr())
+  const printToday=printQueue()
+    .filter(j=>businessDateStr(j.at)===businessDateStr())
     .reduce((n,j)=>n+(Number(j.tickets)||0),0);
   const cell=(l,v,sub)=>'<div class="recon-cell"><div class="rl">'+l+'</div>'+
     '<div class="rv">'+v+'</div>'+(sub?'<div style="color:var(--mut);font-size:12px">'+sub+'</div>':'')+'</div>';
@@ -9835,11 +9889,11 @@ function reconPanelHTML(st,orders){
   return '<div class="dash-panel recon-panel" id="recon-panel">'+
     '<h4>Reconciliation 快速对账</h4>'+
     '<p class="hint">Difference 差额 = (Cash counted 现金实点 − Float 备用金 '+
-    '+ Cash expense 现金支出) + Transfer net 转账净到账 − (Paid 已付 − Refund 退款)'+
+    '+ Cash expense 现金支出) + Transfer net 转账净到账 − Paid 已付（已扣退款，不重复扣）'+
     ' · Saved here 本机保存, to cloud on Close day 关账存云端</p>'+
     '<div class="recon-grid">'+
     cell('EXPECTED PAID 应收已付',money(st.paidAmount),orderCountText(st.paidOrders))+
-    cell('UNPAID DONE 完成未付',money(st.unpaidAmount),orderCountText(st.unpaidOrders))+
+    cell('UNPAID DONE 完成未付',money(st.doneUnpaidAmount),orderCountText(st.doneUnpaidOrders))+
     cell('OPEN 进行中',reconMoney(sumAmt(active)),orderCountText(active.length))+
     /* deploy142: was 单桌 51 8 (slash stripped, units missing) */
     cell('ORDERS & TABLES 订单与桌数',
@@ -9855,7 +9909,7 @@ function reconPanelHTML(st,orders){
     inp('float','FLOAT 备用金 RM',d.float,'Change money 找零金, deduct 扣掉')+
     inp('transfer','TRANSFER NET 转账净到账 RM',d.transfer,'TNG DuitNow actual received 实际到账')+
     inp('expense','CASH EXPENSE 现金支出 RM',d.expense,'Ice misc 买冰杂费 · taken out 已拿走, add back 加回')+
-    inp('refund','REFUND 退款 RM',d.refund,'Already returned 已退回顾客')+
+    inp('refund','REFUND 退款 RM',d.refund,'Record only 只记录 · already netted 已在已付里扣')+
     '<div class="recon-cell"><div class="rl">NOTE 差额原因</div>'+
     '<input type="text" id="recon-note" value="'+esc(d.note||'')+
     '" placeholder="reason 原因"></div></div>'+
@@ -9866,8 +9920,10 @@ function reconPanelHTML(st,orders){
 }
 function reconReceiptHTML(st,orders){
   const d=reconData(), diff=reconDiff(st,d), list=orders||[];
-  const unpaid=list.filter(o=>o.status==='done'&&!isPaid(o));
-  const active=list.filter(o=>['pending','cooking','served'].includes(o.status));
+  const unpaid=list.filter(o=>
+    (o.status==='done'||o.status==='delivered')&&!isPaid(o));
+  const active=list.filter(o=>
+    ['pending','confirmed','cooking','served'].includes(o.status));
   const cancelled=list.filter(o=>o.status==='cancelled');
   const sumAmt=arr=>r2(arr.reduce((n,o)=>n+Number(o.total||0),0));
   const row=(en,zh,val)=>'<div class="rc-row"><span>'+en+
@@ -9916,13 +9972,13 @@ function dashboardHTML(){
     '<div class="sl">'+label+' '+zh+'</div><div class="sv">'+val+'</div>' +
     (sub?'<div class="ss">'+sub+'</div>':'')+'</div>';
   const kpis={
-    revenue:stat('Revenue','营业额（已完成）',money(st.revenue),
-      'All non-cancelled 未取消合计 '+money(st.revenueAll),true),
+    revenue:stat('Revenue','营业额（已付）',money(st.revenue),
+      'Due 应收（已付+未付） '+money(st.revenueAll),true),
     orders:stat('Orders','订单总数',st.totalOrders,
       'Done 已完成 '+st.completed+' · Cancelled 已取消 '+st.cancelled+
       ' · Open 进行中 '+st.active),
     avgTicket:stat('Avg order','平均单价',money(st.avgOrder),
-      'per completed order 每完成单 · Items sold 售出件数 '+st.itemsSold),
+      'per paid order 每已付单 · Items sold 售出件数 '+st.itemsSold),
     perTable:stat('Per table','每桌平均消费',money(st.perTableAvg),
       st.tablesUsed+' tables used 用过桌数 / '+tableCount+' tables 桌'),
     turnover:stat('Turnover','翻台',st.seatings+' seatings 桌次',
@@ -9981,8 +10037,8 @@ function dashboardHTML(){
       '<div class="rank-row"><span>Paid 已付款:&nbsp;<span style="color:var(--mut)">'+
         st.paidOrders+' 单</span></span><b>'+money(st.paidAmount)+'</b></div>' +
       '<div class="rank-row"><span>Done unpaid 完成未付:&nbsp;<span style="color:var(--mut)">'+
-        st.unpaidOrders+' 单</span></span><b>'+money(st.unpaidAmount)+'</b></div>' +
-      '<div class="rank-row"><span>Open unpaid 进行中未付:&nbsp;<span style="color:var(--mut)">'+st.active+' 单</span></span><b>'+money((orders||[]).filter(o=>['pending','cooking','served'].includes(o.status)&&!isPaid(o)).reduce((n,o)=>n+Number(o.total||0),0))+'</b></div>' +
+        st.doneUnpaidOrders+' 单</span></span><b>'+money(st.doneUnpaidAmount)+'</b></div>' +
+      '<div class="rank-row"><span>Open unpaid 进行中未付:&nbsp;<span style="color:var(--mut)">'+(orders||[]).filter(o=>['pending','confirmed','cooking','served'].includes(o.status)&&!isPaid(o)).length+' 单</span></span><b>'+money((orders||[]).filter(o=>['pending','confirmed','cooking','served'].includes(o.status)&&!isPaid(o)).reduce((n,o)=>n+Number(o.total||0),0))+'</b></div>' +
       '<div class="dash-note" style="margin-top:9px">'+
       'Counter payment is marked manually on each order card. 柜台付款在订单卡上手动标记。</div></div>',
     reviews:(()=>{ const rv=dashReviews||{avg:0,count:0,reviews:[]};
@@ -10000,7 +10056,7 @@ function dashboardHTML(){
         esc(fmtDateTime(r.created_at))+'</span></div>').join('')
         : '<div class="dash-empty">No reviews yet 暂无评价</div>')+'</div>'; })(),
     monthly:'<div class="card"><h3>Monthly summary 月度汇总</h3>'+
-      '<p class="dash-note">Last 6 months, completed 近六个月已完成</p>' +
+      '<p class="dash-note">Last 6 business months, paid 近六个营业月已付</p>' +
       (st.monthly.length ? dashBarRows(st.monthly.map(m=>({
         label:m.month,value:m.revenue,
         text:money(m.revenue)+' · '+m.orders+'单'})))
@@ -10028,10 +10084,10 @@ function dashboardHTML(){
       '</div></div>';
   }
   if(reconOn()) html+=reconPanelHTML(st,orders);
-  if(st.unpaidOrders)
+  if(st.doneUnpaidOrders)
     html+='<div class="table-lock-banner" role="alert" style="margin:12px 0"><b>'+
-      'Done unpaid orders remain 完成未付订单：'+st.unpaidOrders+' · '+
-      money(st.unpaidAmount)+'</b><span class="lock-note">'+
+      'Done unpaid orders remain 完成未付订单：'+st.doneUnpaidOrders+' · '+
+      money(st.doneUnpaidAmount)+'</b><span class="lock-note">'+
       'Collect payment before closing 结账前先收款</span></div>';
   const kpiIds=dashWidgetOrder().filter(id=>kpis[id]&&dashWidgetOn(id));
   if(kpiIds.length)
@@ -10049,18 +10105,19 @@ function adminClosingHTML(){
   if(!closingDate) closingDate=businessDateStr();
   if(!closingOrders && !closingLoading) setTimeout(()=>loadClosing(false),0);
   let html='<div class="closing-head"><div>' +
-    '<h3 style="margin:0 0 4px">Closing 结账统计</h3>' + (()=>{const orders=closingOrders||[];const due=orders.filter(o=>o.status!=='cancelled').reduce((a,o)=>a+Number(o.total||0),0);/* deploy137 Copilot P1-2: isPaid() not o.paid - legacy paid=false+paid_method is received, not unpaid */const got=orders.filter(o=>o.status!=='cancelled'&&isPaid(o)).reduce((a,o)=>a+Number(o.total||0),0);const diff=got-due;const refund=orders.reduce((a,o)=>a+(o.return_items||[]).filter(r=>r.paid||r.prev_paid||isPaid(o)).reduce((x,r)=>x+Number(r.amount||0),0)+(o.refund_ledger||[]).reduce((x,r)=>x+Number(r.amount||0),0),0);const unpaid=orders.filter(o=>o.status!=='cancelled'&&!isPaid(o)).length;const undel=orders.filter(o=>o.order_type==='takeaway'&&o.status==='done').length;const col=diff===0?'#2FA84F':(diff<0?'#E5484D':'#C9A227');const label=diff===0?'平账 Balanced':(diff<0?'少收 Short':'多收 Over');return '<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:end;margin:8px 0"><span>应收 Due <b style="font-size:24px;color:#C9A227">'+money(due)+'</b></span><span>实收 Received <b style="font-size:24px;color:#C9A227">'+money(got)+'</b></span><span style="font-size:32px;font-weight:900;color:'+col+'">'+label+' '+money(diff)+'</span></div>'+((unpaid||undel)?'<div style="background:#3A1D1F;color:#ffd9db;border-radius:10px;padding:8px 12px;font-weight:900;margin:6px 0">⚠ 未付 '+unpaid+' 单 · 未交付 '+undel+' 单（不计入实收）</div>':'<div style="color:#2FA84F;font-weight:900">✓ 无未付/未交付</div>')+'<div style="color:'+(refund?'#7C5CD6':'#888')+';font-weight:900">退款 Refunds -'+money(refund)+'</div>'})() +
+    '<h3 style="margin:0 0 4px">Closing 结账统计</h3>' + (()=>{const st=closingStats(closingOrders||[],closingDate);const due=st.revenueAll,got=st.revenue,diff=r2(got-due);const col=diff===0?'#2FA84F':(diff<0?'#E5484D':'#C9A227');const label=diff===0?'平账 Balanced':(diff<0?'少收 Short':'多收 Over');return '<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:end;margin:8px 0"><span>应收 Due <b style="font-size:24px;color:#C9A227">'+money(due)+'</b></span><span>实收 Received <b style="font-size:24px;color:#C9A227">'+money(got)+'</b></span><span style="font-size:32px;font-weight:900;color:'+col+'">'+label+' '+money(Math.abs(diff))+'</span></div>'+((st.unpaidOrders||st.takeawayUndelivered)?'<div style="background:#3A1D1F;color:#ffd9db;border-radius:10px;padding:8px 12px;font-weight:900;margin:6px 0">⚠ 未付 '+st.unpaidOrders+' 单 · 外带未交付 '+st.takeawayUndelivered+' 单（不计入实收）</div>':'<div style="color:#2FA84F;font-weight:900">✓ 无未付/未交付</div>')+'<div style="color:'+(st.refundAmount?'#7C5CD6':'#888')+';font-weight:900">退款 Refunds -'+money(st.refundAmount)+'（已从实收扣除）</div>'})() +
     '<div style="color:var(--mut);font-size:13px">Business day (MYT) 营业日 · '+
-      esc(closingDate)+' · Cutoff 切点 '+String(businessCutoffHour()).padStart(2,'0')+':00'+
+      esc(closingDate)+' · '+esc(businessRangeLabel(closingDate))+
+      ' · Cutoff 切点 '+String(businessCutoffHour()).padStart(2,'0')+':00'+
       (closingSnapshot?' &nbsp;<span class="closed-badge">Closed 已结账</span>':'')+
     '</div></div>' +
     '<div class="closing-actions no-print">' +
-    '<span class="field"><label>Date 日期</label>' +
+    '<span class="field"><label>Business date 营业日（开始日）</label>' +
     '<input type="date" id="closing-date" value="'+esc(closingDate)+'"></span>' +
     '<button class="mini-btn" id="closing-csv">Export CSV 导出</button>' +
-    '<span class="field"><label>From 起</label>' +
+    '<span class="field"><label>From business day 起（营业日）</label>' +
     '<input type="date" id="csv-from" value="'+esc(closingDate)+'"></span>' +
-    '<span class="field"><label>To 止</label>' +
+    '<span class="field"><label>To business day 止（营业日）</label>' +
     '<input type="date" id="csv-to" value="'+esc(closingDate)+'"></span>' +
     '<button class="mini-btn" id="closing-csv-range">Export CSV range 导出CSV区间</button>' +
     '<button class="mini-btn" id="closing-csv-all">Export CSV all 导出CSV全部</button>' +
@@ -10282,8 +10339,8 @@ async function loadInvSales(){
   if(invSales7||invSalesLoading) return;
   invSalesLoading=true;
   try{
-    const to=mytDateStr();
-    const from=mytDateStr(new Date(Date.now()-6*86400000));
+    const to=businessDateStr();
+    const from=businessDateStr(new Date(Date.now()-6*86400000));
     const orders=await DB.listOrdersRange(from,to)||[];
     const sold={};
     orders.filter(o=>o.status!=='cancelled').forEach(o=>
@@ -10799,7 +10856,7 @@ function bindAdminTab(){
     b.disabled=true;
     try{
       if(!await promptClosingPinForBackup('Export backup','导出备份')) return;
-      const d=await downloadBackup(closingDate||mytDateStr());
+      const d=await downloadBackup(closingDate||businessDateStr());
       toast('Backup downloaded 备份已下载：菜单 '+d.menu_items.length+
         ' · 订单 '+d.orders.length); }
     catch(e){ toast('Backup failed 备份失败：'+e.message); }
@@ -11237,7 +11294,7 @@ function bindAdminTab(){
     };
     const dateInp=document.getElementById('closing-date');
     if(dateInp) dateInp.onchange=()=>{
-      closingDate=dateInp.value||mytDateStr();
+      closingDate=dateInp.value||businessDateStr();
       closingOrders=null; closingSnapshot=null;
       dashOrders=null; dashMonthly=null; dashLoadedAt=0;
       drawAdmin(); loadClosing(true);
@@ -11354,8 +11411,8 @@ function bindAdminTab(){
         .reduce((n,o)=>n+Number(o.total||0),0));
       const warn=(st.active?('\n⚠ Open 进行中 '+orderCountText(st.active)+' '+
           money(activeAmt).replace(/^RM/,'RM ')+' not finished 未完成 — tomorrow will not balance 明天对不上.'):'')+
-        (st.unpaidOrders?('\n⚠ Done unpaid 完成未付 '+orderCountText(st.unpaidOrders)+' '+
-          money(st.unpaidAmount).replace(/^RM/,'RM ')+' not collected 还没收款.'):'');
+        (st.doneUnpaidOrders?('\n⚠ Done unpaid 完成未付 '+orderCountText(st.doneUnpaidOrders)+' '+
+          money(st.doneUnpaidAmount).replace(/^RM/,'RM ')+' not collected 还没收款.'):'');
       if(!await confirmDialog('Close day '+closingDate+'？今日结账？',
         'Revenue 营业额 '+money(st.revenue)+' · Orders 订单 '+st.totalOrders+warn,
         'Close day 结账',false)) return;
