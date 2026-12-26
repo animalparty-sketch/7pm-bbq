@@ -1653,6 +1653,7 @@ function customerErrorText(e){
   if(msg.includes('RATE_LIMIT_PENDING')) return 'Too many pending orders — please wait for staff to accept 待接单太多，请等店员接单后再点';
   if(msg.includes('RATE_LIMIT_TOO_FAST')) return 'Too fast — wait '+orderCooldownSeconds()+' seconds between orders, then retry. 下单太快，请稍后再试。';
   if(msg.includes('RATE_LIMIT_TABLE')) return 'This table has too many pending orders — please ask staff 本桌待接单太多，请找店员';
+  if(msg.includes('MERGED_TABLE_DISABLED')) return 'This table is merged — please scan the primary table QR or ask staff 本桌已拼桌，请扫主桌二维码点餐或找店员';
   if(msg.includes('TABLE_IN_USE')) return 'Table in use 本桌使用中，请找店员';
   if(msg.includes('EMPTY_ORDER')) return 'Empty order 空订单';
   if(/failed to fetch|network|load failed/i.test(msg))
@@ -2378,8 +2379,11 @@ const TABLE_SESSION_TTL_MS=6*60*60*1000;
 const TABLE_JOIN_WINDOW_MS=5*60*1000;
 function deviceToken(){
   let t=LS.get('qr_device_token','');
-  if(!t || String(t).length<16){ t=uid()+'-'+uid(); LS.set('qr_device_token',t); }
-  return String(t);
+  /* deploy123: a non-string/short stored value (legacy/corrupt)
+     made table_session_orders reject the token (<16) and the
+     guest saw restricted forever. Always return a long string. */
+  if(typeof t!=='string' || t.length<32){ t=uid()+'-'+uid(); LS.set('qr_device_token',t); }
+  return t;
 }
 function rotateDeviceToken(){
   const t=uid()+'-'+uid(); LS.set('qr_device_token',t); return t;
@@ -3047,11 +3051,19 @@ const DB = {
     if(error) throw error;
     return data;
   },
-  async mergeTables(primary,secondary){
+  async mergeTables(primary,secondary,mode){
     const r=await merchantRpc('merchant_merge_tables',
-      {p_primary_table:String(primary),p_secondary_table:String(secondary)});
+      {p_primary_table:String(primary),p_secondary_table:String(secondary),
+       p_mode:mode==='disable'?'disable':'release'});
     if(r.missing) throw new Error('MERGE_NOT_READY');
     return r.data;
+  },
+  async tableMergeStatus(table){
+    if(!LIVE) return {merged:false,merged_disabled:false};
+    const {data,error}=await sb.rpc('table_merge_status',
+      {p_table_no:String(table||'')});
+    if(error) return {merged:false,merged_disabled:false}; /* pre-123 backend */
+    return data||{merged:false,merged_disabled:false};
   },
   async unmergeTable(secondary){
     const r=await merchantRpc('merchant_unmerge_table',
@@ -4235,7 +4247,17 @@ function idleBannerHTML(){
     '请重新扫桌上二维码点餐。</span></span>'+
     '<span class="rescan-scan-cta">Scan now 点击扫码 ›</span></div>';
 }
+function tableMergedDisabled(table){
+  const t=table===undefined?tableNo:table;
+  return !!(t && tableSessionStatus && tableSessionStatus.merged_disabled &&
+    String(tableSessionStatus.table_no||t)===String(t));
+}
 function orderingBlockedToast(){
+  if(tableMergedDisabled()){
+    toast('本桌已拼桌禁用，请扫主桌 T'+(tableSessionStatus.merged_primary||'')+
+      ' 二维码点餐 Table merged — scan the primary table QR');
+    return;
+  }
   if(orderingMode==='takeaway'){
     toast('Takeaway is closed now 外带暂未开放'); return;
   }
@@ -4248,6 +4270,7 @@ function tableOrderingBlocked(table){
   if(orderingMode==='takeaway')
     return typeof twOpen!=='undefined' && !twOpen;
   const t=table===undefined?tableNo:table;
+  if(tableMergedDisabled(t)) return true;
   if(tableIdleLocked()) return true;
   if(tableDeviceBlocked(t)) return true;
   if(tableSessionEnded(t)) return true;
@@ -4340,6 +4363,14 @@ function drawTableLockBanner(){
   if(tableIdleLocked()){ slot.innerHTML=idleBannerHTML(); return; }
   if(!tableNo){ slot.innerHTML=''; return; }
   if(tableDeviceBlocked()){ slot.innerHTML=deviceBlockedBannerHTML(); return; }
+  if(tableMergedDisabled()){
+    slot.innerHTML='<div class="table-lock-banner" id="table-merged-banner" role="alert">'+
+      '<span><b>本桌已拼桌 Table merged · T'+esc(tableNo)+' → 主桌 T'+
+      esc(tableSessionStatus.merged_primary||'')+'</b><br>'+
+      '<span class="lock-note">本桌二维码已禁用，请扫主桌二维码点餐，或找店员。下方本桌订单只读显示。'+
+      'This table QR is disabled — scan the primary table QR to order, or ask staff. Table orders below are read-only.</span></span></div>';
+    return;
+  }
   if(tableSessionEnded()){ slot.innerHTML=sessionEndedBannerHTML(); return; }
   if(!tableSessionStatus.active){ slot.innerHTML=''; return; }
   if(tableOrderingBlocked()){
@@ -4372,7 +4403,15 @@ async function refreshTableSessionStatus(redraw){
     return tableSessionStatus;
   }
   const before=JSON.stringify(tableSessionStatus);
-  try{ tableSessionStatus=await DB.getTableSessionStatus(tableNo); }
+  try{
+    const [st,mg]=await Promise.all([DB.getTableSessionStatus(tableNo),
+      DB.tableMergeStatus(tableNo).catch(()=>null)]);
+    tableSessionStatus=st;
+    if(mg){ tableSessionStatus.merged_disabled=!!mg.merged_disabled;
+      tableSessionStatus.merged_primary=mg.primary_table||null;
+      tableSessionStatus.merge_mode=mg.mode||null;
+      if(mg.merged_disabled) tableSessionStatus.can_order=false; }
+  }
   catch(e){ /* UI fail-open; place_order RPC is authoritative */ return tableSessionStatus; }
   /* 扫码到达只认首查（2 分钟内）：人在店里重新扫桌码，清本桌
      付款/释放冷却直接继续点单（商家取消封锁不清）；首查 ended
@@ -7781,38 +7820,11 @@ function annotateTableSessions(orders){
     o._tableUnpaidTotal=isPaid(o)?0:Number(o.total||0);
     o._billGroupInferred=false;
   });
-  /* deploy122: a NEW unpaid round on a merged table joins the bill
-     group. Backend trigger (deploy122.sql) assigns bill_group_id
-     at insert; this inference is the frontend safety net for
-     pre-SQL / stale-cache rows, so the round lands on the ONE
-     merged card (no duplicate card), the group total moves, and
-     Mark group paid includes it. Only rounds created at/after the
-     table's earliest grouped unpaid round are absorbed, and only
-     while that group still has a recent (36h) unpaid round -- a
-     forgotten group must not swallow a new sitting. Unmerge
-     refreshes from the server (bill_group_id=null, no grouped
-     round left on that table), so inference does not resurrect it. */
-  const groupByTable=new Map();
-  (orders||[]).forEach(o=>{
-    if(!o||!o.bill_group_id||!o.table_no||o.status==='cancelled'||
-       isTakeawayOrder(o)||isPaid(o)) return;
-    const at=new Date(o.created_at).getTime()||0;
-    if(Date.now()-at>36*3600*1000) return;
-    const t=String(o.table_no), cur=groupByTable.get(t);
-    if(!cur||at>cur.at)
-      groupByTable.set(t,{gid:o.bill_group_id,at,
-        first:(cur&&cur.gid===o.bill_group_id)?Math.min(cur.first,at):at});
-    else if(cur.gid===o.bill_group_id)
-      cur.first=Math.min(cur.first,at);
-  });
-  (orders||[]).forEach(o=>{
-    if(!o||o.bill_group_id||!o.table_no||o.status==='cancelled'||
-       isTakeawayOrder(o)||isPaid(o)) return;
-    const g=groupByTable.get(String(o.table_no)); if(!g) return;
-    if((new Date(o.created_at).getTime()||0)<g.first) return;
-    o.bill_group_id=g.gid; o._billGroupId=g.gid;
-    o._billGroupInferred=true;
-  });
+  /* deploy123: NO frontend inference absorbing new rounds into a
+     bill group. In release mode a new party's order on the freed
+     secondary table must stay separate; the backend trigger
+     (deploy122/123.sql) assigns bill_group_id authoritatively
+     (primary/disable join, release does not). SQL first. */
   const byTableDay=new Map();
   (orders||[]).filter(o=>o&&o.table_no&&o.status!=='cancelled'&&!isTakeawayOrder(o)).forEach(o=>{
     const created=new Date(o.created_at);
@@ -8000,7 +8012,16 @@ function openMergeModal(primary){
   mask.className='confirm-mask'; mask.id='merge-modal';
   mask.setAttribute('role','dialog'); mask.setAttribute('aria-modal','true');
   mask.innerHTML='<div class="confirm-box"><h3>Merge 拼桌 · T'+esc(primary)+' Table '+esc(primary)+'号桌</h3>'+
-    '<div class="confirm-meta">选副桌，未付单并入主桌账单组；原桌号保留，副桌释放。<br>Pick the secondary table to merge into T'+esc(primary)+'.</div>'+
+    '<div class="confirm-meta">选副桌，未付单并入主桌账单组一张账单；原桌号保留。<br>Pick the secondary table to merge into T'+esc(primary)+'.</div>' +
+    '<label style="display:block;margin:14px 0 6px;font-weight:800">拼桌方式 Merge mode</label>' +
+    '<label style="display:block;border:2px solid var(--line);border-radius:12px;padding:12px;margin:8px 0;cursor:pointer">' +
+      '<input type="radio" name="merge-mode" value="release" checked> ' +
+      '<b>释放副桌 Release secondary（默认）</b><br>' +
+      '<span class="confirm-meta">客人已移到主桌；副桌立刻空出给下一桌新客人，新单不并入本账单。Customers moved to primary; secondary is free for a new party, new orders there stay separate.</span></label>' +
+    '<label style="display:block;border:2px solid var(--line);border-radius:12px;padding:12px;margin:8px 0;cursor:pointer">' +
+      '<input type="radio" name="merge-mode" value="disable"> ' +
+      '<b>禁用副桌 Disable secondary（物理拼桌）</b><br>' +
+      '<span class="confirm-meta">两桌拼在一起用；副桌二维码禁用到整组付款/拆分，客人扫主桌码点餐。Tables physically joined; secondary QR disabled until group paid/unmerged — order via primary QR.</span></label>' +
     '' +
     '<label style="display:block;margin:14px 0 6px;font-weight:800">副桌 Secondary table</label>'+
     '<select id="merge-secondary" style="width:100%;padding:13px;font-size:18px;border:1px solid var(--line);border-radius:10px">'+
@@ -8034,10 +8055,13 @@ function openMergeModal(primary){
       toast(err.textContent); return; }
     go.disabled=true; go.textContent='拼桌中…';
     try{
-      const r=await DB.mergeTables(primary,secondary);
+      const modeEl=mask.querySelector('input[name="merge-mode"]:checked');
+      const mode=modeEl?modeEl.value:'release';
+      const r=await DB.mergeTables(primary,secondary,mode);
       close();
-      toast('已拼桌 Merged Table '+secondary+' → '+primary+' · RM'+
-        Number((r&&r.group_unpaid_total)||0).toFixed(2));
+      toast('已拼桌 Merged Table '+secondary+' → '+primary+' · '+
+        (mode==='disable'?'副桌已禁用 Secondary disabled':'副桌已释放 Secondary released')+
+        ' · RM'+Number((r&&r.group_unpaid_total)||0).toFixed(2));
       invalidateOpenOrdersCache(); refreshAdmin(true);
     }catch(e){
       err.textContent=mergeErrorText(e); toast(err.textContent);
@@ -8220,7 +8244,7 @@ function tableCardHTML(rounds){
       '<button type="button" class="table-bill-btn" data-table-bill="'+esc(sessionId)+
         '">'+(isGroup?'Print group bill 打印拼桌账单':'Print table bill 打印本桌账单')+'</button>' +
       '<button type="button" class="table-paid-btn" data-table-paid="'+esc(sessionId)+
-        '"'+(canPay?'':' disabled')+'>'+(isGroup
+        '"'+(canPay?'':' aria-disabled="true" style="opacity:.42"')+'>'+(isGroup
           ?'Mark group paid 整组标记已付款 '+money(unpaid)
           :'Mark paid 标记已付款')+'</button>' +
       (!allDone?'<span class="table-paid-note">Complete all rounds first 先完成全部轮次</span>':'') +
@@ -10344,15 +10368,22 @@ function bindAdminTab(){
     annotateTableSessions(adminOrders);
     const rounds=unitRounds(b.dataset.tablePaid);
     const unpaid=rounds.filter(o=>!isPaid(o));
-    if(!rounds.length || !rounds.every(o=>o.status==='done') || !unpaid.length) return;
+    /* deploy123: never silent (T2 residual mark-paid no reaction).
+       Say why, refresh stale state. */
+    if(!rounds.length){ toast('找不到本桌订单，已刷新 No orders found, refreshed'); refreshAdmin(false); return; }
+    if(!unpaid.length){ toast('本桌已全部付款 Already paid'); refreshAdmin(false); return; }
+    if(!rounds.every(o=>o.status==='done')){
+      const open=rounds.filter(o=>o.status!=='done');
+      toast('还有 '+open.length+' 轮未完成（'+open.map(o=>'T'+o.table_no+' '+(STATUS[o.status]||o.status)).join('、')+
+        '），先点完成制作再付款 Complete all rounds first'); return; }
     const ids=unpaid.map(o=>String(o.id));
-    if(ids.some(id=>orderActionBusy.has(id))) return;
+    if(ids.some(id=>orderActionBusy.has(id))){ toast('处理中，请稍等 Processing…'); return; }
     const total=unpaid.reduce((sum,o)=>sum+Number(o.total||0),0);
     const paidIds=[];
     let locked=false, freshIds=[];
     try{
       if(!await confirmPrintedBill({table_no:rounds[0].table_no,total},unpaid,()=>printTableBill(rounds))) return;
-      if(ids.some(id=>orderActionBusy.has(id))) return;
+      if(ids.some(id=>orderActionBusy.has(id))){ toast('处理中，请稍等 Processing…'); return; }
       const freshRounds=unitRounds(b.dataset.tablePaid);
       /* Another device may have paid some rounds while the confirm
          was open: only mark still-unpaid rounds. Rounds added after
@@ -10362,9 +10393,10 @@ function bindAdminTab(){
       const freshUnpaid=freshIncluded.filter(o=>!isPaid(o));
       const newUnpaid=freshRounds.filter(o=>!ids.includes(String(o.id)) && !isPaid(o));
       if(!freshIncluded.length || !freshIncluded.every(o=>o.status==='done') ||
-         !freshUnpaid.length){ refreshAdmin(false); return; }
+         !freshUnpaid.length){
+        toast('订单状态已变化，已刷新 Order changed, refreshed'); refreshAdmin(false); return; }
       freshIds=freshUnpaid.map(o=>String(o.id));
-      if(freshIds.some(id=>orderActionBusy.has(id))) return;
+      if(freshIds.some(id=>orderActionBusy.has(id))){ toast('处理中，请稍等 Processing…'); return; }
       freshIds.forEach(id=>orderActionBusy.add(id)); locked=true; b.disabled=true;
       for(const o of freshUnpaid){
         await DB.setPaid(o.id,true,false); paidIds.push(String(o.id));
@@ -10416,8 +10448,9 @@ function bindAdminTab(){
 
   main.querySelectorAll('[data-paid-toggle]').forEach(b=>b.onclick=async()=>{
     const id=b.dataset.id, paid=b.dataset.paidToggle==='true';
-    if(orderActionBusy.has(String(id))) return;
-    const o=findAdminOrder(id); if(!o) return;
+    if(orderActionBusy.has(String(id))){ toast('处理中，请稍等 Processing…'); return; }
+    const o=findAdminOrder(id);
+    if(!o){ toast('找不到订单，已刷新 Order not found, refreshed'); refreshAdmin(false); return; }
     let locked=false;
     try{
       if(paid && o.bill_group_id){
@@ -10430,9 +10463,12 @@ function bindAdminTab(){
       }else if(paid){
         if(!await confirmPrintedBill(o,[o],()=>printOrderReceipt(o))) return;
       }
-      if(orderActionBusy.has(String(id))) return;
+      if(orderActionBusy.has(String(id))){ toast('处理中，请稍等 Processing…'); return; }
       const cur=findAdminOrder(id);
       if(!cur || cur.status!=='done' || isPaid(cur)===paid){
+        toast(!cur?'找不到订单，已刷新 Order not found, refreshed'
+          :cur.status!=='done'?'先完成制作再付款 Complete first, then Paid'
+          :'状态已变化，已刷新 Already '+(paid?'paid 已付款':'unpaid 未付款'));
         refreshAdmin(false); return; }
       /* deploy120: paying any round of a merged group pays ALL
          group unpaid rounds in one action. */
@@ -10442,7 +10478,7 @@ function bindAdminTab(){
         if(gUnpaid.some(o=>o.status!=='done')){
           toast('Complete all group rounds first 先完成拼桌全部轮次'); return; }
         const gIds=gUnpaid.map(o=>String(o.id));
-        if(gIds.some(x=>orderActionBusy.has(x))) return;
+        if(gIds.some(x=>orderActionBusy.has(x))){ toast('处理中，请稍等 Processing…'); return; }
         gIds.forEach(x=>orderActionBusy.add(x));
         try{
           for(const go of gUnpaid) await DB.setPaid(go.id,true,false);
