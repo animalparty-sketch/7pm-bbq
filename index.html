@@ -3389,6 +3389,17 @@ const DB = {
     if(error) return {merged:false,merged_disabled:false}; /* pre-123 backend */
     return data||{merged:false,merged_disabled:false};
   },
+  /* deploy149: primary/secondary labels. Additive RPC returns
+     primary_table + member modes per bill group; null when the
+     SQL has not run yet (caller falls back to table_merge_status
+     matched by bill_group_id, never guesses). */
+  async billGroupInfo(ids){
+    if(!LIVE || !ids || !ids.length) return null;
+    const r=await merchantRpc('merchant_bill_group_info',
+      {p_bill_group_ids:ids});
+    if(r.missing) return null;
+    return Array.isArray(r.data)?r.data:[];
+  },
   /* deploy136 (Gemini P0-1): atomic group pay. Returns paid ids,
      or null when the RPC is not deployed yet (caller falls back
      to per-round loop WITH rollback). Throws on real failure;
@@ -7356,6 +7367,12 @@ function closingStats(orders,dateStr){
     preOpenOrders:preOpen.length,
     preOpenAmount:sum(preOpen.filter(o=>o.status!=='cancelled')),
     preOpenCancelled:preOpen.filter(o=>o.status==='cancelled').length,
+    /* deploy149: cancelled check-only counts must reconcile with
+       the all-orders list (53) even when every cancelled order is
+       pre-open and counted cancelled is 0. Money stays excluded. */
+    cancelledAll:allOrders.filter(o=>o.status==='cancelled').length,
+    cancelledAmountAll:sum(allOrders.filter(o=>o.status==='cancelled')),
+    preOpenCancelledAmount:sum(preOpen.filter(o=>o.status==='cancelled')),
     businessStartMinutes:effectiveBusinessStartMinutes(),
     businessStartLabel:businessStartLabel(effectiveBusinessStartMinutes()),
     openUnpaidOrders:openUnpaid.length,
@@ -7452,7 +7469,10 @@ function closingReceiptHTML(st){
       rcDishHTML(d)+' × '+d.qty+'</span><span>'+money(d.revenue)+'</span></div>').join('')
       || '<div class="rc-meta">—</div>') +
     '<div class="rc-hr"></div>' +
-    row('Cancelled','已取消',st.cancelled+' · '+money(st.cancelledAmount)) +
+    row('Cancelled','已取消',
+      (st.cancelledAll!=null?st.cancelledAll:st.cancelled)+' · '+
+      money(st.cancelledAmountAll!=null?st.cancelledAmountAll:st.cancelledAmount)+
+      (st.preOpenCancelled?' (pre-open 开业前 '+st.preOpenCancelled+')':'')) +
     row('Refunds','退款退货',money(st.refundAmount||0)) +
     '<div class="rc-meta" style="margin-top:10px">Closed at <span class="rc-zh">结账时间</span> '+
       esc(fmtMYT(new Date().toISOString()))+'</div>' +
@@ -8262,7 +8282,16 @@ let refreshAdminTimer=null;function refreshAdminDebounced(){clearTimeout(refresh
     try{ localStorage.setItem('qr_known_orders',JSON.stringify(
       {d:new Date().toDateString(),
        ids:[...knownOrderIds].slice(-2000)})); }catch(e){}
-    adminOrders = orders; if(adminTableFilter&&!orders.some(o=>isOpenTableOrder(o)&&!isTakeawayOrder(o)&&String(o.table_no)===String(adminTableFilter)))adminTableFilter=null; adminMenu = menu; adminTableSessions = sessions || [];
+    adminOrders = orders;
+    /* deploy149: label primary/secondary; fire-and-forget so a slow
+       info RPC never delays the board, redraw once labels land. */
+    refreshBillGroupInfo(orders).then(changed=>{
+      const ae=document.activeElement;
+      const typing=ae&&/^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)&&
+        ae.closest&&ae.closest('#admin-main');
+      if(changed&&!typing&&document.getElementById('admin-main'))
+        drawAdmin();
+    }).catch(()=>{}); if(adminTableFilter&&!orders.some(o=>isOpenTableOrder(o)&&!isTakeawayOrder(o)&&String(o.table_no)===String(adminTableFilter)))adminTableFilter=null; adminMenu = menu; adminTableSessions = sessions || [];
     adminDeviceBlocks = blocks || [];
     /* don't wipe a half-typed stock/menu form on the 5s poll */
     const ae = document.activeElement;
@@ -8667,6 +8696,100 @@ if(!window.__mergeClickBound){ window.__mergeClickBound=true;
     catch(err){ toast('Merge failed 拼桌打开失败：'+(err.message||err)); }
   });
 }
+/* deploy149 (hang: 标一下主桌/副桌): merchant order payload has
+   bill_group_id but no primary_table, so labels came out as a bare
+   T15+T1 and nobody could tell which was primary. Cache group info
+   keyed by group+member tables (merge/unmerge changes the tables,
+   so a stale primary cannot survive); unknown -> no role label. */
+let billGroupInfoCache={};
+function billGroupInfoOf(groupId){
+  return groupId?billGroupInfoCache[String(groupId)]||null:null;
+}
+function groupRoleOf(groupId,table){
+  const info=billGroupInfoOf(groupId);
+  if(!info || !info.primary_table) return '';
+  return String(info.primary_table)===String(table)?'primary':'secondary';
+}
+function groupRoleLabel(groupId,table,short){
+  const role=groupRoleOf(groupId,table);
+  if(!role) return '';
+  if(short) return role==='primary'?'主':'副';
+  const info=billGroupInfoOf(groupId);
+  const mode=info&&info.modes?info.modes[String(table)]:'';
+  const modeZh=role==='secondary'
+    ?(mode==='disable'?'·禁用':mode==='release'?'·释放':''):'';
+  return role==='primary'?'主桌 Primary':'副桌 Secondary'+modeZh;
+}
+function groupTablesLabel(groupId,tables,short){
+  const info=billGroupInfoOf(groupId);
+  const ordered=(tables||[]).slice().sort((a,b)=>{
+    if(info&&info.primary_table){
+      if(String(a)===String(info.primary_table)) return -1;
+      if(String(b)===String(info.primary_table)) return 1;
+    }
+    return Number(a)-Number(b)||String(a).localeCompare(String(b));
+  });
+  return ordered.map(t=>'T'+t+groupRoleLabel(groupId,t,short)).join('+');
+}
+async function refreshBillGroupInfo(orders){
+  const byGroup={};
+  (orders||[]).forEach(o=>{
+    if(o.bill_group_id&&o.status!=='cancelled'&&o.table_no)
+      (byGroup[String(o.bill_group_id)]=
+        byGroup[String(o.bill_group_id)]||new Set()).add(String(o.table_no));
+  });
+  const need=Object.entries(byGroup).filter(([gid,tables])=>{
+    const hit=billGroupInfoCache[gid];
+    return !hit || hit.sig!==[...tables].sort().join(',')
+      || Date.now()-hit.at>5*60*1000;
+  });
+  if(!need.length) return false;
+  let changed=false;
+  const put=(gid,primary,modes)=>{
+    if(!primary) return;
+    const sig=[...byGroup[gid]].sort().join(',');
+    const old=billGroupInfoCache[gid];
+    if(!old||old.primary_table!==String(primary)||old.sig!==sig)
+      changed=true;
+    billGroupInfoCache[gid]={primary_table:String(primary),
+      modes:modes||{},sig,at:Date.now()};
+  };
+  try{
+    const rows=await DB.billGroupInfo(need.map(x=>x[0]));
+    if(rows){
+      rows.forEach(r=>{
+        const modes={};
+        (r.members||[]).forEach(m=>{ modes[String(m.table_no)]=m.mode; });
+        put(String(r.bill_group_id),r.primary_table,modes);
+      });
+      return changed;
+    }
+  }catch(e){ /* fall through to per-table status */ }
+  /* pre-149 SQL fallback: table_merge_status returns the LATEST
+     group for a table; only trust it when bill_group_id matches
+     this card's group (release table in old G1 + new G2 must not
+     label G1 with G2's primary). */
+  await Promise.all(need.map(async([gid,tables])=>{
+    for(const t of tables){
+      try{
+        const st=await DB.tableMergeStatus(t);
+        if(st&&String(st.bill_group_id||'')===gid&&st.primary_table){
+          const modes={}; modes[String(t)]=st.mode||'';
+          if(String(st.primary_table)!==String(t)){
+            try{
+              const ps=await DB.tableMergeStatus(st.primary_table);
+              if(ps&&String(ps.bill_group_id||'')===gid)
+                modes[String(st.primary_table)]=ps.mode||'primary';
+            }catch(e){}
+          }
+          put(gid,st.primary_table,modes);
+          return;
+        }
+      }catch(e){}
+    }
+  }));
+  return changed;
+}
 function openMergeModal(primary){
   primary=String(primary);
   /* deploy122: annotate first so a post-merge round on the
@@ -8818,8 +8941,13 @@ function orderCardHTML(o,opts){
     done:'', cancelled:''
   }[o.status]||'';
   const headTitle=merged
-    ? '<span class="round-title">'+(round===1?'Round 1 第一轮'
-        :'Add-on Round '+round+' 加菜第'+round+'轮')+'</span>'
+    ? '<span class="round-title lang-keep">'+(round===1?'Round 1 第一轮'
+        :'Add-on Round '+round+' 加菜第'+round+'轮')+
+      (o.bill_group_id&&o.table_no
+        ?' · T'+esc(o.table_no)+
+          (groupRoleLabel(o.bill_group_id,o.table_no)
+            ?' '+groupRoleLabel(o.bill_group_id,o.table_no):'')
+        :'')+'</span>'
    : tw ? '<span class="oc-table" style="font-size:30px;font-weight:900">🥡 '+
         esc(takeawayNo(o)||'TAKEAWAY')+'</span> <span>外带</span>'
    : '<span class="oc-table">Table '+esc(o.table_no)+' · '+esc(o.table_no)+' 号桌</span>';
@@ -8924,17 +9052,29 @@ function tableCardHTML(rounds){
     /* deploy141 (hang): simplified title, no repeated table list;
        group-card head has NO merge button, only per-table Unmerge
        below. Bottom session row keeps the one small merge. */
-    (isGroup?'<span class="lang-keep">Merged 拼桌 T'+groupTables.map(esc).join('+T')+'</span>'
+    (isGroup?'<span class="lang-keep">Merged 拼桌 '+
+      esc(groupTablesLabel(groupId,groupTables))+'</span>'
       :'<span class="lang-keep">T'+esc(first.table_no)+' · '+esc(first.table_no)+'号桌</span>') +
     '<small>'+sorted.length+' rounds 轮'+(isGroup?' · One bill 一张账单':' · Add-on 加菜合并')+'</small></div>' +
     (isGroup
-      ? '<div class="table-card-totals">'+
-        groupTables.map(t=>
-          'T'+esc(t)+' 未付 '+money(sorted.filter(o=>String(o.table_no)===t&&!isPaid(o))
+      ? '<div class="table-card-totals lang-keep">'+
+        groupTables.slice().sort((a,b)=>{
+          const info=billGroupInfoOf(groupId);
+          if(info&&info.primary_table){
+            if(String(a)===String(info.primary_table)) return -1;
+            if(String(b)===String(info.primary_table)) return 1;
+          }
+          return Number(a)-Number(b);
+        }).map(t=>
+          'T'+esc(t)+(groupRoleLabel(groupId,t)
+            ?' '+groupRoleLabel(groupId,t):'')+' 未付 '+
+          money(sorted.filter(o=>String(o.table_no)===t&&!isPaid(o))
             .reduce((a,o)=>a+Number(o.total||0),0))+
           ' <button type="button" class="merge-table-btn" data-unmerge-table="'+esc(t)+
           '" data-unmerge-group="'+esc(groupId)+
-          '">Unmerge T'+esc(t)+' 拆分</button>'
+          '">Unmerge T'+esc(t)+
+          (groupRoleLabel(groupId,t,true)
+            ?groupRoleLabel(groupId,t,true)+'桌':'')+' 拆分</button>'
         ).join(' · ')+'</div>' : '') +
     '<div class="table-card-totals">'+(isGroup?'Group total 拼桌合计':'Table total 本桌合计')+
     ' <b>'+money(total)+'</b><br>' +
@@ -9099,7 +9239,8 @@ function adminTableOverviewHTML(open){
       '<div class="tt-no">T'+esc(t)+'</div>'+
       '<div class="tt-state">'+short+'</div>'+
       '<div class="tt-meta'+(st.groupTables.length>1?' tt-merged':'')+'">'+(st.groupTables.length>1
-        ? '<span class="lang-keep">Merged 拼桌 T'+st.groupTables.map(esc).join('+T')+'</span>'
+        ? '<span class="lang-keep">Merged 拼桌 '+
+          esc(groupTablesLabel(st.groupId,st.groupTables,true))+'</span>'
         : st.state==='unpaid'&&st.unpaid>0.004
         ? money(st.unpaid)
         : st.state==='empty' ? '＋ Manual 手动开单'
@@ -9871,6 +10012,7 @@ async function loadDashboard(force){
   if(adminTab==='closing' && closingUnlocked()) drawAdmin();
 }
 function dashboardStats(orders,menu){
+  const rawOrders=orders||[];
   orders=countedClosingOrders(orders);
   const st=closingStats(orders,closingDate);
   const done=(orders||[]).filter(o=>
@@ -9924,6 +10066,11 @@ function dashboardStats(orders,menu){
   });
   const monthly=Object.values(monthMap).sort((a,b)=>a.month<b.month?-1:1);
   return Object.assign({},st,{
+    cancelledAll:rawOrders.filter(o=>o.status==='cancelled').length,
+    cancelledAmountAll:r2(rawOrders.filter(o=>o.status==='cancelled')
+      .reduce((a,o)=>a+Number(o.total||0),0)),
+    preOpenCancelled:rawOrders.filter(o=>o.status==='cancelled'&&
+      isPreOpenOrder(o)).length,
     perTableAvg:tables.size?r2(st.byType.dinein.revenue/tables.size):0,
     tablesUsed:tables.size,seatings,
     turnoverPerTable:tableCount?Math.round(seatings/tableCount*100)/100:0,
@@ -9986,7 +10133,11 @@ function reconPanelHTML(st,orders){
     (o.status==='done'||o.status==='delivered')&&!isPaid(o));
   const active=list.filter(o=>
     ['pending','confirmed','cooking','served'].includes(o.status));
-  const cancelled=list.filter(o=>o.status==='cancelled');
+  /* deploy149: check-only cancelled list = whole business day,
+     split counted vs pre-open, so it matches All orders (was 0
+     vs 53 when all cancelled were morning tests). */
+  const cancelled=(orders||[]).filter(o=>o.status==='cancelled');
+  const cancelledPre=cancelled.filter(o=>isPreOpenOrder(o));
   const sumAmt=arr=>r2(arr.reduce((n,o)=>n+Number(o.total||0),0));
   const printToday=printQueue()
     .filter(j=>businessDateStr(j.at)===businessDateStr())
@@ -10022,10 +10173,14 @@ function reconPanelHTML(st,orders){
     (window.__reconCancelledOpen?' open':'')+
     ' ontoggle="window.__reconCancelledOpen=this.open">'+
     '<summary>Cancelled 已取消 '+cancelled.length+'单 · '+reconMoney(sumAmt(cancelled))+
+    (cancelledPre.length
+      ?'（计入营业 '+(cancelled.length-cancelledPre.length)+
+       '单 · 开业前测试 '+cancelledPre.length+'单）':'')+
     ' · 不计入应收，只核对异常 not in expected — check only'+
     ' · Tap to expand 点击展开</summary>'+
     (cancelled.length?cancelled.map(o=>where(o)+' · '+
-      reconMoney(o.total)+' · '+esc(fmtDateTime(o.created_at))).join('<br>')
+      reconMoney(o.total)+' · '+esc(fmtDateTime(o.created_at))+
+      (isPreOpenOrder(o)?' · 开业前测试 Pre-open':'')).join('<br>')
       :'无取消单 No cancelled orders')+'</details>';
   return '<div class="dash-panel recon-panel" id="recon-panel">'+
     '<h4>Reconciliation 快速对账</h4>'+
@@ -10041,7 +10196,9 @@ function reconPanelHTML(st,orders){
       '<span class="lang-keep">'+(uiLang==='zh'
         ? st.totalOrders+' 单 · '+st.tablesUsed+' 桌'
         : st.totalOrders+' orders · '+st.tablesUsed+' tables')+'</span>',
-      'Done 已完成 '+st.completed+' · Open 进行中 '+st.active)+
+      'Done 已完成 '+st.completed+' · Open 进行中 '+st.active+
+      ' · Cancelled 已取消 '+(st.cancelledAll!=null?st.cancelledAll:st.cancelled)+
+      (st.preOpenCancelled?'（开业前 '+st.preOpenCancelled+'）':''))+
     cell('PRINTED 本机打印',printToday+' 张','tickets today 今日小票')+
     '</div>'+
     checkHTML+cancelHTML+
@@ -10066,7 +10223,8 @@ function reconReceiptHTML(st,orders){
     (o.status==='done'||o.status==='delivered')&&!isPaid(o));
   const active=list.filter(o=>
     ['pending','confirmed','cooking','served'].includes(o.status));
-  const cancelled=list.filter(o=>o.status==='cancelled');
+  const cancelled=(orders||[]).filter(o=>o.status==='cancelled');
+  const cancelledPre=cancelled.filter(o=>isPreOpenOrder(o));
   const sumAmt=arr=>r2(arr.reduce((n,o)=>n+Number(o.total||0),0));
   const row=(en,zh,val)=>'<div class="rc-row"><span>'+en+
     ' <span class="rc-zh">'+zh+'</span></span><span>'+val+'</span></div>';
@@ -10090,7 +10248,8 @@ function reconReceiptHTML(st,orders){
     row('Done unpaid','完成未付',money(sumAmt(unpaid))+' ('+unpaid.length+')')+
     row('Open','进行中',money(sumAmt(active))+' ('+active.length+')')+
     row('Cancelled (check only)','已取消（只核对）',
-      money(sumAmt(cancelled))+' ('+cancelled.length+')')+
+      money(sumAmt(cancelled))+' ('+cancelled.length+
+      (cancelledPre.length?', pre-open 开业前 '+cancelledPre.length:'')+')')+
     '<div class="rc-meta" style="margin-top:10px">Printed at '+
     '<span class="rc-zh">打印时间</span> '+
     esc(fmtMYT(new Date().toISOString()))+'</div>'+
@@ -10117,7 +10276,9 @@ function dashboardHTML(){
     revenue:stat('Revenue','营业额（已付）',money(st.revenue),
       'Due 应收（已付+未付） '+money(st.revenueAll),true),
     orders:stat('Orders','订单总数',st.totalOrders,
-      'Done 已完成 '+st.completed+' · Cancelled 已取消 '+st.cancelled+
+      'Done 已完成 '+st.completed+' · Cancelled 已取消 '+
+      (st.cancelledAll!=null?st.cancelledAll:st.cancelled)+
+      (st.preOpenCancelled?'（开业前 '+st.preOpenCancelled+'）':'')+
       ' · Open 进行中 '+st.active),
     avgTicket:stat('Avg order','平均单价',money(st.avgOrder),
       'per paid order 每已付单 · Items sold 售出件数 '+st.itemsSold),
@@ -10129,7 +10290,10 @@ function dashboardHTML(){
       'first to last order 首单到末单（估算）'),
     cancelModify:stat('Cancel / Modify','取消/改单率',
       st.cancelRate+'% / '+st.modifyRate+'%',
-      'Cancelled 已取消 '+st.cancelled+' · Modified 已改单 '+st.modified),
+      'Cancelled 已取消 '+(st.cancelledAll!=null?st.cancelledAll:st.cancelled)+
+      (st.preOpenCancelled?'（计入营业 '+st.cancelled+
+        ' · 开业前 '+st.preOpenCancelled+'）':'')+
+      ' · Modified 已改单 '+st.modified),
     soldout:stat('Sold out','当前售罄',st.soldOut.length+' dishes 道',
       'Low stock 库存低 '+st.lowStock.length+' · approx now 当前估算')};
   const maxHour=Math.max(1,...st.byHour.map(b=>b.revenue));
