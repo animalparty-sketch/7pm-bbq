@@ -8171,6 +8171,7 @@ function annotateTableSessions(orders){
   (orders||[]).forEach(o=>{
     if(!o) return;
     o._isAddOn=false; o._tableSessionId=''; o._tableSessionDate='';
+    o._tableSessionSeq=0; o._sessionUnpaidTotal=isPaid(o)?0:Number(o.total||0);
     o._tableOrderCount=1; o._tableOpenCount=1;
     o._tableTotal=Number(o.total||0); o._billGroupId=o.bill_group_id||'';
     o._tableUnpaidTotal=isPaid(o)?0:Number(o.total||0);
@@ -8194,7 +8195,7 @@ function annotateTableSessions(orders){
   });
   byTableDay.forEach((group,key)=>{
     group.list.sort((a,b)=>parseDbTime(a.created_at)-parseDbTime(b.created_at));
-    let session=null, seq=0;
+    let session=null, seq=0, sessionGroup='';
     const sessions=[];
     group.list.forEach(o=>{
       const created=parseDbTime(o.created_at).getTime();
@@ -8202,10 +8203,27 @@ function annotateTableSessions(orders){
          session.every(x=>x.status==='done'&&isPaid(x))){
         const closedAt=Math.max(...session.map(x=>
           parseDbTime(x.updated_at||x.created_at).getTime()||0));
-        if(created>closedAt) session=null;
+        if(created>closedAt){ session=null; sessionGroup=''; }
       }
-      if(!session){ session=[]; sessions.push(session); seq++; }
-      o._tableSessionId=key+'#'+seq;
+      /* deploy140: party identity is the bill group. Release mode
+         frees the secondary table while its old rounds stay in the
+         old group unpaid; the next party's ungrouped (or new-group)
+         rounds on that table are a NEW sitting, not add-ons to the
+         old bill. Grouping by table alone merged them into one
+         session: the new table card total included the old group
+         round, the old round rendered twice (group card + table
+         session card), and the tile stayed Done-unpaid. Split when
+         a grouped session meets a different/no group. Ungrouped ->
+         grouped adopts (merge sweep normally regroups old rounds
+         server-side; primary-table add-ons stay one sitting). */
+      const gid=o.bill_group_id||'';
+      if(session && session.length && sessionGroup && gid!==sessionGroup){
+        session=null; sessionGroup='';
+      }
+      if(!session){ session=[]; sessions.push(session); seq++;
+        sessionGroup=gid; }
+      else if(!sessionGroup && gid) sessionGroup=gid;
+      o._tableSessionId=key+'#'+seq; o._tableSessionSeq=seq;
       o._tableSessionDate=businessDateStr(session[0]?parseDbTime(session[0].created_at):created);
       o._isAddOn=session.length>0;
       o._roundNo=session.length+1;
@@ -8219,6 +8237,7 @@ function annotateTableSessions(orders){
         o._tableOrderCount=sessionOrders.length;
         o._tableOpenCount=unpaidOrders.length;
         o._tableTotal=Math.round(total*100)/100;
+        o._sessionUnpaidTotal=Math.round(unpaid*100)/100;
         o._tableUnpaidTotal=Math.round(unpaid*100)/100;
       });
     });
@@ -8234,6 +8253,24 @@ function annotateTableSessions(orders){
   });
   return orders;
 }
+/* deploy140: the CURRENT party at a table is its latest annotated
+   session. Older sessions can still hold open rounds (release-mode
+   old group debt, released-table old bill) — those stay visible on
+   their own group/table card for collection, but must not drive
+   this table's tile state, unpaid total, or merge candidates. */
+function latestTableSessionSeq(table){
+  let seq=0;
+  (adminOrders||[]).forEach(o=>{
+    if(o&&String(o.table_no)===String(table)&&o.status!=='cancelled'&&
+       !isTakeawayOrder(o))
+      seq=Math.max(seq,o._tableSessionSeq||0);
+  });
+  return seq;
+}
+function isCurrentTableRound(o){
+  return !!o && (o._tableSessionSeq||0)>0 &&
+    o._tableSessionSeq===latestTableSessionSeq(o.table_no);
+}
 function tableSessionOrders(sessionId){
   return adminOrders.filter(o=>o._tableSessionId===sessionId)
     .sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
@@ -8248,7 +8285,9 @@ function billGroupOrders(gid){
 }
 function unitRounds(key){
   if(String(key).startsWith('bg:')) return billGroupOrders(String(key).slice(3));
-  return tableSessionOrders(key);
+  /* deploy140: grouped rounds belong to the group bill unit; a
+     table-session pay/print must never sweep them in again. */
+  return tableSessionOrders(key).filter(o=>!o.bill_group_id);
 }
 function unitKeyOf(rounds){
   const g=(rounds||[]).find(o=>o.bill_group_id);
@@ -8343,20 +8382,23 @@ function openMergeModal(primary){
      as a merge candidate, and counted in the group total). */
   annotateTableSessions(adminOrders);
   const unpaidBy={}; let primaryUnpaid=0, primaryGroup=null, groupUnpaid=0;
+  /* deploy140: only the current party at each table counts. A
+     released secondary's old-group round is not the new party's
+     unpaid, and must not make the new party look already-grouped;
+     the group total below still sums the WHOLE group (incl. that
+     old round) when the primary itself is the group table. */
   (adminOrders||[]).forEach(o=>{
     if(isTakeawayOrder(o)||isPaid(o)||o.status==='cancelled') return;
+    if(!isCurrentTableRound(o)) return;
     const t=String(o.table_no||''); if(!t) return;
     if(t===primary){ primaryUnpaid+=Number(o.total||0);
       if(o.bill_group_id) primaryGroup=o.bill_group_id; }
   });
-  const groupTables=new Set(primaryGroup?(adminOrders||[])
-    .filter(o=>o.bill_group_id===primaryGroup&&!isPaid(o)&&
-      o.status!=='cancelled'&&!isTakeawayOrder(o))
-    .map(o=>String(o.table_no)):[]);
   (adminOrders||[]).forEach(o=>{
     if(isTakeawayOrder(o)||isPaid(o)||o.status==='cancelled') return;
+    if(!isCurrentTableRound(o)) return;
     const t=String(o.table_no||''); if(!t||t===primary) return;
-    if(groupTables.has(t)) return; /* already merged into this group */
+    if(primaryGroup && o.bill_group_id===primaryGroup) return;
     unpaidBy[t]=(unpaidBy[t]||0)+Number(o.total||0);
   });
   if(primaryGroup) (adminOrders||[]).forEach(o=>{
@@ -8613,7 +8655,10 @@ function tableCardHTML(rounds){
     '</div></section>';
 }
 function adminIdleTableSessionsHTML(open){
-  const represented=new Set((open||[]).map(o=>String(o.table_no)));
+  /* deploy140: old-group debt alone does not represent the table;
+     a new seated party still gets its session card. */
+  const represented=new Set((open||[]).filter(isCurrentTableRound)
+    .map(o=>String(o.table_no)));
   const idle=(adminTableSessions||[]).filter(x=>
     !represented.has(String(x.table_no)) && !tablePaidClosed(x.table_no,open));
   if(!idle.length) return '';
@@ -8631,8 +8676,12 @@ function adminIdleTableSessionsHTML(open){
    leftover session from that sitting no longer shows Occupied.
    A session started after the last payment is a new sitting. */
 function tablePaidClosed(table,open){
-  if((open||[]).some(o=>String(o.table_no)===String(table))) return false;
+  /* deploy140: stale old-group open rounds do not keep the tile
+     Done-unpaid after the current party has paid and left. */
+  if((open||[]).some(o=>String(o.table_no)===String(table)&&
+     isCurrentTableRound(o))) return false;
   const paid=adminOrders.filter(o=>String(o.table_no)===String(table) &&
+    isCurrentTableRound(o) &&
     o.status==='done' && isPaid(o) &&
     Date.now()-new Date(o.updated_at||o.created_at).getTime()<36*3600*1000);
   if(!paid.length) return false;
@@ -8645,7 +8694,11 @@ function tablePaidClosed(table,open){
   return true;
 }
 function tableOverviewState(table,open){
-  const mine=open.filter(o=>String(o.table_no)===String(table));
+  /* deploy140: tile = current party only (see isCurrentTableRound).
+     Old release-group debt remains on the group card / primary
+     tile, not stuck on the freed table as Done-unpaid. */
+  const mine=open.filter(o=>String(o.table_no)===String(table)&&
+    isCurrentTableRound(o));
   const sess=tablePaidClosed(table,open) ? null : adminTableSession(table);
   let state='empty', label='Empty 空桌';
   if(mine.some(o=>o.status==='pending')){ state='pending'; label='Dine-in pending 堂食待接单'; }
@@ -9164,6 +9217,7 @@ function adminOrdersHTML(mode){
     o.status==='done'&&!isPaid(o)).length;
   const units=[], unitBySession=new Map(), displayed=new Set();
   open.forEach(o=>{
+    if(displayed.has(String(o.id))) return; /* deploy140: one card per round */
     if(o.bill_group_id){
       const gkey='bg:'+o.bill_group_id;
       if(!unitBySession.has(gkey)){
@@ -9176,7 +9230,8 @@ function adminOrdersHTML(mode){
       }
     }else if(o._tableSessionId && o._tableOrderCount>1){
       if(!unitBySession.has(o._tableSessionId)){
-        const rounds=tableSessionOrders(o._tableSessionId);
+        const rounds=tableSessionOrders(o._tableSessionId)
+          .filter(x=>!x.bill_group_id); /* deploy140 */
         const unit={key:o._tableSessionId,rounds,firstOpen:o};
         unitBySession.set(o._tableSessionId,unit); units.push(unit);
         rounds.forEach(x=>displayed.add(String(x.id)));
@@ -9257,7 +9312,7 @@ function kdsCardHTML(o){
       kdsElapsedText(ms)+'</div>' +
     '<div class="kds-clock">'+esc(fmtDateTime(o.created_at).slice(11,16))+' 下单</div></div></div>' +
     (o._tableOrderCount>1
-      ? '<div class="kds-table-unpaid">Table unpaid 本桌未付 '+money(o._tableUnpaidTotal)+'</div>' : '') +
+      ? '<div class="kds-table-unpaid">Table unpaid 本桌未付 '+money(o._sessionUnpaidTotal!=null?o._sessionUnpaidTotal:o._tableUnpaidTotal)+'</div>' : '') +
     '<div class="kds-items">' + (o.items||[]).map(it=>
       '<div class="kds-line"'+(String(it.remark||'').includes('加餐')
         ?' style="background:#fff3d6;border:3px solid #f0a51c;border-radius:12px;padding:6px"':'')+
@@ -9302,7 +9357,7 @@ function adminKitchenHTML(){
     return '<section class="kds-group" data-kds-table-group="'+esc(first.table_no)+'">' +
       '<div class="kds-group-head"><span>Table '+esc(first.table_no)+' · '+
       esc(first.table_no)+' 号桌 · '+unit.rounds.length+(unit.rounds.length===1?' round':' rounds')+'</span>' +
-      '<span>Table unpaid 本桌未付 '+money(first._tableUnpaidTotal)+'</span></div>' +
+      '<span>Table unpaid 本桌未付 '+money(first._sessionUnpaidTotal!=null?first._sessionUnpaidTotal:first._tableUnpaidTotal)+'</span></div>' +
       '<div class="kds-group-grid">'+unit.rounds.map(kdsCardHTML).join('')+'</div></section>';
   }).join('');
   /* deploy121: three distinct stages, no duplicate "To cook".
@@ -10580,8 +10635,9 @@ function bindAdminTab(){
     if(String(adminTableFilter)===String(table)){
       adminTableFilter=null; drawAdmin(); return;
     }
+    annotateTableSessions(adminOrders); /* deploy140 */
     const has=adminOrders.some(o=>isOpenTableOrder(o) &&
-      String(o.table_no)===String(table));
+      String(o.table_no)===String(table) && isCurrentTableRound(o));
     if(!has){
       /* deploy128: empty (or seated, no open round) tile = manual
          dine-in for THIS table, preset. Kitchen role keeps toast. */
