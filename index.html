@@ -698,7 +698,6 @@ letter-spacing:9px;padding:14px;border:1.5px solid #d8c9ab;border-radius:13px;ba
 .dash-toggles{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:6px 18px}
 .dash-toggle{display:flex;align-items:center;gap:10px;padding:8px 2px;font-size:14.5px;font-weight:600;cursor:pointer}
 .dash-move{display:inline-flex;gap:2px;margin-left:auto}.dash-move button{border:1px solid var(--line);background:var(--card,#fff);border-radius:6px;padding:1px 7px;cursor:pointer}
-.suspicious-banner{border:2px solid #c0392b;background:#fdecea;color:#7b1d12;border-radius:12px;padding:12px 14px;margin-bottom:12px;line-height:1.55}
 .print-queue-row{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px dashed var(--line);font-size:13.5px}
 .device-detail{padding:6px 0;border-bottom:1px dashed var(--line)}.device-detail summary{cursor:pointer;font-weight:600}
 .dash-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin-top:14px}
@@ -4847,9 +4846,7 @@ function drawTableOrders(){
         : tableOrdersError
         ? '本桌订单暂时无法显示 Table orders unavailable '+
           '<button type="button" class="mini-btn" onclick="refreshTableOrders()">重试 Retry</button>'
-        : d&&d.restricted
-        ? '加入本桌后可看本桌订单（加入窗口已关闭，请重扫桌码或找店员）Table orders show after joining this table — join window closed, rescan the table QR or ask staff'
-        : '本桌暂无未付订单（已付/已结清不显示）No unpaid orders at this table (paid/settled hidden)')+
+        : '暂无本桌未付订单 No unpaid orders at this table')+
       '</div></div>';
     return;
   }
@@ -4879,11 +4876,11 @@ async function refreshTableOrders(){
         if(attempt===0) await new Promise(r=>setTimeout(r,800)); }
     }
     if(lastErr) throw lastErr;
-    /* Old backend returned null for no-session/manual-only tables;
-       treat that as restricted/empty, never "unavailable". New
-       backend (deploy121.sql) returns the manual unpaid rounds. */
+    /* deploy125: scanning the table QR shows table orders
+       directly — no join-window/token gate. Null (old backend)
+       is just empty, never restricted/"unavailable". */
     tableOrdersCache=data||{table_no:String(tableNo),orders:[],
-      unpaid_total:0,restricted:true};
+      unpaid_total:0,restricted:false};
     tableOrdersError=false;
   }catch(e){ tableOrdersError=true; }
   finally{ tableOrdersBusy=false; tableOrdersLoaded=true; }
@@ -7602,49 +7599,6 @@ function fmtTime(iso){
   const mins=Math.max(0,Math.round((Date.now()-d)/60000));
   return hm+' MYT · '+(mins>=60?Math.floor(mins/60)+'h '+(mins%60)+'m ago 小时前':mins+' min ago 分钟前');
 }
-function suspiciousAlerts(){
-  const now=Date.now(), out=[];
-  const byTable={};
-  (adminOrders||[]).filter(o=>o&&o.status!=='cancelled').forEach(o=>{
-    const t=String(o.table_no||'');
-    (byTable[t]=byTable[t]||[]).push(o);
-  });
-  Object.entries(byTable).forEach(([table,list])=>{
-    const recent=list.filter(o=>now-new Date(o.created_at).getTime()<10*60000);
-    const pending=list.filter(o=>o.status==='pending');
-    const sess=adminTableSession(table);
-    const devices=sess?Number(sess.device_count||0):0;
-    const reasons=[];
-    if(devices>=3) reasons.push(devices+' devices joined. 多台设备已加入。');
-    if(recent.length>=3) reasons.push(recent.length+' orders in 10 min. 短时间内多单。');
-    if(pending.length>=3) reasons.push(pending.length+' pending. 多单待接。');
-    const times=recent.map(o=>new Date(o.created_at).getTime()).sort((a,b)=>a-b);
-    let rapid=0; for(let i=1;i<times.length;i++) if(times[i]-times[i-1]<60000) rapid++;
-    if(rapid) reasons.push('rapid orders 快速连单 ×'+(rapid+1));
-    const byDev={};
-    recent.forEach(o=>{ if(o.device_hash)
-      byDev[o.device_hash]=(byDev[o.device_hash]||0)+1; });
-    const maxDev=Math.max(0,...Object.values(byDev));
-    if(maxDev>=3) reasons.push('same device '+maxDev+' orders in 10 min. 同一设备多单。');
-    if(reasons.length) out.push({table,reasons,
-      sig:table+':'+reasons.join('|')});
-  });
-  return out;
-}
-function suspiciousAlertHTML(){
-  const dismissed=LS.get('qr_suspicious_dismissed',[]);
-  const alerts=suspiciousAlerts()
-    .filter(a=>!(Array.isArray(dismissed)&&dismissed.includes(a.sig)));
-  if(!alerts.length) return '';
-  return alerts.map(a=>'<div class="suspicious-banner" role="alert" '+
-    'data-suspicious-alert="'+esc(a.table)+'"><b>⚠ Suspicious activity '+
-    '可疑下单 · Table '+esc(a.table)+' '+esc(a.table)+'号桌</b><br>'+
-    esc(a.reasons.join(' · '))+
-    '<br><span>Check before accepting — cancel + block the device if '+
-    'malicious. 接单前先确认，恶意单可取消并封锁设备。</span> '+
-    '<button type="button" class="mini-btn" data-suspicious-dismiss="'+
-    esc(a.sig)+'">Dismiss 知道了</button></div>').join('');
-}
 let adminHeaderRO=null;
 function syncAdminHeaderH(){
   const hdr=document.querySelector('header.top');
@@ -7716,7 +7670,6 @@ function drawAdmin(){
     html += '<div class="table-lock-banner" style="margin-bottom:12px" role="alert">'+
       '<span><b>Default PIN still in use. 仍在使用默认密码。</b><br>'+
       '<span class="lock-note">Change it in Settings 请在设置里修改，后厨锁也靠它</span></span></div>';
-  if(['orders','dinein','takeaway','kitchen'].includes(adminTab)) html += suspiciousAlertHTML();
   if(adminTab==='overview') html += adminOverviewHTML();
   else if(adminTab==='orders'||adminTab==='dinein') html += adminOrdersHTML('dinein');
   else if(adminTab==='takeaway') html += adminOrdersHTML('takeaway');
@@ -7735,11 +7688,6 @@ function drawAdmin(){
     if(['settings','closing'].includes(adminTab)) syncBusinessCutoff(true);
   });
   if(['settings','closing'].includes(adminTab)) syncBusinessCutoff(false);
-  main.querySelectorAll('[data-suspicious-dismiss]').forEach(b=>b.onclick=()=>{
-    const v=LS.get('qr_suspicious_dismissed',[]);
-    const list=Array.isArray(v)?v:[]; list.push(b.dataset.suspiciousDismiss);
-    LS.set('qr_suspicious_dismissed',list.slice(-50)); drawAdmin();
-  });
   const syncBtn=document.getElementById('offline-sync-now');
   if(syncBtn) syncBtn.onclick=async()=>{ await syncOfflineQueue(); drawAdmin(); };
   const refreshBtn=document.getElementById('admin-refresh');
