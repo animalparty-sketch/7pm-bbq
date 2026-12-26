@@ -4735,12 +4735,21 @@ async function refreshActiveOrderPill(){ if(document.hidden)return;
     if(activeOrderOrders.length) startActiveOrderTimers();
   }
 }
-let tableOrdersCache=null,tableOrdersBusy=false,tableOrdersTimer=null;
+let tableOrdersCache=null,tableOrdersBusy=false,tableOrdersTimer=null,tableOrdersLoaded=false;
 function drawTableOrders(){
   const el=document.getElementById('table-orders'); if(!el) return;
+  if(!tableNo||orderingMode!=='dinein'){el.innerHTML='';return;}
   const d=tableOrdersCache;
-  if(!d||!Array.isArray(d.orders)||!d.orders.length){el.innerHTML='';return;}
-  el.innerHTML='<div class="card"><h3 style="margin:0 0 8px">本桌订单 Table orders <small style="color:var(--mut)">只读 Read-only</small></h3>'+
+  const head='<div class="card"><h3 style="margin:0 0 8px">本桌订单 Table orders <small style="color:var(--mut)">只读 Read-only</small></h3>';
+  if(!d||!Array.isArray(d.orders)||!d.orders.length){
+    el.innerHTML=head+'<div style="color:var(--mut)">'+
+      (tableOrdersLoaded
+        ? '暂无可显示的本桌未付订单 No unpaid table orders to show'
+        : '正在加载本桌订单… Loading table orders…')+
+      '</div></div>';
+    return;
+  }
+  el.innerHTML=head+
     d.orders.map(o=>
     '<div class="to-round"><div><b>Table '+esc(o.table_no)+' · '+
     esc(STATUS[o.status]||o.status)+' · '+money(o.total)+'</b></div>'+
@@ -4756,7 +4765,7 @@ async function refreshTableOrders(){
   tableOrdersBusy=true;
   try{ tableOrdersCache=await DB.tableSessionOrders(tableNo); }
   catch(e){ tableOrdersCache=null; }
-  finally{ tableOrdersBusy=false; }
+  finally{ tableOrdersBusy=false; tableOrdersLoaded=true; }
   drawTableOrders();
 }
 function queueTableOrders(){
@@ -4794,6 +4803,8 @@ async function renderCustomer(){
     window.addEventListener('resize',syncCustomerStickyOffsets);
   }
   syncCustomerStickyOffsets();
+  tableOrdersCache=null; tableOrdersLoaded=false;
+  drawTableOrders(); refreshTableOrders();
   try{ [menuCache] = await Promise.all([DB.getMenu(),DB.getRemarkSettings(),DB.getTableCount(),DB.getDeviceCooldown().catch(()=>30),DB.getDeviceIdle().catch(()=>15),DB.getOrderCooldown().catch(()=>30),DB.getTakeawayExpire().catch(()=>60),DB.getBusinessCutoff().catch(()=>4),refreshTableSessionStatus(false)]); tableInvalid=tableFromQR && !isValidTableNo(tableNo); }
   catch(e){
     document.getElementById('cust-main').innerHTML =
