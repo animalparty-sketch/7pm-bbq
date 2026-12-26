@@ -443,6 +443,16 @@ font-size:13px;padding:6px 10px;border-radius:999px;cursor:pointer;min-height:32
 .pill{background:transparent;color:var(--gold);border:1px solid rgba(200,161,90,.55);
 border-radius:999px;padding:4px 13px;font-weight:600;box-shadow:none;letter-spacing:1px}
 .banner{background:#fbf7ee;border:1px solid var(--line);color:#6d5c3a;border-radius:12px;box-shadow:none}
+/* deploy134: takeaway closed/off — sticky, always-visible guest banner */
+.tw-closed-banner{position:sticky;top:8px;z-index:40;margin:12px 14px 0;
+background:#fff1f0;border:2px solid #c0392b;color:#7b1d12;border-radius:14px;
+padding:12px 14px;font-size:14.5px;line-height:1.55;box-shadow:0 8px 22px rgba(123,29,18,.22)}
+.tw-closed-banner b{font-size:16.5px}
+.tw-closed-banner .tw-closed-why{display:block;margin-top:2px;font-weight:650}
+.tw-closed-reason{color:#a93226;font-weight:800;font-size:13.5px;line-height:1.5}
+#cartbar{flex-wrap:wrap}
+#cartbar .tw-closed-reason{flex-basis:100%;text-align:center;color:#ffb4a2}
+button[disabled][data-tw-closed-reason]{cursor:not-allowed}
 .cats{background:linear-gradient(var(--bg) 80%,rgba(245,240,232,0))}
 .cat{background:transparent;border:1px solid var(--line);color:#5c5142;font-weight:600;
 box-shadow:none;border-radius:999px;display:inline-flex;align-items:center;gap:2px}
@@ -5198,13 +5208,20 @@ function categories(){
     if(c && !cats.includes(c)) cats.push(c); });
   return cats;
 }
+function twClosedNow(){
+  return orderingMode==='takeaway' &&
+    typeof twOpen!=='undefined' && !twOpen;
+}
+const TW_CLOSED_REASON='Takeaway closed — ordering is off 外带暂停接单，暂不能下单';
 function stepperHTML(id,q,locked){
   const dis=locked?' disabled':'';
-  return '<span class="stepper" aria-label="Quantity 数量">' +
-    '<button type="button" data-dec="'+id+'" aria-label="Minus 减少"'+(q<=0||locked?' disabled':'')+'>−</button>' +
+  const why=(locked&&twClosedNow())
+    ? ' title="'+TW_CLOSED_REASON+'" data-tw-closed-reason="1"' : '';
+  return '<span class="stepper" aria-label="Quantity 数量">'+
+    '<button type="button" data-dec="'+id+'" aria-label="Minus 减少'+(why?' — '+TW_CLOSED_REASON:'')+'"'+(q<=0||locked?' disabled':'')+why+'>−</button>'+
     '<input class="qty-input" type="number" inputmode="numeric" min="0" step="1" ' +
-    'value="'+q+'" data-qty-input="'+id+'" aria-label="Quantity 数量"'+dis+'>' +
-    '<button type="button" class="plus" data-inc="'+id+'" aria-label="Plus 增加"'+dis+'>+</button></span>';
+    'value="'+q+'" data-qty-input="'+id+'" aria-label="Quantity 数量'+(why?' — '+TW_CLOSED_REASON:'')+'"'+dis+why+'>'+
+    '<button type="button" class="plus" data-inc="'+id+'" aria-label="Plus 增加'+(why?' — '+TW_CLOSED_REASON:'')+'"'+dis+why+'>+</button></span>';
 }
 /* qty inputs update on input (not Enter/change); rerender would drop
    focus, so remember the input by its data-* attrs and refocus it. */
@@ -5451,8 +5468,12 @@ function drawCartBar(){
   if(!n){ bar.style.display='none'; return; }
   bar.style.display='flex';
   const locked=tableOrderingBlocked() && !tableDeviceBlocked() && !tableSessionEnded() && !tableIdleLocked();
-  bar.innerHTML = '<div class="total">'+n+' · <b>'+money(cartTotal())+'</b></div>' +
-    '<button class="go" id="open-cart"'+(locked?' disabled':'')+'>'+
+  bar.innerHTML = (twClosedNow()
+      ? '<div class="tw-closed-reason" role="note">⛔ '+TW_CLOSED_REASON+
+        ' · Buttons are disabled while takeaway is closed 按钮已禁用</div>' : '') +
+    '<div class="total">'+n+' · <b>'+money(cartTotal())+'</b></div>' +
+    '<button class="go" id="open-cart"'+(locked?' disabled':'')+
+    (twClosedNow()?' title="'+TW_CLOSED_REASON+'" data-tw-closed-reason="1"':'')+'>'+
     (orderingMode==='takeaway'?(locked?'Takeaway closed 外带暂未开放':'Order 下单'):tableIdleLocked()?'Idle — rescan 闲置请重扫':tableDeviceBlocked()?'Device blocked 本机暂时不能下单':tableSessionEnded()?'Session ended 本桌已结束':locked?'Table in use 本桌使用中':'Order 下单')+'</button>';
   document.getElementById('open-cart').onclick = openDrawer;
 }
@@ -5474,14 +5495,19 @@ function drawDrawer(){
     const c = cart[it.cart_key];
     html += '<div class="cart-line"><div class="row">' +
       '<span class="nm">'+dishNameHTML(it)+'</span>' +
-      stepperHTML(it.cart_key,it.qty) +
+      stepperHTML(it.cart_key,it.qty,tableOrderingBlocked()) +
       '<span class="amt">'+allocAmountHTML(it.base_price*it.qty,allocTotalOf(it),it.line_total)+'</span></div>' + allocSummaryHTML(it) +
       (dishToppings(menuCache.find(m=>String(m.id)===String(it.menu_item_id))).length
-        ? '<button type="button" class="topping-btn" data-edit-toppings="'+esc(it.cart_key)+'">Toppings 加料</button>' : '') +
+        ? '<button type="button" class="topping-btn" data-edit-toppings="'+esc(it.cart_key)+'"'+
+          (tableOrderingBlocked()?' disabled':'')+
+          (twClosedNow()?' title="'+TW_CLOSED_REASON+'" data-tw-closed-reason="1"':'')+
+          '>Toppings 加料'+(twClosedNow()?'（外带关闭）':'')+'</button>' : '') +
       (it.category==='烤串'
         ? '<div class="qty-quick">'+
           [5,10,20].map(n=>'<button type="button" data-set-qty="'+esc(it.cart_key)+':'+n+'"'+
-            (it.qty===n?' class="on"':'')+'>×'+n+'</button>').join('')+'</div>' : '') +
+            (it.qty===n?' class="on"':'')+(tableOrderingBlocked()?' disabled':'')+
+            (twClosedNow()?' title="'+TW_CLOSED_REASON+'" data-tw-closed-reason="1"':'')+
+            '>×'+n+'</button>').join('')+'</div>' : '') +
       '</div>';
   });
   html += orderRemarkHTML(cartRemarkChips,cartRemarkText,'data-order-chip','data-order-remark') +
@@ -5493,7 +5519,9 @@ function drawDrawer(){
     '<div class="sum-row grand"><span>Total 合计</span><span>'+money(cartTotal())+'</span></div>' +
     (orderingMode==='takeaway'
       ? (tableOrderingBlocked()
-          ? '<div class="table-lock-banner" style="margin-top:12px"><b>Takeaway closed 外带暂未开放</b></div>' : '')
+          ? '<div class="table-lock-banner" style="margin-top:12px" role="alert"><b>⛔ Takeaway closed 外带暂停接单</b>'+
+            '<span class="lock-note">Ordering is off, so quantity, toppings and submit are disabled. '+
+            '外带已关闭，数量、加料和提交按钮已禁用；请稍后再试或联系店家。菜单可继续查看。</span></div>' : '')
       : tableIdleLocked()
       ? '<div style="margin-top:12px">'+idleBannerHTML()+'</div>'
       : tableDeviceBlocked()
@@ -5504,7 +5532,8 @@ function drawDrawer(){
       ? '<div class="table-lock-banner" style="margin-top:12px"><b>Table in use 本桌使用中</b>'+
         '<span class="lock-note">Ask tablemates or staff 请找同桌或店员</span></div>' : '') +
     '<button class="big-btn" id="submit-order"'+
-    ((tableOrderingBlocked()&&!tableDeviceBlocked()&&!tableSessionEnded()&&!tableIdleLocked())?' disabled':'')+'>'+
+    ((tableOrderingBlocked()&&!tableDeviceBlocked()&&!tableSessionEnded()&&!tableIdleLocked())?' disabled':'')+
+    (twClosedNow()?' title="'+TW_CLOSED_REASON+'" data-tw-closed-reason="1"':'')+'>'+
     (orderingMode==='takeaway'
       ? (tableOrderingBlocked()?'Takeaway closed 外带暂未开放'
          :(typeof twAddon!=='undefined'&&twAddon?('Add-on to '+(twAddon.pickup_no||'')+' — append to original order. 加餐 '+(twAddon.pickup_no||'')+'，追加到原单，号码不变。'):'Place takeaway order 提交外带订单')+
@@ -11634,7 +11663,8 @@ function takeawayPickupText(o){
   if(!o || !o.pickup_time) return '';
   return fmtMYT(o.pickup_time).slice(0,16);
 }
-let twMenu=[], twOpen=true, twPoll=null, twSubmitting=false, twAddon=null;
+let twMenu=[], twOpen=true, twPoll=null, twSubmitting=false, twAddon=null,
+    twOpenPoll=null, twOpenKnown=false;
 function twToken(){
   const a=new Uint8Array(24);
   (window.crypto||{}).getRandomValues
@@ -11648,17 +11678,65 @@ function twUuid(){
     const r=Math.random()*16|0;
     return (c==='x'?r:(r&0x3|0x8)).toString(16); });
 }
+function twClosedBannerHTML(){
+  return '<div class="banner tw-closed-banner" id="tw-closed-banner" role="alert" aria-live="polite">'+
+    '<b>⛔ Takeaway closed · 外带暂停接单</b>'+
+    '<span class="tw-closed-why">Takeaway ordering is currently off, so add, quantity and submit '+
+    'buttons are disabled. You can still view the menu and your existing orders. '+
+    '外带目前关闭，加菜、数量和提交按钮已禁用；菜单和已有订单仍可查看。请稍后再试，或联系店家。</span></div>';
+}
+/* deploy134: banner must survive every guest redraw. The shell is
+   often painted (cached menu / skeleton) BEFORE twLoadOpen returns,
+   and twDrawMenu then reuses it — so insert/remove the banner in
+   place instead of relying on twShellHTML having baked it in. */
+function twSyncClosedBanner(){
+  const app=document.getElementById('app');
+  if(!app || orderingMode!=='takeaway') return;
+  const old=document.getElementById('tw-closed-banner');
+  if(twOpen){ if(old) old.remove(); return; }
+  if(old) return;
+  const head=app.querySelector('header.top');
+  if(head) head.insertAdjacentHTML('afterend',twClosedBannerHTML());
+  else app.insertAdjacentHTML('afterbegin',twClosedBannerHTML());
+}
+function twRememberOpen(){
+  twOpenKnown=true;
+  try{ LS.set('qr_takeaway_open_known',twOpen); }catch(e){}
+  twSyncClosedBanner();
+}
 async function twLoadOpen(){
-  twOpen=true;
-  if(!LIVE) { twOpen=LS.get('qr_takeaway_open',true)!==false; return twOpen; }
+  if(!LIVE) { twOpen=LS.get('qr_takeaway_open',true)!==false;
+    twRememberOpen(); return twOpen; }
   try{
     const rpc=await readRpc('public_shop_settings',{});
     if(!rpc.missing && rpc.data && rpc.data.takeaway_open!=null){
       const v=rpc.data.takeaway_open;
       twOpen=(v&&typeof v==='object') ? v.open!==false : v!==false;
+      twRememberOpen();
     }
-  }catch(e){}
+  }catch(e){ /* keep last-known state; banner stays as shown */ }
+  twSyncClosedBanner();
   return twOpen;
+}
+/* Merchant may close/reopen while the guest page is open: recheck
+   every 60s (visible tab only) and redraw only on a change, so the
+   banner + disabled buttons always match the real switch. */
+function twWatchOpen(){
+  clearInterval(twOpenPoll);
+  twOpenPoll=setInterval(async()=>{
+    if(document.hidden || orderingMode!=='takeaway') return;
+    const was=twOpen;
+    await twLoadOpen();
+    if(twOpen!==was){
+      twSyncClosedBanner();
+      if(document.getElementById('cust-main')) twDrawMenu();
+      drawCartBar();
+      const d=document.getElementById('drawer');
+      if(d && d.classList.contains('open')) drawDrawer();
+      toast(twOpen?'Takeaway is open again 外带已重新开放'
+                  :'Takeaway closed 外带暂停接单');
+    }
+  },60000);
 }
 function twStatusLabel(o){
   if(o.status==='confirmed') return isPaid(o)
@@ -11677,7 +11755,7 @@ function twShellHTML(mainInner){
     (twAddon?'<div class="banner"><b>Add-on to '+esc(twAddon.pickup_no||'')+
       ' — same pickup number. 加餐 '+esc(twAddon.pickup_no||'')+
       '，追加到原单，号码不变。</b></div>':'')+
-    (twOpen?'':'<div class="banner">Takeaway is currently closed 外带暂停接单，请稍后再试或联系店家。</div>')+
+    (twOpen?'':twClosedBannerHTML())+
     '<main id="cust-main">'+mainInner+'</main>'+
     '<div id="cartbar" style="display:none"></div>'+
     '<div class="drawer-mask" id="drawer-mask"></div>'+
@@ -11743,6 +11821,12 @@ function twBindMyOrders(){
 }
 async function renderTakeaway(forceMenu){
   orderingMode='takeaway';
+  /* Last-known switch first, so a closed shop shows the banner on
+     first paint instead of flashing enabled buttons; twLoadOpen
+     below verifies against the server and corrects it. */
+  const knownOpen=LS.get('qr_takeaway_open_known',null);
+  if(knownOpen===false){ twOpen=false; twOpenKnown=true; }
+  twWatchOpen();
   clearInterval(twPoll);
   restoreCart();
   const app=document.getElementById('app'); app.className='';
@@ -11766,6 +11850,7 @@ async function renderTakeaway(forceMenu){
     app.innerHTML=
       '<header class="top"><h1>🥡 Takeaway 外带</h1>'+
       '<div class="sub"><span class="pill">Pickup 到店自取</span></div></header>'+
+      (twOpen?'':twClosedBannerHTML())+
       '<main><div class="skel" style="height:46px;margin-top:14px"></div>'+
       '<div class="skel" style="height:102px"></div>'+
       '<div class="skel" style="height:102px"></div>'+
@@ -11775,8 +11860,9 @@ async function renderTakeaway(forceMenu){
   }
   /* Open/closed switch must not block first paint. */
   twWithTimeout(twLoadOpen(),5000,'OPEN_TIMEOUT')
-    .then(()=>{ if(twMenu.length) twDrawMenu(); })
-    .catch(()=>{});
+    .then(()=>{ twSyncClosedBanner();
+      if(twMenu.length) twDrawMenu(); else drawCartBar(); })
+    .catch(()=>twSyncClosedBanner());
   try{
     if(LIVE&&!sb)
       await twWithTimeout(initBackend(),8000,'BACKEND_TIMEOUT');
@@ -11792,7 +11878,8 @@ async function renderTakeaway(forceMenu){
     const raw=String(e&&e.message||e);
     const slow=raw.includes('MENU_TIMEOUT')||raw.includes('BACKEND_TIMEOUT')||
       /script error/i.test(raw);
-    app.innerHTML='<main class="no-cart"><div class="card" style="text-align:center">'+
+    app.innerHTML=(twOpen?'':twClosedBannerHTML())+
+      '<main class="no-cart"><div class="card" style="text-align:center">'+
       '<div style="font-size:40px">🥡</div>'+
       '<h3>'+(slow?'Network is slow 网络有点慢':'Menu failed to load 菜单加载失败')+'</h3>'+
       '<div style="color:var(--mut)">'+(slow
@@ -11807,6 +11894,7 @@ async function renderTakeaway(forceMenu){
 function twDrawMenu(){
   const app=document.getElementById('app');
   app.classList.remove('wide');
+  twSyncClosedBanner();
   if(!document.getElementById('cust-main')){
     app.innerHTML=twShellHTML('');
     document.getElementById('drawer-mask').onclick=closeDrawer;
@@ -11840,6 +11928,7 @@ function twErrorText(e){
   return 'Order failed, please retry 下单失败，请重试';
 }
 async function twSubmit(){
+  if(!twOpen){ twSyncClosedBanner(); orderingBlockedToast(); return; }
   if(twSubmitting || !cartCount()) return;
   if(twAddon) return twSubmitAddon();
   const recentMine=twMyOrders().filter(x=>x.at&&Date.now()-x.at<10*60000&&
@@ -11919,6 +12008,7 @@ document.addEventListener('click',e=>{
   if(o) printTakeawayAddonReceipt(o);
 });
 async function twSubmitAddon(){
+  if(!twOpen){ twSyncClosedBanner(); orderingBlockedToast(); return; }
   const items=checkoutItems();
   twSubmitting=true;
   try{
@@ -12014,10 +12104,12 @@ async function twShowStatus(saved,known){
   let order=known||null;
   const draw=()=>{
     if(!order){
-      app.innerHTML='<main class="no-cart"><div class="card">Order not found on this device 本机找不到此订单。</div>'+
+      app.innerHTML=(twOpen?'':twClosedBannerHTML())+
+        '<main class="no-cart"><div class="card">Order not found on this device 本机找不到此订单。</div>'+
         '<button type="button" class="big-btn" id="tw-new">New takeaway order 新外带单</button></main>';
     }else{
-      app.innerHTML='<main class="no-cart"><div class="card" style="text-align:center">'+
+      app.innerHTML=(twOpen?'':twClosedBannerHTML())+
+        '<main class="no-cart"><div class="card" style="text-align:center">'+
         '<div style="font-size:20px;font-weight:800">🥡 Takeaway 外带 · Your number 你的取餐号</div>'+
         '<div style="font-size:84px;font-weight:900;line-height:1.05;letter-spacing:2px">'+
         esc(takeawayNo(order)||('#'+shortOrderNo(order)))+'</div>'+
@@ -12051,7 +12143,11 @@ async function twShowStatus(saved,known){
         '<div class="sum-row grand"><span>Total 合计（到店付）</span><span>'+money(order.total)+'</span></div>'+
         '<p style="color:var(--mut);font-size:13px">Keep this page; status refreshes automatically. 请保留此页，状态会自动更新。</p>'+
         (order.status==='pending'&&!isPaid(order)
-          ? '<button type="button" class="big-btn" id="tw-addon">➕ Add items 加餐（同号码）</button>'
+          ? '<button type="button" class="big-btn" id="tw-addon"'+
+            (twOpen?'':' disabled title="'+TW_CLOSED_REASON+'" data-tw-closed-reason="1"')+
+            '>➕ Add items 加餐（同号码）'+(twOpen?'':' — Takeaway closed 外带关闭')+'</button>'+
+            (twOpen?'':'<div class="tw-closed-reason" role="note">⛔ '+TW_CLOSED_REASON+
+              ' · Add-on is disabled while takeaway is closed 加餐已禁用；已有订单仍可查看/取消</div>')
           : ['cooking','served'].includes(order.status)
           ? '<p style="color:var(--mut);font-weight:700">Merchant confirmed — to add items, please place a new order. 商家已确认，如需加餐请重新下单（新号码）。</p>'
           : '') +
@@ -12120,6 +12216,8 @@ async function twShowStatus(saved,known){
     };
   };
   draw();
+  twWatchOpen();
+  twLoadOpen().then(()=>{ twSyncClosedBanner(); draw(); }).catch(()=>{});
   const refresh=async()=>{
     try{ const o=await twFetchStatus(saved); if(o){ order=o; twRememberOrder(saved,o); draw(); } else if(order){ draw(); } }
     catch(e){}
@@ -12139,6 +12237,8 @@ async function boot(){
     if(app) app.innerHTML=
       '<header class="top"><h1>🥡 Takeaway 外带</h1>'+
       '<div class="sub"><span class="pill">Pickup 到店自取</span></div></header>'+
+      (LS.get('qr_takeaway_open_known',null)===false
+        ? twClosedBannerHTML() : '')+
       '<main><div class="skel" style="height:46px;margin-top:14px"></div>'+
       '<div class="skel" style="height:102px"></div>'+
       '<div class="skel" style="height:102px"></div>'+
