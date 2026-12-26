@@ -2097,9 +2097,9 @@ function toppingsHTML(it,siblings){
   const tops=normalizeToppings(it&&it.toppings).filter(t=>t.qty>0);
   if(!tops.length)
     return isPlainSplitLine(it,siblings)
-      ? '<div class="topping-line">Plain 原味</div>' : '';
+      ? '<div class="topping-line"><span class="lang-keep">Plain 原味</span></div>' : '';
   return tops.map(t=>'<div class="topping-line">+ '+toppingNameHTML(t)+' × '+
-    (t.qty*Math.max(1,Number(it.qty)||1))+' · incl. 已含 '+money(t.price*t.qty*Math.max(1,Number(it.qty)||1))+'</div>').join('');
+    (t.qty*Math.max(1,Number(it.qty)||1))+'</div>').join('');
 }
 function portionGroupLabel(g){
   return g.qty+'× '+(g.toppings.length
@@ -2169,6 +2169,15 @@ function portionGroupText(g){
     (uiLang==='zh'?(t.name||t.name_en):(t.name_en||t.name))+
     (t.qty>1?' ×'+t.qty:'')).join(' + ');
 }
+/* Summary line as HTML: each topping name via toppingNameHTML (own
+   lang-keep + zh fallback when name_en empty), so langTransform can
+   never strip the whole summary to blank in EN mode. */
+function portionGroupHTML(g){
+  if(!g.toppings.length)
+    return '<span class="lang-keep">'+esc(uiLang==='zh'?'原味':'Plain')+' × '+g.qty+'</span>';
+  return '<span class="lang-keep">'+g.qty+'× '+
+    g.toppings.map(t=>toppingNameHTML(t)+(t.qty>1?' ×'+t.qty:'')).join(' + ')+'</span>';
+}
 function allocAmountHTML(baseTotal,top,total){
   if(top<=0||top>=total) return money(total);
   return '<span class="amt-split">'+money(baseTotal)+' + '+money(top)+
@@ -2177,9 +2186,7 @@ function allocAmountHTML(baseTotal,top,total){
 function allocSummaryHTML(it){
   const groups=portionGroups(it);
   if(!groups.some(g=>g.toppings.length)) return '';
-  return groups.map(g=>'<div class="topping-line"><span class="lang-keep">'+esc(portionGroupText(g))+'</span>'+
-    (g.toppings.length?' · incl. 已含 '+money(toppingUnitTotal(g.toppings)*g.qty):'')+
-    '</div>').join('');
+  return groups.map(g=>'<div class="topping-line">'+portionGroupHTML(g)+'</div>').join('');
 }
 function expandAllocItem(it){
   const qty=Math.max(0,parseInt(it.qty)||0);
@@ -4884,7 +4891,7 @@ function openToppingSheet(menuId,existingKey){
           }).join('')+'</div>';
       }).join('')+
       '<div class="alloc-summary"><b>Summary 汇总</b><br>'+
-      groups.map(g=>'<span class="lang-keep">'+esc(portionGroupText(g))+'</span>').join('<br>')+'</div>'+
+      groups.map(g=>portionGroupHTML(g)).join('<br>')+'</div>'+
       '<button class="big-btn" id="save-toppings">Done 完成 · '+money(lineTotal)+'</button>'+
       '<button class="ghost-btn" id="alloc-back">Back 返回购物车</button>';
     const setTop=(i,topId,n)=>{
@@ -8007,7 +8014,7 @@ function drawMerchantModify(){
               '<button type="button" class="plus" data-mer-port-inc="'+i+
               '" data-port="'+pi+'" data-top-id="'+esc(t.id)+'">+</button></span></div>';
           }).join('')+'</div>').join('')+
-        '<div class="alloc-summary">'+portionGroups(it).map(g=>'<span class="lang-keep">'+esc(portionGroupText(g))+'</span>').join('<br>')+'</div></div>':'')+
+        '<div class="alloc-summary">'+portionGroups(it).map(g=>portionGroupHTML(g)).join('<br>')+'</div></div>':'')+
       '</div>';
   }).join('');
   const addOptions=adminMenu.filter(m=>m.available).map(m=>
