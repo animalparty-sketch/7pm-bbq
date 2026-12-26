@@ -1373,28 +1373,20 @@ button:disabled{cursor:not-allowed!important}
 
 /* deploy128: manual-order entry must never be two bare "+" circles.
    Old tab buttons were Chinese-only, so EN mode stripped the label.
-   Large bilingual buttons at top + fixed bottom bar; empty table
-   tile opens manual dine-in for that table. Modal fits viewport:
+   Large bilingual buttons at top only (deploy130: hang removed
+   the fixed bottom bar — too conspicuous); empty table tile opens
+   manual dine-in for that table. Modal fits viewport:
    96vw + mask padding used to clip; list scrolls, footer stays. */
-.manual-entry-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 14px}
-.manual-entry-btn{min-height:64px;border-radius:16px;color:#fff;font-size:20px;
-font-weight:900;display:flex;align-items:center;justify-content:center;gap:8px;
-flex-wrap:wrap;padding:12px 10px;line-height:1.15;text-align:center;
-box-shadow:0 10px 22px -10px rgba(60,26,5,.65);overflow-wrap:anywhere}
-.manual-entry-btn small{font-size:13px;font-weight:800;opacity:.94}
+/* deploy131: hang — top manual buttons one size smaller */
+.manual-entry-row{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 10px}
+.manual-entry-btn{min-height:44px;border-radius:12px;color:#fff;font-size:15px;
+font-weight:850;display:flex;align-items:center;justify-content:center;gap:6px;
+flex-wrap:wrap;padding:8px 8px;line-height:1.15;text-align:center;
+box-shadow:0 6px 14px -8px rgba(60,26,5,.65);overflow-wrap:anywhere}
+.manual-entry-btn small{font-size:11px;font-weight:800;opacity:.94}
 .manual-entry-btn.dine{background:#b3541e}
 .manual-entry-btn.tw{background:#1d7a3a}
 .manual-entry-btn:active{transform:scale(.98)}
-.manual-entry-bar{position:fixed;left:50%;transform:translateX(-50%);
-bottom:calc(10px + env(safe-area-inset-bottom));z-index:95;
-width:min(560px,calc(100vw - 20px));display:grid;grid-template-columns:1fr 1fr;
-gap:10px;padding:8px;background:rgba(28,19,14,.95);
-border:1px solid rgba(255,217,168,.35);border-radius:18px;
-box-shadow:0 18px 40px rgba(0,0,0,.38)}
-.manual-entry-bar .manual-entry-btn{min-height:56px;font-size:18px;border-radius:13px}
-#admin-main{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
-.back-to-top{bottom:calc(98px + env(safe-area-inset-bottom))}
-.undo-toast{bottom:calc(104px + env(safe-area-inset-bottom))}
 .manual-order-box{width:min(640px,calc(100vw - 16px))!important;
 max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);
 display:flex;flex-direction:column;overflow:hidden;text-align:left;
@@ -1406,12 +1398,102 @@ overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
 .manual-order-foot b{flex:1 1 90px}
 #mdine-tables{flex:0 1 auto;overflow:auto;max-height:96px;overscroll-behavior:contain}
 @media(max-width:560px){
- .manual-entry-btn{font-size:17px;min-height:58px;padding:10px 6px}
- .manual-entry-btn small{font-size:12px}
- .manual-entry-bar .manual-entry-btn{font-size:16px;min-height:54px}
+ .manual-entry-btn{font-size:14px;min-height:42px;padding:7px 5px}
+ .manual-entry-btn small{font-size:10.5px}
  .manual-order-box{padding:14px 12px 12px}
 }
-@media print{.manual-entry-row,.manual-entry-bar{display:none!important}}
+
+/* deploy130: manual-order picker — search + category chips +
+   common-on-top + whole-row tap +1 + sticky selected tray.
+   Staff take phone/walk-in orders under time pressure: the old
+   picker was a plain long list with 38px +/- buttons and the
+   total only in the footer, so finding a dish meant scrolling
+   150 items and checking the total meant losing your place. */
+.mp-search-wrap{position:relative;flex:0 0 auto}
+.mp-search{width:100%;min-height:56px;padding:14px 52px 14px 16px;
+font-size:18px;font-weight:650;border:2px solid var(--line);
+border-radius:16px;background:#fffdf9;color:var(--ink);box-sizing:border-box}
+.mp-search:focus{outline:none;border-color:var(--gold,#c8a15a)}
+.mp-clear{position:absolute;right:6px;top:50%;transform:translateY(-50%);
+width:44px;height:44px;border:0;border-radius:999px;background:#f3ead9;
+color:var(--mut);font-size:20px;font-weight:900;line-height:1;cursor:pointer}
+.mp-cats{display:flex;gap:8px;overflow-x:auto;padding:10px 2px 6px;
+flex:0 0 auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.mp-cats::-webkit-scrollbar{display:none}
+.mp-chip{flex:0 0 auto;min-height:46px;padding:10px 17px;border-radius:999px;
+border:1.5px solid var(--line);background:#fbf7ee;color:var(--ink);
+font-size:16px;font-weight:800;cursor:pointer;white-space:nowrap}
+.mp-chip small{font-size:12px;font-weight:750;color:var(--mut);margin-left:5px}
+.mp-chip.on{background:#2a1c12;border-color:#2a1c12;color:#f3e5c3}
+.mp-chip.on small{color:#d8c49a}
+.mp-chip:active{transform:scale(.97)}
+.manual-order-box>.manual-order-list{padding:2px 2px 10px}
+.mp-sec{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;
+padding:10px 4px 7px;background:var(--card);font-size:15px;font-weight:900;
+letter-spacing:.3px}
+.mp-sec small{font-size:12px;font-weight:700;color:var(--mut)}
+.mp-row{display:flex;align-items:stretch;gap:8px;margin:0 0 8px;
+border:1.5px solid var(--line);border-radius:16px;background:#fffdf9;
+overflow:hidden}
+.mp-row.sel{border-color:var(--gold,#c8a15a);background:#fdf6e3;
+box-shadow:inset 4px 0 0 var(--gold,#c8a15a)}
+.mp-main{flex:1;min-width:0;min-height:68px;border:0;background:transparent;
+text-align:left;padding:11px 6px 11px 14px;cursor:pointer;color:var(--ink);
+display:flex;flex-direction:column;justify-content:center;gap:3px}
+.mp-main:active{background:#f7ecd4}
+.mp-name{font-size:17.5px;font-weight:800;line-height:1.3;overflow-wrap:anywhere}
+.mp-sub{font-size:13.5px;font-weight:700;color:var(--mut);
+display:flex;gap:10px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.mp-sub .mp-price{color:var(--chili);font-weight:900;font-size:15px}
+.mp-sub .mp-low{color:var(--bad);font-weight:850}
+.mp-step{display:flex;align-items:center;gap:4px;padding:8px 10px 8px 0;flex:0 0 auto}
+.mp-step button{width:50px;height:52px;border-radius:14px;border:1.5px solid var(--line);
+background:#fbf7ee;color:var(--ink);font-size:26px;font-weight:900;
+line-height:1;cursor:pointer}
+.mp-step button.mp-inc{background:#2a1c12;border-color:#2a1c12;color:#f3e5c3}
+.mp-step button:active{transform:scale(.94)}
+.mp-step button:disabled{opacity:.35}
+.mp-qty{min-width:34px;text-align:center;font-size:20px;font-weight:900;
+font-variant-numeric:tabular-nums}
+.mp-qty.zero{color:#c9bda6}
+.mp-empty{color:var(--mut);text-align:center;padding:30px 12px;
+font-size:15.5px;line-height:1.7}
+.mp-tray{flex:0 0 auto;margin-top:8px;border:1.5px solid var(--line);
+border-radius:16px;background:#fbf5e6;padding:10px 12px 9px}
+.mp-tray-head{display:flex;align-items:center;justify-content:space-between;
+gap:10px;font-size:14px;font-weight:900;margin-bottom:7px}
+.mp-tray-head small{color:var(--mut);font-weight:750}
+.mp-clear-all{border:0;background:transparent;color:var(--bad);
+font-size:13.5px;font-weight:850;cursor:pointer;padding:6px 2px}
+.mp-selected{display:flex;gap:7px;overflow-x:auto;padding-bottom:3px;
+scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.mp-selected::-webkit-scrollbar{display:none}
+.mp-sel-chip{flex:0 0 auto;display:flex;align-items:center;gap:7px;
+min-height:46px;padding:8px 8px 8px 13px;border-radius:999px;
+border:1.5px solid var(--gold,#c8a15a);background:#fffdf9;
+font-size:15px;font-weight:800;max-width:78vw}
+.mp-sel-chip .mp-sel-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mp-sel-chip .mp-sel-qty{color:var(--chili);font-weight:900;white-space:nowrap}
+.mp-sel-chip button{width:34px;height:34px;flex:0 0 34px;border:0;
+border-radius:999px;background:#f3ead9;color:var(--ink);
+font-size:19px;font-weight:900;line-height:1;cursor:pointer}
+.mp-none{color:var(--mut);font-size:14.5px;font-weight:700;padding:6px 2px 8px}
+.mp-remark{margin-top:9px}
+.manual-order-foot{flex:0 0 auto}
+.manual-order-foot .mp-foot-total{display:flex;flex-direction:column;line-height:1.15}
+.manual-order-foot .mp-foot-total small{font-size:12px;font-weight:750;color:var(--mut)}
+.manual-order-foot .primary-btn{min-height:56px}
+.manual-order-foot .primary-btn.mp-empty-cart{opacity:.45}
+@media(max-width:560px){
+ .mp-main{min-height:64px;padding-left:12px}
+ .mp-name{font-size:16.5px}
+ .mp-step button{width:46px;height:50px}
+ .mp-qty{min-width:30px;font-size:19px}
+ .mp-search{font-size:17px}
+}
+/* /deploy130 */
+
+@media print{.manual-entry-row{display:none!important}}
 </style>
 </head>
 <body>
@@ -4956,8 +5038,13 @@ function drawTableOrders(){
        remark/note: backend returns both; drop the internal
        manual-order marker so guests don't see "[Manual]". */
     (o.items||[]).map(i=>{
-      const note=String(i.remark||i.note||'')
-        .replace(/^\s*\[(?:手动单\s*)?Manual\]\s*/i,'').trim();
+      /* deploy131: manual/internal remarks never shown to guests
+         (merchant test/internal notes e.g. "[手动单 Manual] d125-…").
+         Only the guest's own remark (少辣 etc.) is displayed. */
+      const _rawNote=String(i.remark||i.note||'').trim();
+      const note=(/^\[(?:手动单\s*)?Manual\]/i.test(_rawNote)||
+        /^d\d+[-_]/i.test(_rawNote)||/\b(?:cleanup|consecutive|merge-(?:disable|release))\b/i.test(_rawNote))
+        ? '' : _rawNote;
       return '<div class="to-item"><div class="to-item-main">'+
         '<span class="to-item-name">'+dishNameHTML(i)+
         '<span class="to-qty">×'+Number(i.qty||0)+'</span></span>'+
@@ -7774,10 +7861,7 @@ function drawAdmin(){
     (!kitchenMode && ['admin','cashier'].includes(staffRole())
       ? '<div class="manual-entry-row no-print">' +
         '<button type="button" class="manual-entry-btn dine" id="admin-manual-dine" data-manual-entry="dinein" aria-label="手动堂食 Manual dine-in">＋ 手动堂食 <small>Manual dine-in</small></button>' +
-        '<button type="button" class="manual-entry-btn tw" id="admin-manual-tw" data-manual-entry="takeaway" aria-label="手动外带 Manual takeaway">＋ 手动外带 <small>Manual takeaway</small></button></div>' +
-        '<div class="manual-entry-bar no-print" role="group" aria-label="Manual order 手动开单">' +
-        '<button type="button" class="manual-entry-btn dine" data-manual-entry="dinein" aria-label="手动堂食 Manual dine-in">＋ 手动堂食 <small>Manual dine-in</small></button>' +
-        '<button type="button" class="manual-entry-btn tw" data-manual-entry="takeaway" aria-label="手动外带 Manual takeaway">＋ 手动外带 <small>Manual takeaway</small></button></div>'
+        '<button type="button" class="manual-entry-btn tw" id="admin-manual-tw" data-manual-entry="takeaway" aria-label="手动外带 Manual takeaway">＋ 手动外带 <small>Manual takeaway</small></button></div>'
       : '');
   if(offlineQueue().length || !navigator.onLine)
     html += '<div class="table-lock-banner" style="margin-bottom:12px" role="alert">'+
@@ -8091,7 +8175,8 @@ function openMergeModal(primary){
     '' +
     '<label style="display:block;margin:14px 0 6px;font-weight:800">副桌 Secondary table</label>'+
     '<select id="merge-secondary" style="width:100%;padding:13px;font-size:18px;border:1px solid var(--line);border-radius:10px">'+
-    (tables.length?tables.map(t=>'<option value="'+esc(t)+'">T'+esc(t)+' · Table '+esc(t)+' '+esc(t)+'号桌 · Unpaid 未付 '+money(unpaidBy[t])+'</option>').join('')
+    (tables.length?'<option value="" selected>请选择副桌 Select secondary table</option>'+
+      tables.map(t=>'<option value="'+esc(t)+'">T'+esc(t)+' · Table '+esc(t)+' '+esc(t)+'号桌 · Unpaid 未付 '+money(unpaidBy[t])+'</option>').join('')
       :'<option value="">无可拼的桌 No table with unpaid orders</option>')+
     '</select>'+
     '<div id="merge-total" class="confirm-meta" style="margin-top:12px;font-weight:800"></div>'+
@@ -8114,7 +8199,9 @@ function openMergeModal(primary){
     const go=mask.querySelector('#merge-go');
     const secondary=sel.value;
     err.textContent='';
-    if(!secondary||secondary===primary){
+    if(!secondary){
+      err.textContent='请选择副桌 Please select a secondary table'; toast(err.textContent); return; }
+    if(secondary===primary){
       err.textContent='同一桌不能拼 Same table'; toast(err.textContent); return; }
     if(!unpaidBy[secondary]){
       err.textContent='副桌无未付单，不能拼 No unpaid orders on Table '+secondary;
@@ -8143,8 +8230,8 @@ function openMergeModal(primary){
       '（'+(primaryGroup?'已拼组 Group':'T'+primary+' 主桌')+' '+money(baseTotal)+
       ' + T'+sec+' 副桌 '+money(unpaidBy[sec]||0)+'）'):'';
   };
-  selEl.onchange=drawTotal; drawTotal();
-  if(!tables.length) mask.querySelector('#merge-go').disabled=true;
+  selEl.onchange=()=>{drawTotal(); mask.querySelector('#merge-go').disabled=!selEl.value;}; drawTotal();
+  mask.querySelector('#merge-go').disabled=true; /* deploy131: must choose secondary first */
   selEl.focus();
 }
 function mergeButtonHTML(table,cls){
@@ -12061,6 +12148,188 @@ boot();
   }
 })();
 
+
+/* ---- deploy130 manual picker (shared dine-in + takeaway) ----
+   Search (name / English / category) + category chips + common
+   dishes on top + whole-row tap = +1 + sticky selected tray.
+   "Common" = most-ordered in the orders already loaded for the
+   merchant board (adminOrders, ~24h wide window), so it follows
+   what this shop actually sells tonight; with no order history
+   it falls back to menu sort order. Selected tray + footer stay
+   pinned while the dish list scrolls (modal is flex column). */
+function manualPickerItems(){
+  return sortMenuItems((adminMenu||[]).filter(m=>
+    m.available!==false && effectiveStock(m,adminMenu)!==0));
+}
+function manualCommonIds(items){
+  const score={};
+  (typeof adminOrders!=='undefined'?adminOrders:[]).forEach(o=>{
+    if(!o || o.status==='cancelled') return;
+    (o.items||[]).forEach(it=>{
+      const key=it.menu_item_id!=null?String(it.menu_item_id):'';
+      const hit=key?items.find(m=>String(m.id)===key)
+        :items.find(m=>m.name===it.name);
+      if(hit) score[hit.id]=(score[hit.id]||0)+(Number(it.qty)||0);
+    });
+  });
+  const ranked=items.filter(m=>score[m.id]>0)
+    .sort((a,b)=>score[b.id]-score[a.id]);
+  const top=(ranked.length?ranked:items).slice(0,10);
+  return new Set(top.map(m=>String(m.id)));
+}
+function manualPickerHTML(prefix){
+  return '<div class="mp-search-wrap">'
+    +'<input id="'+prefix+'-search" class="mp-search" type="search" '
+    +'placeholder="🔍 搜菜名 / Search dish…" autocomplete="off">'
+    +'<button type="button" class="mp-clear" id="'+prefix+'-clear" '
+    +'aria-label="Clear search 清除搜索" hidden>×</button></div>'
+    +'<div id="'+prefix+'-cats" class="mp-cats" role="tablist"></div>'
+    +'<div id="'+prefix+'-list" class="manual-order-list"></div>'
+    +'<div id="'+prefix+'-tray" class="mp-tray"></div>';
+}
+function setupManualPicker(mask,prefix,cart,totalId,submitId){
+  const state={cat:'__all'};
+  const searchEl=()=>document.getElementById(prefix+'-search');
+  const itemsAll=()=>manualPickerItems();
+  const catsOf=items=>{
+    const seen=[];
+    items.forEach(m=>{ const c=String(m.category||'').trim();
+      if(c && !seen.includes(c)) seen.push(c); });
+    return seen.sort((a,b)=>catOrderIndex(a)-catOrderIndex(b)
+      || a.localeCompare(b));
+  };
+  const cartEntries=()=>{
+    const items=itemsAll();
+    return Object.keys(cart).map(id=>{
+      const m=items.find(x=>String(x.id)===String(id))
+        ||(adminMenu||[]).find(x=>String(x.id)===String(id));
+      return m?{m,qty:cart[id]}:null;
+    }).filter(Boolean);
+  };
+  const rowHTML=m=>{
+    const n=cart[m.id]||0;
+    const st=effectiveStock(m,adminMenu);
+    const low=(st!==null && st<=lowStockThreshold())
+      ?'<span class="mp-low">剩 '+st+' left</span>':'';
+    return '<div class="mp-row'+(n?' sel':'')+'">'
+      +'<button type="button" class="mp-main" data-mp-inc="'+esc(m.id)+'" '
+      +'aria-label="+1 '+esc(dishAltText(m))+'">'
+      +'<span class="mp-name">'+dishNameHTML(m)+'</span>'
+      +'<span class="mp-sub"><span class="mp-price">'+money(m.price)+'</span>'
+      +'<span>'+esc(catOptionLabel(String(m.category||'').trim()))+'</span>'
+      +low+'</span></button>'
+      +'<div class="mp-step">'
+      +'<button type="button" data-mp-dec="'+esc(m.id)+'" '
+      +'aria-label="-1 '+esc(dishAltText(m))+'"'+(n?'':' disabled')+'>−</button>'
+      +'<span class="mp-qty'+(n?'':' zero')+'">'+n+'</span>'
+      +'<button type="button" class="mp-inc" data-mp-inc="'+esc(m.id)+'" '
+      +'aria-label="+1 '+esc(dishAltText(m))+'">＋</button>'
+      +'</div></div>';
+  };
+  const draw=()=>{
+    const items=itemsAll();
+    const common=manualCommonIds(items);
+    const q=(searchEl().value||'').trim().toLowerCase();
+    document.getElementById(prefix+'-clear').hidden=!q;
+    /* category chips: All / Common / each category with count */
+    const cats=catsOf(items);
+    if(state.cat!=='__all' && state.cat!=='__common'
+       && !cats.includes(state.cat)) state.cat='__all';
+    const chip=(key,label,count)=>'<button type="button" role="tab" '
+      +'class="mp-chip'+(state.cat===key?' on':'')+'" data-mp-cat="'
+      +esc(key)+'">'+label+'<small>'+count+'</small></button>';
+    document.getElementById(prefix+'-cats').innerHTML=
+      chip('__all',catLabelHTML('全部'),items.length)
+      +chip('__common','⭐ 常用 Common',common.size)
+      +cats.map(c=>chip(c,catLabelHTML(c),
+          items.filter(m=>String(m.category||'').trim()===c).length)).join('');
+    /* list */
+    const match=m=>!q
+      || String(m.name||'').toLowerCase().includes(q)
+      || String(m.name_en||'').toLowerCase().includes(q)
+      || String(m.category||'').toLowerCase().includes(q)
+      || String(catMeta(m.category).en||'').toLowerCase().includes(q);
+    let html='';
+    if(q || state.cat!=='__all'){
+      const list=items.filter(m=>match(m)
+        && (state.cat==='__all'
+          || (state.cat==='__common'
+              ? common.has(String(m.id))
+              : String(m.category||'').trim()===state.cat)));
+      html=list.length
+        ? '<div class="mp-sec">'+(q?'搜索结果 Results':'菜品 Dishes')
+          +'<small>'+list.length+'</small></div>'+list.map(rowHTML).join('')
+        : '<div class="mp-empty">无符合菜品，换个关键词或分类<br>'
+          +'No matching dish — try another search / category</div>';
+    }else{
+      const top=items.filter(m=>common.has(String(m.id)));
+      const rest=items.filter(m=>!common.has(String(m.id)));
+      html='<div class="mp-sec">⭐ 常用 Common<small>点整行 +1 · tap row = +1</small></div>'
+        +top.map(rowHTML).join('')
+        +(rest.length?'<div class="mp-sec">全部菜品 All dishes<small>'
+          +rest.length+'</small></div>'+rest.map(rowHTML).join(''):'');
+    }
+    document.getElementById(prefix+'-list').innerHTML=html;
+    /* sticky selected tray + footer total/count */
+    const entries=cartEntries();
+    const count=entries.reduce((a,e)=>a+e.qty,0);
+    const total=entries.reduce((a,e)=>a+e.m.price*e.qty,0);
+    document.getElementById(prefix+'-tray').innerHTML=
+      '<div class="mp-tray-head"><span>已选 Selected '
+      +'<small>'+count+' 件 items</small></span>'
+      +(count?'<button type="button" class="mp-clear-all" data-mp-clearall>'
+        +'清空 Clear</button>':'')
+      +'</div>'
+      +(count
+        ? '<div class="mp-selected">'+entries.map(e=>
+            '<span class="mp-sel-chip"><span class="mp-sel-name">'
+            +dishNameHTML(e.m)+'</span>'
+            +'<span class="mp-sel-qty">×'+e.qty+' · '
+            +money(e.m.price*e.qty)+'</span>'
+            +'<button type="button" data-mp-dec="'+esc(e.m.id)+'" '
+            +'aria-label="-1 '+esc(dishAltText(e.m))+'">−</button></span>'
+          ).join('')+'</div>'
+        : '<div class="mp-none">未选菜 — 点菜品整行即可 +1<br>'
+          +'Nothing selected — tap a dish row to add</div>');
+    const totalEl=document.getElementById(totalId);
+    if(totalEl) totalEl.innerHTML='<span class="mp-foot-total">'
+      +'<small>合计 Total · '+count+' 件</small>'+money(total)+'</span>';
+    const submitEl=document.getElementById(submitId);
+    if(submitEl) submitEl.classList.toggle('mp-empty-cart',!count);
+    /* bind (list + tray are re-rendered each draw; search/chips keep focus) */
+    mask.querySelectorAll('[data-mp-inc]').forEach(b=>b.onclick=()=>{
+      const m=itemsAll().find(x=>String(x.id)===String(b.dataset.mpInc));
+      if(!m) return;
+      const st=effectiveStock(m,adminMenu);
+      if(st!==null && (cart[m.id]||0)>=st){
+        toast('库存只剩 '+st+' Only '+st+' left：'+(dishEn(m)||m.name));
+        return;
+      }
+      cart[m.id]=(cart[m.id]||0)+1; draw();
+    });
+    mask.querySelectorAll('[data-mp-dec]').forEach(b=>b.onclick=()=>{
+      const id=b.dataset.mpDec;
+      cart[id]=Math.max(0,(cart[id]||0)-1);
+      if(!cart[id]) delete cart[id];
+      draw();
+    });
+    mask.querySelectorAll('[data-mp-cat]').forEach(b=>b.onclick=()=>{
+      state.cat=b.dataset.mpCat; draw();
+      const list=document.getElementById(prefix+'-list');
+      if(list) list.scrollTop=0;
+    });
+    mask.querySelectorAll('[data-mp-clearall]').forEach(b=>b.onclick=()=>{
+      Object.keys(cart).forEach(k=>delete cart[k]); draw();
+    });
+  };
+  searchEl().oninput=draw;
+  document.getElementById(prefix+'-clear').onclick=()=>{
+    searchEl().value=''; draw(); searchEl().focus();
+  };
+  draw();
+  return draw;
+}
+
 /* ---- manual takeaway order 手动开外卖单 (walk-in/phone, merchant only) ---- */
 let manualTwCart={}, manualTwBusy=false, manualTwOrderId=null;
 function openManualTakeaway(){
@@ -12068,36 +12337,20 @@ function openManualTakeaway(){
   const mask=document.createElement('div'); mask.className='confirm-mask'; mask.id='manual-tw-modal';
   mask.innerHTML='<div class="confirm-box manual-order-box">'
     +'<h3 style="margin:0 0 8px">🥡 手动外带 Manual takeaway</h3>'
-    +'<input id="mtw-search" placeholder="搜菜名 Search…" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'
-    +'<div id="mtw-list" class="manual-order-list" style="margin:10px 0"></div>'
-    +'<input id="mtw-remark" maxlength="180" placeholder="备注 Remark（可选，max 180）" oninput="updateRemarkCount(this)" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'+remarkCountHTML(0,180)
+    +manualPickerHTML('mtw')
+    +'<input id="mtw-remark" class="mp-remark" maxlength="180" placeholder="备注 Remark（可选，max 180）" oninput="updateRemarkCount(this)" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'+remarkCountHTML(0,180)
     +'<div class="manual-order-foot">'
     +'<b id="mtw-total" style="font-size:20px">RM0.00</b>'
     +'<button class="ghost-btn" id="mtw-cancel">取消 Cancel</button>'
     +'<button class="primary-btn" id="mtw-submit" style="padding:12px 22px;font-size:17px">开单 Create</button></div></div>';
   if(!openModal(mask,{priority:2})) return;
-  const draw=()=>{
-    const q=(document.getElementById('mtw-search').value||'').trim().toLowerCase();
-    const list=(adminMenu||[]).filter(m=>m.available!==false&&effectiveStock(m,adminMenu)!==0&&(!q||String(m.name||'').toLowerCase().includes(q)||String(m.name_en||'').toLowerCase().includes(q)));
-    document.getElementById('mtw-list').innerHTML=list.map(m=>{
-      const n=manualTwCart[m.id]||0;
-      return '<div style="display:flex;align-items:center;gap:8px;padding:7px 2px;border-bottom:1px solid #eee">'
-      +'<div style="flex:1;min-width:0"><b>'+dishNameHTML(m)+'</b><br>'+money(m.price)+'</div>'
-      +'<button class="mini-btn" data-mtw-dec=\"'+esc(m.id)+'\" style="width:38px;height:38px;font-size:20px">−</button>'
-      +'<b style="min-width:26px;text-align:center;font-size:18px">'+n+'</b>'
-      +'<button class="mini-btn" data-mtw-inc=\"'+esc(m.id)+'\" style="width:38px;height:38px;font-size:20px">＋</button></div>';
-    }).join('')||'<p style="color:#888">No items 无菜品</p>';
-    let total=0; Object.keys(manualTwCart).forEach(id=>{const m=(adminMenu||[]).find(x=>String(x.id)===String(id)); if(m)total+=m.price*manualTwCart[id];});
-    document.getElementById('mtw-total').textContent=money(total);
-    mask.querySelectorAll('[data-mtw-inc]').forEach(b=>b.onclick=()=>{manualTwCart[b.dataset.mtwInc]=(manualTwCart[b.dataset.mtwInc]||0)+1;draw();});
-    mask.querySelectorAll('[data-mtw-dec]').forEach(b=>b.onclick=()=>{const id=b.dataset.mtwDec; manualTwCart[id]=Math.max(0,(manualTwCart[id]||0)-1); if(!manualTwCart[id])delete manualTwCart[id]; draw();});
-  };
-  document.getElementById('mtw-search').oninput=draw; draw();
+  setupManualPicker(mask,'mtw',manualTwCart,'mtw-total','mtw-submit');
   document.getElementById('mtw-cancel').onclick=()=>closeActiveModalIf('manual-tw-modal');
   document.getElementById('mtw-submit').onclick=async()=>{
     if(manualTwBusy) return;
     const items=Object.keys(manualTwCart).map(id=>{const m=(adminMenu||[]).find(x=>String(x.id)===String(id));
       return m?{menu_item_id:m.id,name:m.name,name_en:m.name_en||'',price:m.price,qty:manualTwCart[id],remark:'',toppings:[]}:null;}).filter(Boolean);
+    if(!manualDineTable){ toast('请选择桌号 Select a table first'); return; }
     if(!items.length){ toast('先选菜 Pick items first'); return; }
     manualTwBusy=true;
     const btn=document.getElementById('mtw-submit'); btn.disabled=true; btn.textContent='开单中…';
@@ -12138,20 +12391,21 @@ document.addEventListener('click',e=>{
 });
 
 /* ---- manual dine-in order 手动开堂食单 ---- */
-let manualDineCart={}, manualDineTable=1, manualDineBusy=false, manualDineOrderId=null;
+let manualDineCart={}, manualDineTable=null, manualDineBusy=false, manualDineOrderId=null;
 function openManualDineIn(presetTable){
   manualDineCart={};
   const _pt=Number(presetTable);
+  /* deploy131: no default T1 — only an empty-tile click presets
+     the table; top/bottom entry must pick a table explicitly. */
   manualDineTable=(Number.isInteger(_pt)&&_pt>=1&&
-    _pt<=((typeof tableCount!=='undefined'&&tableCount)||14))?_pt:1;
+    _pt<=((typeof tableCount!=='undefined'&&tableCount)||14))?_pt:null;
   manualDineOrderId=uid();
   const mask=document.createElement('div'); mask.className='confirm-mask'; mask.id='manual-dine-modal';
   mask.innerHTML='<div class="confirm-box manual-order-box">'
-    +'<h3 style="margin:0 0 8px">🍽 手动堂食 Manual dine-in · T'+manualDineTable+'</h3>'
+    +'<h3 id="mdine-title" style="margin:0 0 8px">🍽 手动堂食 Manual dine-in'+(manualDineTable?' · T'+manualDineTable:' · 请选择桌号 Select table')+'</h3>'
     +'<div id="mdine-tables" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px"></div>'
-    +'<input id="mdine-search" placeholder="搜菜名 Search…" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'
-    +'<div id="mdine-list" class="manual-order-list" style="margin:10px 0"></div>'
-    +'<input id="mdine-remark" maxlength="180" placeholder="备注 Remark（可选，max 180）" oninput="updateRemarkCount(this)" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'+remarkCountHTML(0,180)
+    +manualPickerHTML('mdine')
+    +'<input id="mdine-remark" class="mp-remark" maxlength="180" placeholder="备注 Remark（可选，max 180）" oninput="updateRemarkCount(this)" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'+remarkCountHTML(0,180)
     +'<div class="manual-order-foot">'
     +'<b id="mdine-total" style="font-size:20px">RM0.00</b>'
     +'<button class="ghost-btn" id="mdine-cancel">取消 Cancel</button>'
@@ -12162,26 +12416,10 @@ function openManualDineIn(presetTable){
     document.getElementById('mdine-tables').innerHTML=Array.from({length:n},(_,i)=>i+1).map(t=>
       '<button class="mini-btn" data-mdine-table="'+t+'" style="min-width:46px;height:40px;font-size:16px;'
       +(manualDineTable===t?'background:#1d1712;color:#fff;font-weight:900':'')+'">T'+t+'</button>').join('');
-    mask.querySelectorAll('[data-mdine-table]').forEach(b=>b.onclick=()=>{manualDineTable=Number(b.dataset.mdineTable);drawTables();});
-  };
-  const draw=()=>{
-    const q=(document.getElementById('mdine-search').value||'').trim().toLowerCase();
-    const list=(adminMenu||[]).filter(m=>m.available!==false&&effectiveStock(m,adminMenu)!==0&&(!q||String(m.name||'').toLowerCase().includes(q)||String(m.name_en||'').toLowerCase().includes(q)));
-    document.getElementById('mdine-list').innerHTML=list.map(m=>{
-      const cnt=manualDineCart[m.id]||0;
-      return '<div style="display:flex;align-items:center;gap:8px;padding:7px 2px;border-bottom:1px solid #eee">'
-      +'<div style="flex:1;min-width:0"><b>'+dishNameHTML(m)+'</b><br>'+money(m.price)+'</div>'
-      +'<button class="mini-btn" data-mdine-dec=\"'+esc(m.id)+'\" style="width:38px;height:38px;font-size:20px">−</button>'
-      +'<b style="min-width:26px;text-align:center;font-size:18px">'+cnt+'</b>'
-      +'<button class="mini-btn" data-mdine-inc=\"'+esc(m.id)+'\" style="width:38px;height:38px;font-size:20px">＋</button></div>';
-    }).join('')||'<p style="color:#888">No items 无菜品</p>';
-    let total=0; Object.keys(manualDineCart).forEach(id=>{const m=(adminMenu||[]).find(x=>String(x.id)===String(id)); if(m)total+=m.price*manualDineCart[id];});
-    document.getElementById('mdine-total').textContent=money(total);
-    mask.querySelectorAll('[data-mdine-inc]').forEach(b=>b.onclick=()=>{manualDineCart[b.dataset.mdineInc]=(manualDineCart[b.dataset.mdineInc]||0)+1;draw();});
-    mask.querySelectorAll('[data-mdine-dec]').forEach(b=>b.onclick=()=>{const id=b.dataset.mdineDec; manualDineCart[id]=Math.max(0,(manualDineCart[id]||0)-1); if(!manualDineCart[id])delete manualDineCart[id]; draw();});
+    mask.querySelectorAll('[data-mdine-table]').forEach(b=>b.onclick=()=>{manualDineTable=Number(b.dataset.mdineTable);const _t=document.getElementById('mdine-title');if(_t)_t.textContent='🍽 手动堂食 Manual dine-in · T'+manualDineTable;drawTables();});
   };
   drawTables();
-  document.getElementById('mdine-search').oninput=draw; draw();
+  setupManualPicker(mask,'mdine',manualDineCart,'mdine-total','mdine-submit');
   document.getElementById('mdine-cancel').onclick=()=>closeActiveModalIf('manual-dine-modal');
   document.getElementById('mdine-submit').onclick=async()=>{
     if(manualDineBusy) return;
