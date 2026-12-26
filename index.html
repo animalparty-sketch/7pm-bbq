@@ -7776,11 +7776,36 @@ function annotateTableSessions(orders){
       });
     });
   });
+  /* grouped orders carry the GROUP unpaid total (one bill) */
+  const byGroup=new Map();
+  (orders||[]).forEach(o=>{ if(o&&o.bill_group_id&&o.status!=='cancelled')
+    byGroup.set(o.bill_group_id,(byGroup.get(o.bill_group_id)||[]).concat(o)); });
+  byGroup.forEach(list=>{
+    const unpaid=Math.round(list.filter(o=>!isPaid(o))
+      .reduce((sum,o)=>sum+Number(o.total||0),0)*100)/100;
+    list.forEach(o=>{ o._groupUnpaidTotal=unpaid; o._tableUnpaidTotal=unpaid; });
+  });
   return orders;
 }
 function tableSessionOrders(sessionId){
   return adminOrders.filter(o=>o._tableSessionId===sessionId)
     .sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
+}
+/* deploy120: merged bill-group is ONE bill. Every pay/print/total
+   path must resolve the whole group, never just the primary table
+   session (tester: paid primary, secondary stayed unpaid). */
+function billGroupOrders(gid){
+  return dedupeOrders(adminOrders).filter(o=>o.bill_group_id===gid&&
+    o.status!=='cancelled'&&!isTakeawayOrder(o))
+    .sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
+}
+function unitRounds(key){
+  if(String(key).startsWith('bg:')) return billGroupOrders(String(key).slice(3));
+  return tableSessionOrders(key);
+}
+function unitKeyOf(rounds){
+  const g=(rounds||[]).find(o=>o.bill_group_id);
+  return g?'bg:'+g.bill_group_id:(rounds[0]&&rounds[0]._tableSessionId);
 }
 function isOpenTableOrder(o){
   if(isTakeawayOrder(o))
@@ -8064,8 +8089,10 @@ function orderCardHTML(o,opts){
     '</div>';
 }
 function tableCardHTML(rounds){
-  const sorted=rounds.slice().sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
-  const first=sorted[0], sessionId=first._tableSessionId;
+  const sorted=dedupeOrders(rounds).slice().sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
+  const first=sorted[0], sessionId=unitKeyOf(sorted);
+  const groupTables=[...new Set(sorted.map(o=>String(o.table_no)))];
+  const isGroup=sorted.some(o=>o.bill_group_id)&&groupTables.length>1;
   const total=sorted.reduce((sum,o)=>sum+Number(o.total||0),0);
   const unpaid=sorted.filter(o=>!isPaid(o))
     .reduce((sum,o)=>sum+Number(o.total||0),0);
@@ -8073,28 +8100,34 @@ function tableCardHTML(rounds){
   const canPay=allDone && unpaid>0.004;
   return '<section class="table-card" data-table-no="'+esc(first.table_no)+'" data-table-card="'+esc(first.table_no)+
     '" data-table-session="'+esc(sessionId)+'">' +
-    '<div class="table-card-head"><div class="table-card-title">Table '+esc(first.table_no)+
-    ' · '+esc(first.table_no)+' 号桌' +
-    '<small>'+sorted.length+' rounds · Add-on 加菜合并</small></div>' +
+    '<div class="table-card-head"><div class="table-card-title">'+
+    (isGroup?'Merged Tables '+groupTables.map(esc).join(' + ')+' · 拼桌 '+
+      groupTables.map(esc).join(' + ')+' 号桌'
+      :'Table '+esc(first.table_no)+' · '+esc(first.table_no)+' 号桌') +
+    '<small>'+sorted.length+' rounds'+(isGroup?' · One bill 一张账单':' · Add-on 加菜合并')+'</small></div>' +
     (unpaid>0.004?mergeButtonHTML(first.table_no):'') +
-    (new Set(sorted.map(o=>String(o.table_no))).size>1
-      ? '<div class="table-card-totals">Merged 拼桌: '+
-        [...new Set(sorted.map(o=>String(o.table_no)))].map(t=>
+    (isGroup
+      ? '<div class="table-card-totals">Merged 拼桌 breakdown: '+
+        groupTables.map(t=>
           'Table '+esc(t)+' 未付 '+money(sorted.filter(o=>String(o.table_no)===t&&!isPaid(o))
             .reduce((a,o)=>a+Number(o.total||0),0))+
-          (t!==String(first.table_no)
-            ? ' <button type="button" class="table-release-btn" data-unmerge-table="'+esc(t)+'">Unmerge 拆分</button>' : '')
+          ' <button type="button" class="merge-table-btn" data-unmerge-table="'+esc(t)+
+          '">Unmerge T'+esc(t)+' 拆分</button>'
         ).join(' · ')+'</div>' : '') +
-    '<div class="table-card-totals">Table total 本桌合计 <b>'+money(total)+'</b><br>' +
-    '<span class="unpaid">Unpaid 未付 <b>'+money(unpaid)+'</b></span></div></div>' +
+    '<div class="table-card-totals">'+(isGroup?'Group total 拼桌合计':'Table total 本桌合计')+
+    ' <b>'+money(total)+'</b><br>' +
+    '<span class="unpaid">'+(isGroup?'Group unpaid 拼桌未付':'Unpaid 未付')+
+    ' <b>'+money(unpaid)+'</b></span></div></div>' +
     '<div class="table-rounds">' +
       sorted.map((o,i)=>orderCardHTML(o,{merged:true,round:i+1})).join('') +
     '</div>' +
     '<div class="table-card-actions no-print">' +
       '<button type="button" class="table-bill-btn" data-table-bill="'+esc(sessionId)+
-        '">Print table bill 打印本桌账单</button>' +
+        '">'+(isGroup?'Print group bill 打印拼桌账单':'Print table bill 打印本桌账单')+'</button>' +
       '<button type="button" class="table-paid-btn" data-table-paid="'+esc(sessionId)+
-        '"'+(canPay?'':' disabled')+'>Mark paid 标记已付款</button>' +
+        '"'+(canPay?'':' disabled')+'>'+(isGroup
+          ?'Mark group paid 整组标记已付款 '+money(unpaid)
+          :'Mark paid 标记已付款')+'</button>' +
       (!allDone?'<span class="table-paid-note">Complete all rounds first 先完成全部轮次</span>':'') +
       tableSessionActionsHTML(first.table_no,unpaid) +
     '</div></section>';
@@ -8145,10 +8178,14 @@ function tableOverviewState(table,open){
     .reduce((sum,o)=>sum+Number(o.total||0),0);
   const oldest=mine.length ? mine.reduce((a,o)=>
     new Date(o.created_at)<new Date(a.created_at)?o:a,mine[0]) : null;
+  const groupId=(mine.find(o=>o.bill_group_id)||{}).bill_group_id||'';
+  const groupTables=groupId?[...new Set(adminOrders
+    .filter(o=>o.bill_group_id===groupId&&o.status!=='cancelled'&&!isPaid(o))
+    .map(o=>String(o.table_no)))]:[];
   const counts={pending:mine.filter(o=>o.status==='pending').length,
     cooking:mine.filter(o=>['cooking','served'].includes(o.status)).length,
     unpaidDone:mine.filter(o=>o.status==='done'&&!isPaid(o)).length};
-  return {table,state,label,rounds,unpaid,oldest,counts};
+  return {table,state,label,rounds,unpaid,oldest,counts,groupId,groupTables};
 }
 function takeawayQueueHTML(list,stickyTop){
   const payTime=o=>new Date(o.paid_at||o.accepted_at||o.created_at).getTime();
@@ -8226,7 +8263,9 @@ function adminTableOverviewHTML(open){
       '" aria-label="Table '+esc(t)+' '+esc(st.label)+'">'+
       '<div class="tt-no">T'+esc(t)+'</div>'+
       '<div class="tt-state">'+short+'</div>'+
-      '<div class="tt-meta">'+(st.state==='unpaid'&&st.unpaid>0.004
+      '<div class="tt-meta">'+(st.groupTables.length>1
+        ? '拼桌 Merged '+st.groupTables.map(esc).join('+')
+        : st.state==='unpaid'&&st.unpaid>0.004
         ? money(st.unpaid)
         : (st.oldest?elapsed:'—')+(st.rounds>1?' · '+st.rounds+' rounds 轮':''))+
       '</div></button>'+
@@ -10192,13 +10231,13 @@ function bindAdminTab(){
   }
   main.querySelectorAll('[data-table-bill]').forEach(b=>b.onclick=()=>{
     annotateTableSessions(adminOrders);
-    const rounds=tableSessionOrders(b.dataset.tableBill);
+    const rounds=unitRounds(b.dataset.tableBill);
     if(rounds.length && !printTableBill(rounds))
       toast('打印被浏览器拦截，请再点一次');
   });
   main.querySelectorAll('[data-table-paid]').forEach(b=>b.onclick=async()=>{
     annotateTableSessions(adminOrders);
-    const rounds=tableSessionOrders(b.dataset.tablePaid);
+    const rounds=unitRounds(b.dataset.tablePaid);
     const unpaid=rounds.filter(o=>!isPaid(o));
     if(!rounds.length || !rounds.every(o=>o.status==='done') || !unpaid.length) return;
     const ids=unpaid.map(o=>String(o.id));
@@ -10209,7 +10248,7 @@ function bindAdminTab(){
     try{
       if(!await confirmPrintedBill({table_no:rounds[0].table_no,total},unpaid,()=>printTableBill(rounds))) return;
       if(ids.some(id=>orderActionBusy.has(id))) return;
-      const freshRounds=tableSessionOrders(b.dataset.tablePaid);
+      const freshRounds=unitRounds(b.dataset.tablePaid);
       /* Another device may have paid some rounds while the confirm
          was open: only mark still-unpaid rounds. Rounds added after
          the confirm (not in ids) were never confirmed for payment:
@@ -10229,7 +10268,7 @@ function bindAdminTab(){
         if(freshIds.includes(String(o.id))){ o.paid=true; o.paid_method='cash'; }
       }));
       drawAdmin();
-      showUndoToast('Table paid 本桌已付款 · Table '+rounds[0].table_no+' 号桌',
+      showUndoToast((String(b.dataset.tablePaid).startsWith('bg:')?'Group paid 拼桌整组已付款':'Table paid 本桌已付款')+' · Table '+[...new Set(rounds.map(o=>o.table_no))].join('+')+' 号桌',
         {kind:'table-paid',ids:paidIds});
       if(newUnpaid.length)
         toast('⚠ '+newUnpaid.length+' new round(s) added during payment NOT paid, still unpaid 新加的 '+newUnpaid.length+' 轮未包含付款，仍未付');
@@ -10276,13 +10315,44 @@ function bindAdminTab(){
     const o=findAdminOrder(id); if(!o) return;
     let locked=false;
     try{
-      if(paid){
+      if(paid && o.bill_group_id){
+        const group=billGroupOrders(o.bill_group_id);
+        const gUnpaid=group.filter(x=>!isPaid(x));
+        const gTotal=gUnpaid.reduce((sum,x)=>sum+Number(x.total||0),0);
+        if(!await confirmPrintedBill(
+          {table_no:[...new Set(group.map(x=>x.table_no))].join('+'),total:gTotal},
+          gUnpaid,()=>printTableBill(group))) return;
+      }else if(paid){
         if(!await confirmPrintedBill(o,[o],()=>printOrderReceipt(o))) return;
       }
       if(orderActionBusy.has(String(id))) return;
       const cur=findAdminOrder(id);
       if(!cur || cur.status!=='done' || isPaid(cur)===paid){
         refreshAdmin(false); return; }
+      /* deploy120: paying any round of a merged group pays ALL
+         group unpaid rounds in one action. */
+      if(paid && cur.bill_group_id){
+        const group=billGroupOrders(cur.bill_group_id);
+        const gUnpaid=group.filter(o=>!isPaid(o));
+        if(gUnpaid.some(o=>o.status!=='done')){
+          toast('Complete all group rounds first 先完成拼桌全部轮次'); return; }
+        const gIds=gUnpaid.map(o=>String(o.id));
+        if(gIds.some(x=>orderActionBusy.has(x))) return;
+        gIds.forEach(x=>orderActionBusy.add(x));
+        try{
+          for(const go of gUnpaid) await DB.setPaid(go.id,true,false);
+          [adminOrders,closingOrders||[]].forEach(list=>list.forEach(o=>{
+            if(gIds.includes(String(o.id))){ o.paid=true; o.paid_method='cash'; } }));
+          drawAdmin();
+          showUndoToast('Group paid 拼桌整组已付款 · Table '+
+            [...new Set(group.map(o=>o.table_no))].join('+')+' 号桌',
+            {kind:'table-paid',ids:gIds});
+          refreshAdmin(false);
+        }catch(e){ toast('Group paid failed 整组付款失败：'+e.message);
+          refreshAdmin(false); }
+        finally{ gIds.forEach(x=>orderActionBusy.delete(x)); }
+        return;
+      }
       orderActionBusy.add(String(id)); locked=true;
       setOrderButtonsDisabled(id,true);
       await DB.setPaid(id,paid,!paid);
