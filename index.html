@@ -2300,21 +2300,39 @@ setInterval(()=>{ if(navigator.onLine) syncOfflineQueue(); },30000);
 
 /* ---- toppings 加料 ---- */
 function normalizeToppings(list){
-  const byId=new Map();
+  const byKey=new Map(), out=[];
   (Array.isArray(list)?list:[]).filter(t=>t&&(t.name||t.name_en)).forEach((t,i)=>{
     const top={id:String(t.id||('top-'+i+'-'+(t.name_en||t.name))),
-      name:String(t.name||t.name_en||''),name_en:String(t.name_en||''),
+      name:String(t.name||''),name_en:String(t.name_en||''),
       price:Math.round(Math.max(0,Number(t.price)||0)*100)/100,
       available:t.available!==false,
       qty:Math.max(0,parseInt(t.qty)||0)};
-    /* deploy133: same topping listed twice (EN+ZH duplicate) was
-       charged twice (17.98 vs 15.98). One entry per id, keep max qty
-       (qty>1 on the single entry still means extra portions). */
-    const prev=byId.get(top.id);
-    if(!prev) byId.set(top.id,top);
-    else prev.qty=Math.max(prev.qty,top.qty);
+    /* deploy133/135: same topping listed twice (EN+ZH duplicate) was
+       charged twice (17.98 vs 15.98). One entry per topping, keep
+       max qty (qty>1 on the single entry still means extra portions).
+       Duplicates may carry the same id, no id, or split names (one
+       EN-only, one ZH-only entry); merge those and fill missing
+       names. Two full-named defs with different ids that merely
+       share a name stay separate: priced mapping is by id first.
+       First entry wins on price, matching SQL ordinality. */
+    const key=t.id ? 'id:'+top.id
+      : 'name:'+(top.name_en||top.name).trim().toLowerCase();
+    let prev=byKey.get(key);
+    if(!prev) prev=out.find(x=>
+      ((top.name_en&&x.name_en===top.name_en)||
+       (top.name&&x.name===top.name)) &&
+      (!x.name||!x.name_en||!top.name||!top.name_en));
+    if(!prev){ byKey.set(key,top); out.push(top); }
+    else{
+      prev.qty=Math.max(prev.qty,top.qty);
+      if(!prev.name) prev.name=top.name;
+      if(!prev.name_en) prev.name_en=top.name_en;
+      if(!prev.price&&top.price) prev.price=top.price;
+      byKey.set(key,prev);
+    }
   });
-  return [...byId.values()];
+  out.forEach(t=>{ if(!t.name) t.name=t.name_en; });
+  return out;
 }
 function dishToppings(m){ return normalizeToppings(m&&m.toppings).filter(t=>t.available); }
 function toppingNameHTML(t){
@@ -4384,6 +4402,23 @@ function restoreCart(){
   cartRemarkText=fresh?String(v.cartRemarkText||''):'';
 }
 function migrateCartAlloc(){
+  /* deploy135: cartList() calls this on EVERY redraw (cart bar,
+     drawer, language switch, menu realtime, takeaway watch). The
+     old code rebuilt cart with brand-new line objects each time,
+     so an open topping sheet holding `line=cart[key]` saved its
+     portions onto an orphaned object and the first save was
+     intermittently lost (cart stayed Plain). When the cart is
+     already one line per dish keyed by menu id, keep object
+     identity and only re-derive toppings in place. */
+  const entries=Object.entries(cart||{}), seenIds=new Set();
+  let legacy=false;
+  for(const [key,c] of entries){
+    if(!c||!(Number(c.qty)>0)||!c.menu_item_id){ legacy=true; break; }
+    const id=String(c.menu_item_id);
+    if(key!==id||seenIds.has(id)){ legacy=true; break; }
+    seenIds.add(id);
+  }
+  if(!legacy){ entries.forEach(([,c])=>syncPortions(c)); return; }
   /* legacy split lines (dish::sig) -> one line per dish, topping counts */
   const next={};
   Object.values(cart||{}).forEach(c=>{
@@ -5356,9 +5391,17 @@ function openToppingSheet(menuId,existingKey){
           }).join('')+'</div>';
       }).join('')+
       '<div class="alloc-summary"><b>Summary 汇总</b><br>'+
-      groups.map(g=>portionGroupHTML(g)).join('<br>')+'</div>'+
+      groups.map(g=>portionGroupHTML(g)).join('<br>')+
+      /* deploy135: show base + toppings = total before saving, so a
+         topping price that looks wrong (e.g. noodle total 7.99 on a
+         3.99 dish = 3.99 + 4.00 topping) is visible as the topping
+         def price, not a mystery mapping. */
+      (allocTotalOf(probe)>0
+        ? '<br>'+money(Number(dish.price)*qty)+' + '+
+          money(allocTotalOf(probe))+' = <b>'+money(lineTotal)+'</b>'
+        : '')+'</div>'+
       '<button class="big-btn" id="save-toppings">Done 完成 · '+money(lineTotal)+'</button>'+
-      '<button class="ghost-btn" id="alloc-back">Back 返回购物车</button>';
+      '<button class="ghost-btn" id="alloc-back">Back (discard) 返回（不保存）</button>';
     const setTop=(i,topId,n)=>{
       const def=defs.find(t=>t.id===topId); if(!def) return;
       n=Math.max(0,Math.min(9,parseInt(n)||0));
@@ -5387,9 +5430,28 @@ function openToppingSheet(menuId,existingKey){
     d.querySelector('#alloc-back').onclick=back;
     d.querySelector('#alloc-close').onclick=back;
     d.querySelector('#save-toppings').onclick=()=>{
-      line.portions=portions; syncPortions(line);
+      /* deploy135: never save onto the object captured at open
+         time; a redraw in between may have replaced it (see
+         migrateCartAlloc). Re-resolve the live cart line, adapt
+         portions to its current qty, then verify the saved line
+         total before claiming success. */
+      const cur=cart[key]||cart[String(dish.id)];
+      if(!cur||!(cur.qty>0)){
+        toast('Cart changed — reopen toppings 购物车已变化，请重新打开加料');
+        drawDrawer(); return;
+      }
+      let next=portions.map(pt=>pt.map(t=>Object.assign({},t)));
+      while(next.length<cur.qty) next.push([]);
+      next=next.slice(0,cur.qty);
+      cur.portions=next; syncPortions(cur);
       saveCart(); drawMenu(); drawCartBar(); drawDrawer();
-      toast('Saved 已保存');
+      const expect=Math.round((Number(dish.price)*cur.qty+
+        allocTotalOf({qty:cur.qty,portions:next}))*100)/100;
+      const saved=cartList().find(l=>
+        String(l.menu_item_id)===String(dish.id));
+      toast(saved&&Math.abs(saved.line_total-expect)<0.005
+        ? 'Saved 已保存 · '+money(expect)
+        : 'Save failed — please retry 保存失败，请重试');
     };
   };
   draw();
