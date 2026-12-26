@@ -1337,6 +1337,48 @@ button:disabled{cursor:not-allowed!important}
   .portion-row{padding:9px 8px}
   .confirm-actions{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 }
+
+/* deploy128: manual-order entry must never be two bare "+" circles.
+   Old tab buttons were Chinese-only, so EN mode stripped the label.
+   Large bilingual buttons at top + fixed bottom bar; empty table
+   tile opens manual dine-in for that table. Modal fits viewport:
+   96vw + mask padding used to clip; list scrolls, footer stays. */
+.manual-entry-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 14px}
+.manual-entry-btn{min-height:64px;border-radius:16px;color:#fff;font-size:20px;
+font-weight:900;display:flex;align-items:center;justify-content:center;gap:8px;
+flex-wrap:wrap;padding:12px 10px;line-height:1.15;text-align:center;
+box-shadow:0 10px 22px -10px rgba(60,26,5,.65);overflow-wrap:anywhere}
+.manual-entry-btn small{font-size:13px;font-weight:800;opacity:.94}
+.manual-entry-btn.dine{background:#b3541e}
+.manual-entry-btn.tw{background:#1d7a3a}
+.manual-entry-btn:active{transform:scale(.98)}
+.manual-entry-bar{position:fixed;left:50%;transform:translateX(-50%);
+bottom:calc(10px + env(safe-area-inset-bottom));z-index:95;
+width:min(560px,calc(100vw - 20px));display:grid;grid-template-columns:1fr 1fr;
+gap:10px;padding:8px;background:rgba(28,19,14,.95);
+border:1px solid rgba(255,217,168,.35);border-radius:18px;
+box-shadow:0 18px 40px rgba(0,0,0,.38)}
+.manual-entry-bar .manual-entry-btn{min-height:56px;font-size:18px;border-radius:13px}
+#admin-main{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
+.back-to-top{bottom:calc(98px + env(safe-area-inset-bottom))}
+.undo-toast{bottom:calc(104px + env(safe-area-inset-bottom))}
+.manual-order-box{width:min(640px,calc(100vw - 16px))!important;
+max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);
+display:flex;flex-direction:column;overflow:hidden;text-align:left;
+padding:18px 16px 14px}
+.manual-order-box>*{min-width:0;flex:0 0 auto}
+.manual-order-box>.manual-order-list{flex:1 1 auto;min-height:0!important;
+overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.manual-order-foot{display:flex;gap:10px;margin-top:12px;align-items:center;flex-wrap:wrap}
+.manual-order-foot b{flex:1 1 90px}
+#mdine-tables{flex:0 1 auto;overflow:auto;max-height:96px;overscroll-behavior:contain}
+@media(max-width:560px){
+ .manual-entry-btn{font-size:17px;min-height:58px;padding:10px 6px}
+ .manual-entry-btn small{font-size:12px}
+ .manual-entry-bar .manual-entry-btn{font-size:16px;min-height:54px}
+ .manual-order-box{padding:14px 12px 12px}
+}
+@media print{.manual-entry-row,.manual-entry-bar{display:none!important}}
 </style>
 </head>
 <body>
@@ -1594,6 +1636,7 @@ function setUiLang(lang){
   /* dish/category names are rendered per-language: re-render current view */
   if(typeof drawMenu==='function' && document.getElementById('cust-main')){
     drawTableLockBanner(); drawMenu(); drawCartBar();
+    if(typeof drawTableOrders==='function') drawTableOrders();
     if(document.getElementById('drawer')?.classList.contains('open')) drawDrawer();
     refreshActiveOrderPill();
   }else if(typeof drawAdmin==='function' &&
@@ -4851,9 +4894,20 @@ function drawTableOrders(){
     d.orders.map(o=>
     '<div class="to-round"><div><b>Table '+esc(o.table_no)+' · '+
     esc(STATUS[o.status]||o.status)+' · '+money(o.total)+'</b></div>'+
-    (o.items||[]).map(i=>'<div class="order-line"><span>'+esc(i.name)+' x'+Number(i.qty||0)+
-      (i.note?' <span class="r lang-keep">('+esc(i.note)+')</span>':'')+
-      '</span><span>'+money(Number(i.price||0)*Number(i.qty||0))+'</span></div>').join('')+
+    /* deploy127: dishNameHTML (name_en/name, lang-keep) like every
+       other order view — raw esc(i.name) let the EN language
+       stripper eat the Chinese dish name, leaving only "[1]".
+       remark/note: backend returns both; drop the internal
+       manual-order marker so guests don't see "[Manual]". */
+    (o.items||[]).map(i=>{
+      const note=String(i.remark||i.note||'')
+        .replace(/^\s*\[(?:手动单\s*)?Manual\]\s*/i,'').trim();
+      return '<div class="order-line"><span>'+dishNameHTML(i)+
+        ' x'+Number(i.qty||0)+
+        (note?' <span class="r lang-keep">('+esc(note)+')</span>':'')+
+        '</span><span>'+itemAmountHTML(i)+'</span></div>'+
+        toppingsHTML(i,o.items);
+    }).join('')+
     '</div>').join('')+
     '<div class="sum-row grand"><span>未付合计 Unpaid</span><span>'+
     money(d.unpaid_total)+'</span></div></div>';
@@ -7654,10 +7708,18 @@ function drawAdmin(){
       ({admin:'Admin 管理员',cashier:'Cashier 收银',kitchen:'Kitchen 后厨'}[staffRole()]||staffRole())+
     '</span>' + visibleTabs.map(t=>
     '<button class="cat'+(adminTab===t[0]?' on':'')+'" data-tab="'+t[0]+'">'+t[1]+'</button>').join('') +
-    (['admin','cashier'].includes(staffRole())?'<button class="cat" id="admin-manual-tw" style="background:#1d7a3a;color:#fff;font-weight:900">＋手动外卖单</button>':'') +
-    (['admin','cashier'].includes(staffRole())?'<button class="cat" id="admin-manual-dine" style="background:#b3541e;color:#fff;font-weight:900">＋手动堂食单</button>':'') +
     '<button class="cat" id="admin-refresh">刷新</button>' +
-    '<button class="cat" id="admin-lock">锁定</button></div>';
+    '<button class="cat" id="admin-lock">锁定</button></div>' +
+    /* deploy128: bilingual labels survive EN/ZH stripping (the old
+       Chinese-only tab buttons rendered as two bare "+" in EN). */
+    (!kitchenMode && ['admin','cashier'].includes(staffRole())
+      ? '<div class="manual-entry-row no-print">' +
+        '<button type="button" class="manual-entry-btn dine" id="admin-manual-dine" data-manual-entry="dinein" aria-label="手动堂食 Manual dine-in">＋ 手动堂食 <small>Manual dine-in</small></button>' +
+        '<button type="button" class="manual-entry-btn tw" id="admin-manual-tw" data-manual-entry="takeaway" aria-label="手动外带 Manual takeaway">＋ 手动外带 <small>Manual takeaway</small></button></div>' +
+        '<div class="manual-entry-bar no-print" role="group" aria-label="Manual order 手动开单">' +
+        '<button type="button" class="manual-entry-btn dine" data-manual-entry="dinein" aria-label="手动堂食 Manual dine-in">＋ 手动堂食 <small>Manual dine-in</small></button>' +
+        '<button type="button" class="manual-entry-btn tw" data-manual-entry="takeaway" aria-label="手动外带 Manual takeaway">＋ 手动外带 <small>Manual takeaway</small></button></div>'
+      : '');
   if(offlineQueue().length || !navigator.onLine)
     html += '<div class="table-lock-banner" style="margin-bottom:12px" role="alert">'+
       '<span><b>'+(!navigator.onLine?'Offline 离线 · ':'')+'Offline queue 离线队列 '+offlineQueue().length+' 条</b><br>'+
@@ -8324,6 +8386,7 @@ function adminTableOverviewHTML(open){
     return '<button type="button" class="table-tile '+st.state+(sel?' sel':'')+
       '" data-table-tile="'+esc(t)+'" data-tile-state="'+st.state+
       '" aria-pressed="'+sel+'" title="Table '+esc(t)+' '+esc(st.label)+
+      (st.state==='empty'?' · Tap for manual order 点空桌手动开单':'')+
       (st.unpaid>0.004?' · Unpaid 未付 '+money(st.unpaid):'')+
       '" aria-label="Table '+esc(t)+' '+esc(st.label)+'">'+
       '<div class="tt-no">T'+esc(t)+'</div>'+
@@ -8332,6 +8395,7 @@ function adminTableOverviewHTML(open){
         ? '<span class="lang-keep">Merged 拼桌 T'+st.groupTables.map(esc).join('+T')+'</span>'
         : st.state==='unpaid'&&st.unpaid>0.004
         ? money(st.unpaid)
+        : st.state==='empty' ? '＋ Manual 手动开单'
         : (st.oldest?elapsed:'—')+(st.rounds>1?' · '+st.rounds+' rounds 轮':''))+
       '</div></button>';
   }).join('');
@@ -8351,7 +8415,7 @@ function adminTableOverviewHTML(open){
       '>'+label+' · '+orderCountText(cnt[k])+'</button>').join('')+
     (adminTableFilter?'<button type="button" class="on" data-clear-table-filter '+
       'aria-pressed="true">T'+esc(adminTableFilter)+' ✕</button>':'')+
-    '<span class="dock-hint">Tap a table to filter 点桌号只看该桌</span>'+
+    '<span class="dock-hint">Tap empty table = manual order 点空桌手动开单 · Tap occupied to filter 点有单桌只看该桌</span>'+
     '</div></div>';
 }
 function unitMatchesFilter(unit){
@@ -10137,7 +10201,13 @@ function bindAdminTab(){
     }
     const has=adminOrders.some(o=>isOpenTableOrder(o) &&
       String(o.table_no)===String(table));
-    if(!has){ toast('Table '+table+' · Empty 空桌'); return; }
+    if(!has){
+      /* deploy128: empty (or seated, no open round) tile = manual
+         dine-in for THIS table, preset. Kitchen role keeps toast. */
+      if(!kitchenMode && ['admin','cashier'].includes(staffRole()) &&
+         typeof openManualDineIn==='function'){ openManualDineIn(table); return; }
+      toast('Table '+table+' · Empty 空桌'); return;
+    }
     adminTableFilter=table; adminOrderFilter='all';
     if(adminTab==='overview') adminTab='dinein';
     drawAdmin();
@@ -11937,13 +12007,13 @@ let manualTwCart={}, manualTwBusy=false, manualTwOrderId=null;
 function openManualTakeaway(){
   manualTwCart={}; manualTwOrderId=twUuid();
   const mask=document.createElement('div'); mask.className='confirm-mask'; mask.id='manual-tw-modal';
-  mask.innerHTML='<div class="confirm-box" style="max-width:640px;width:96vw;max-height:92vh;display:flex;flex-direction:column">'
-    +'<h3 style="margin:0 0 8px">🥡 手动开外卖单 Manual takeaway</h3>'
+  mask.innerHTML='<div class="confirm-box manual-order-box">'
+    +'<h3 style="margin:0 0 8px">🥡 手动外带 Manual takeaway</h3>'
     +'<input id="mtw-search" placeholder="搜菜名 Search…" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'
-    +'<div id="mtw-list" style="overflow:auto;flex:1;margin:10px 0;min-height:200px"></div>'
+    +'<div id="mtw-list" class="manual-order-list" style="margin:10px 0"></div>'
     +'<input id="mtw-remark" maxlength="180" placeholder="备注 Remark（可选，max 180）" oninput="updateRemarkCount(this)" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'+remarkCountHTML(0,180)
-    +'<div style="display:flex;gap:10px;margin-top:12px;align-items:center">'
-    +'<b id="mtw-total" style="flex:1;font-size:20px">RM0.00</b>'
+    +'<div class="manual-order-foot">'
+    +'<b id="mtw-total" style="font-size:20px">RM0.00</b>'
     +'<button class="ghost-btn" id="mtw-cancel">取消 Cancel</button>'
     +'<button class="primary-btn" id="mtw-submit" style="padding:12px 22px;font-size:17px">开单 Create</button></div></div>';
   if(!openModal(mask,{priority:2})) return;
@@ -12004,22 +12074,27 @@ function openManualTakeaway(){
   };
 }
 document.addEventListener('click',e=>{
-  if(e.target&&e.target.id==='admin-manual-tw') openManualTakeaway();
+  const b=e.target.closest&&e.target.closest('[data-manual-entry="takeaway"]');
+  if(b) openManualTakeaway();
 });
 
 /* ---- manual dine-in order 手动开堂食单 ---- */
 let manualDineCart={}, manualDineTable=1, manualDineBusy=false, manualDineOrderId=null;
-function openManualDineIn(){
-  manualDineCart={}; manualDineTable=1; manualDineOrderId=uid();
+function openManualDineIn(presetTable){
+  manualDineCart={};
+  const _pt=Number(presetTable);
+  manualDineTable=(Number.isInteger(_pt)&&_pt>=1&&
+    _pt<=((typeof tableCount!=='undefined'&&tableCount)||14))?_pt:1;
+  manualDineOrderId=uid();
   const mask=document.createElement('div'); mask.className='confirm-mask'; mask.id='manual-dine-modal';
-  mask.innerHTML='<div class="confirm-box" style="max-width:640px;width:96vw;max-height:92vh;display:flex;flex-direction:column">'
-    +'<h3 style="margin:0 0 8px">🍽 手动开堂食单 Manual dine-in</h3>'
+  mask.innerHTML='<div class="confirm-box manual-order-box">'
+    +'<h3 style="margin:0 0 8px">🍽 手动堂食 Manual dine-in · T'+manualDineTable+'</h3>'
     +'<div id="mdine-tables" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px"></div>'
     +'<input id="mdine-search" placeholder="搜菜名 Search…" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'
-    +'<div id="mdine-list" style="overflow:auto;flex:1;margin:10px 0;min-height:180px"></div>'
+    +'<div id="mdine-list" class="manual-order-list" style="margin:10px 0"></div>'
     +'<input id="mdine-remark" maxlength="180" placeholder="备注 Remark（可选，max 180）" oninput="updateRemarkCount(this)" style="width:100%;padding:10px;font-size:16px;border:1px solid #ccc;border-radius:10px;box-sizing:border-box">'+remarkCountHTML(0,180)
-    +'<div style="display:flex;gap:10px;margin-top:12px;align-items:center">'
-    +'<b id="mdine-total" style="flex:1;font-size:20px">RM0.00</b>'
+    +'<div class="manual-order-foot">'
+    +'<b id="mdine-total" style="font-size:20px">RM0.00</b>'
     +'<button class="ghost-btn" id="mdine-cancel">取消 Cancel</button>'
     +'<button class="primary-btn" id="mdine-submit" style="padding:12px 22px;font-size:17px">开单 Create</button></div></div>';
   if(!openModal(mask,{priority:2})) return;
@@ -12027,7 +12102,7 @@ function openManualDineIn(){
     const n=(typeof tableCount!=='undefined'&&tableCount)||14;
     document.getElementById('mdine-tables').innerHTML=Array.from({length:n},(_,i)=>i+1).map(t=>
       '<button class="mini-btn" data-mdine-table="'+t+'" style="min-width:46px;height:40px;font-size:16px;'
-      +(manualDineTable===t?'background:#1d1712;color:#fff;font-weight:900':'')+'">'+t+'桌</button>').join('');
+      +(manualDineTable===t?'background:#1d1712;color:#fff;font-weight:900':'')+'">T'+t+'</button>').join('');
     mask.querySelectorAll('[data-mdine-table]').forEach(b=>b.onclick=()=>{manualDineTable=Number(b.dataset.mdineTable);drawTables();});
   };
   const draw=()=>{
@@ -12087,7 +12162,8 @@ function openManualDineIn(){
   };
 }
 document.addEventListener('click',e=>{
-  if(e.target&&e.target.id==='admin-manual-dine') openManualDineIn();
+  const b=e.target.closest&&e.target.closest('[data-manual-entry="dinein"]');
+  if(b) openManualDineIn();
 });
 </script>
 </body>
