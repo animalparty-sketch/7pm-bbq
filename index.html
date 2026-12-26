@@ -1301,6 +1301,36 @@ button:disabled{cursor:not-allowed!important}
 .table-bill-btn{background:#fff;border:2px solid #c9b896;color:var(--ink)}
 .table-paid-btn{background:#1d1712;border:1px solid #1d1712;color:#f0d9a0}
 .finished-actions{flex-direction:column;align-items:stretch}
+
+/* deploy117: modify controls never clip on mobile 改单控件不裁切 */
+.merchant-edit-box{width:min(680px,calc(100vw - 16px));max-width:100%;overflow-x:hidden}
+.merchant-edit-box *,.edit-line,.portion-row,.portion-top{min-width:0}
+.merchant-edit-add{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.merchant-edit-add>*{width:100%;max-width:100%;min-width:0}
+.merchant-edit-add #mer-add-dish{grid-column:1/-1}
+.merchant-edit-add #mer-add-btn{grid-column:1/-1;min-height:46px;white-space:normal}
+.merchant-edit-row .mer-head{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center}
+.merchant-edit-row .mer-name{overflow-wrap:anywhere}
+.portion-head{flex-wrap:wrap}
+.portion-top{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}
+.portion-top .nm{min-width:0;overflow-wrap:anywhere}
+.edit-line{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center}
+.edit-line .nm{min-width:0;overflow-wrap:anywhere}
+.edit-line .amt{grid-column:1/-1;margin-left:0;text-align:right;min-width:0;overflow-wrap:anywhere}
+.stepper{flex:0 0 auto}
+.confirm-actions button{min-width:0;overflow-wrap:anywhere}
+.order-remark .chips{display:flex;flex-wrap:wrap;gap:8px}
+.order-remark .chip{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.remark-input{width:100%;max-width:100%}
+.modify-filter input,.modify-filter .cat{max-width:100%}
+@media(max-width:560px){
+  .confirm-mask{padding:8px}
+  .merchant-edit-box{padding:16px 12px}
+  .merchant-edit-add{grid-template-columns:minmax(0,1fr)}
+  .merchant-edit-row{padding:10px 8px}
+  .portion-row{padding:9px 8px}
+  .confirm-actions{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+}
 </style>
 </head>
 <body>
@@ -3279,7 +3309,7 @@ const DB = {
     const rpc=await merchantRpc('merchant_list_orders',
       {p_limit:300,p_from:new Date(Date.now()-864e5).toISOString(),p_to:null});
     if(rpc.missing) throw rpcMissingError('merchant_list_orders');
-    const recent=rpc.data||[];
+    const recent=dedupeOrders(rpc.data||[]);
     /* Open/unpaid orders older than 24h or beyond the 300 cap would be
        invisible. No backend open-only filter exists yet, so merge a
        cached (5 min) wide fetch filtered to open/unpaid, dedupe by id,
@@ -7562,13 +7592,10 @@ function drawAdmin(){
   ensureBackToTop();
   syncAdminHeaderH();
   requestAnimationFrame(()=>syncAdminHeaderH());
-  const pending = adminOrders.filter(o=>o.status==='pending').length;
   const lowN = adminMenu.filter(m=>{const st=stockOf(m);return st!==null&&st<=lowStockThreshold();}).length;
-  const kdsActive = adminOrders.filter(o=>['pending','cooking','served'].includes(o.status)&&(!isTakeawayOrder(o)||(o.status==='cooking'&&isPaid(o)))).length;
-  const twReady=adminOrders.filter(o=>isTakeawayOrder(o)&&o.status==='done').length;
-  const unpaidDone = adminOrders.filter(o=>o.status==='done'&&!isPaid(o)).length;
-  const dineActive=adminOrders.filter(o=>!isTakeawayOrder(o)&&isOpenTableOrder(o)).length;
-  const twActive=adminOrders.filter(o=>isTakeawayOrder(o)&&isOpenTableOrder(o)).length;
+  const _counts=orderCounts(adminOrders);
+  const kdsActive=_counts.kitchen;
+  const dineActive=_counts.dineActive, twActive=_counts.twActive;
   const badge=n=>n?' <span style="background:#E5484D;color:#fff;border-radius:99px;padding:1px 8px;font-weight:900">'+n+'</span>':'';
   const tabs = [['overview','总览 Overview'+badge(dineActive+twActive)],['dinein','堂食 Dine-in'+badge(dineActive)],
 ['takeaway','🥡 外带 Takeaway'+badge(twActive)],
@@ -7755,6 +7782,49 @@ function isOpenTableOrder(o){
     return ['pending','confirmed','cooking','served','done'].includes(o.status);
   return ['pending','cooking','served'].includes(o.status) ||
     (o.status==='done' && !isPaid(o));
+}
+/* deploy117: ONE count口径 for every badge/tab/filter/KDS.
+   Kitchen 待做 = orders kitchen still has to cook:
+   dine-in pending/cooking/served (paid or not — 分轮付款 still cooks),
+   takeaway ONLY once paid: confirmed+paid awaiting kitchen,
+   cooking/served+paid. Done/delivered/cancelled and unpaid
+   takeaway (pending, confirmed-unpaid) NEVER count. Previously
+   takeaway confirmed+paid and served were missing from KDS while
+   overview 制作中 counted cooking/served regardless of payment,
+   so badges disagreed by one. */
+function dedupeOrders(list){
+  const seen=new Set(), out=[];
+  (list||[]).forEach(o=>{ if(!o) return;
+    const k=o.id!=null?String(o.id):null;
+    if(k){ if(seen.has(k)) return; seen.add(k); }
+    out.push(o); });
+  return out;
+}
+function isKitchenOrder(o){
+  if(!o) return false;
+  if(isTakeawayOrder(o))
+    return isPaid(o) && ['confirmed','cooking','served'].includes(o.status);
+  return ['pending','cooking','served'].includes(o.status);
+}
+function isCookingOrder(o){
+  return !!o && ['cooking','served'].includes(o.status) &&
+    (!isTakeawayOrder(o) || isPaid(o));
+}
+function orderCounts(list){
+  const orders=dedupeOrders(list);
+  const open=orders.filter(isOpenTableOrder);
+  const dine=open.filter(o=>!isTakeawayOrder(o));
+  const tw=open.filter(isTakeawayOrder);
+  return {orders,open,dine,tw,
+    dineActive:dine.length, twActive:tw.length,
+    kitchen:orders.filter(isKitchenOrder).length,
+    cooking:orders.filter(isCookingOrder).length,
+    dinePending:dine.filter(o=>o.status==='pending').length,
+    twPending:tw.filter(o=>o.status==='pending'||
+      (o.status==='confirmed'&&!isPaid(o))).length,
+    twReady:tw.filter(o=>o.status==='done').length,
+    dineCooking:dine.filter(isCookingOrder).length,
+    dineUnpaidDone:dine.filter(o=>o.status==='done'&&!isPaid(o)).length};
 }
 function takeawayStateLabel(o){
   if(o.status==='pending') return '待确认 Pending';
@@ -8123,11 +8193,11 @@ function adminTableOverviewHTML(open){
         : (st.oldest?elapsed:'—')+(st.rounds>1?' · '+st.rounds+'轮':''))+
       '</div></button>';
   }).join('');
-  const twOpen=adminOrders.filter(o=>isTakeawayOrder(o)&&isOpenTableOrder(o));
-  const cnt={all:open.length,takeaway:twOpen.length,
-    pending:open.filter(o=>o.status==='pending').length,
-    cooking:open.filter(o=>['cooking','served'].includes(o.status)).length,
-    unpaid:open.filter(o=>o.status==='done'&&!isPaid(o)).length};
+  const twOpen=orderCounts(adminOrders).tw;
+  const _dc=orderCounts(open);
+  const cnt={all:_dc.dineActive,takeaway:dedupeOrders(twOpen).length,
+    pending:_dc.dinePending,cooking:_dc.dineCooking,
+    unpaid:_dc.dineUnpaidDone};
   const filters=[['all','All dine-in 堂食全部'],['takeaway','🥡 Takeaway 外带'],
     ['pending','Dine-in pending 堂食待接单'],
     ['cooking','Dine-in cooking 堂食制作中'],['unpaid','Dine-in done unpaid 堂食完成未付']];
@@ -8504,13 +8574,10 @@ function adminDeviceBlocksHTML(){
 }
 function adminOverviewHTML(){
   annotateTableSessions(adminOrders);
-  const openAll=adminOrders.filter(isOpenTableOrder);
-  const open=openAll.filter(o=>!isTakeawayOrder(o));
-  const twOpen=openAll.filter(isTakeawayOrder);
-  const dinePending=open.filter(o=>o.status==='pending').length;
-  const twPending=twOpen.filter(o=>o.status==='pending'||(o.status==='confirmed'&&!isPaid(o))).length;
-  const twDone=twOpen.filter(o=>o.status==='done').length;
-  const cooking=openAll.filter(o=>o.status==='cooking'||o.status==='served').length;
+  const _oc=orderCounts(adminOrders);
+  const open=_oc.dine, twOpen=_oc.tw;
+  const dinePending=_oc.dinePending, twPending=_oc.twPending;
+  const twDone=_oc.twReady, cooking=_oc.cooking;
   return '<div style="display:flex;gap:14px;flex-wrap:wrap;font-weight:900;font-size:17px;margin:4px 0 12px">'+
     '<span>堂食待接单'+boardBadge(dinePending)+'</span>'+
     '<span>外带待确认/待付款'+boardBadge(twPending)+'</span>'+
@@ -8606,6 +8673,7 @@ function kdsElapsedText(ms){ return elapsedText(ms); }
 function kdsTimerClass(ms){ return ms>=10*60000?'late':(ms>=5*60000?'warn':''); }
 function kdsCardHTML(o){
   const cooking=o.status==='cooking'||o.status==='served';
+  const awaiting=isTakeawayOrder(o)&&o.status==='confirmed'&&isPaid(o);
   const ms=kdsElapsedMs(o);
   return '<article class="kds-card '+(cooking?'cooking':'pending')+
     (o._isAddOn?' add-on':'')+(o._flash?' flash':'')+
@@ -8619,7 +8687,7 @@ function kdsCardHTML(o){
         '<small>'+esc(o.table_no)+' 号桌 · #'+esc(shortOrderNo(o))+'</small>')+
     '</div>' +
     '<div class="kds-meta"><span class="kds-status">'+
-      (cooking?'Cooking 制作中':'Dine-in pending 堂食待接单')+'</span>' +
+      (awaiting?'Paid · awaiting kitchen 已付款待制作':cooking?'Cooking 制作中':'Dine-in pending 堂食待接单')+'</span>' +
     (o._roundNo>1?'<br><span class="kds-addon-badge">Add-on Round '+o._roundNo+' 加菜第'+o._roundNo+'轮</span>'
       :'<br><span class="kds-addon-badge">Round 1 第一轮</span>') +
     '<div class="kds-timer '+kdsTimerClass(ms)+'" data-kds-timer="'+esc(o.created_at)+'">'+
@@ -8641,7 +8709,9 @@ function kdsCardHTML(o){
       '</div></div>').join('') + '</div>' + orderFlowHTML(o,'kds-flow') +
     '<div class="kds-actions no-print">' +
       (isTakeawayOrder(o)
-        ? '<button class="kds-main" data-tw-action="ready" data-id="'+esc(o.id)+'">Ready 完成可取餐</button>'
+        ? (awaiting
+          ? '<button class="kds-main" data-tw-action="start" data-id="'+esc(o.id)+'">Start 开始制作</button>'
+          : '<button class="kds-main" data-tw-action="ready" data-id="'+esc(o.id)+'">Ready 完成可取餐</button>')
         : cooking
         ? '<button class="kds-main" data-status="done" data-id="'+esc(o.id)+'">Done 完成出餐</button>'
         : '<button class="kds-main" data-status="cooking" data-id="'+esc(o.id)+'">Start 开始制作</button>') +
@@ -8650,9 +8720,7 @@ function kdsCardHTML(o){
 }
 function adminKitchenHTML(){
   annotateTableSessions(adminOrders);
-  const active=adminOrders
-    .filter(o=>['pending','cooking','served'].includes(o.status))
-    .filter(o=>!isTakeawayOrder(o)||(o.status==='cooking'&&isPaid(o)))
+  const active=dedupeOrders(adminOrders).filter(isKitchenOrder)
     .sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
   const kdsUnits=[], kdsUnitBySession=new Map();
   active.forEach(o=>{
@@ -8676,16 +8744,17 @@ function adminKitchenHTML(){
   }).join('');
   const pending=active.filter(o=>o.status==='pending').length;
   const cooking=active.length-pending;
-  const today=mytDateStr();
-  const doneToday=adminOrders.filter(o=>o.status==='done' &&
-    mytDateStr(o.created_at)===today).length;
+  const today=businessDateStr();
+  const doneToday=dedupeOrders(adminOrders).filter(o=>
+    ['done','delivered'].includes(o.status) &&
+    businessDateStr(o.updated_at||o.created_at)===today).length;
   const rc=receiptSettings();
   const stat=(n,en,zh)=>'<div class="kds-stat"><b>'+n+'</b><span>'+en+' '+zh+'</span></div>';
   return '<section class="kds" id="kds-panel" aria-label="Kitchen display 后厨屏">' +
     '<div class="kds-head"><div class="kds-title">Kitchen 后厨' +
     '<small>KITCHEN DISPLAY · OLDEST FIRST 先到先做</small></div>' +
     '<div class="kds-stats">'+stat(pending,'Pending','待接单')+
-      stat(cooking,'Cooking','制作中')+stat(doneToday,'Done today','今日完成')+'</div>' +
+      stat(cooking,'To cook','待制作')+stat(doneToday,'Done today','今日完成')+'</div>' +
     '<div class="kds-tools no-print">' +
       (kitchenMode
         ? '<button class="kds-tool" id="kds-exit-lock">Exit kitchen mode 退出后厨模式</button>' +
