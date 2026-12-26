@@ -1849,8 +1849,8 @@ function takeawayExpireMinutes(){
   return [0,15,30,60].includes(n) ? n : 60;
 }
 function deviceIdleMinutes(){
-  const n=parseInt(LS.get('qr_device_idle_minutes',180));
-  return [0,5,10,15,30,180].includes(n) ? n : 180;
+  const n=parseInt(LS.get('qr_device_idle_minutes',15));
+  return [0,5,10,15,30].includes(n) ? n : 15;
 }
 let lastCustomerActivity=Date.now();
 let lastActivityPersist=0;
@@ -3748,7 +3748,7 @@ const DB = {
       if(!rpc.missing && rpc.data && rpc.data.device_idle_minutes!=null){
         const v=rpc.data.device_idle_minutes;
         const n=parseInt(v&&typeof v==='object'?v.minutes:v);
-        if([0,5,10,15,30,180].includes(n)){
+        if([0,5,10,15,30].includes(n)){
           LS.set('qr_device_idle_minutes',n); return n; }
       }
     }catch(e){}
@@ -3756,7 +3756,7 @@ const DB = {
   },
   async saveDeviceIdle(n){
     n=parseInt(n);
-    if(![0,5,10,15,30,180].includes(n)) n=180;
+    if(![0,5,10,15,30].includes(n)) n=15;
     if(!LIVE){ LS.set('qr_device_idle_minutes',n);
       logOperation('device_idle',{minutes:n}); return n; }
     const rpc=await merchantRpc('merchant_save_device_idle',{p_minutes:n});
@@ -9269,11 +9269,11 @@ function adminSettingsHTML(){
     '<button class="big-btn" id="s-device-cooldown-save">Save cooldown 保存冷却时间</button>' +
     '<div class="field"><label>Device idle expiry 设备闲置过期（没操作再下单要重扫）</label>' +
     '<select id="s-device-idle">' +
-     [0,5,10,15,30,180].map(n=>'<option value="'+n+'"'+
+     [0,5,10,15,30].map(n=>'<option value="'+n+'"'+
       (deviceIdleMinutes()===n?' selected':'')+'>'+
       (n===0?'Off 关闭':n+' min '+n+' 分钟')+'</option>').join('') +
     '</select></div>' +
-    '<p style="color:var(--mut);font-size:13px;line-height:1.6">If a customer phone sits idle this long with no taps, ordering pauses and they must rescan the table QR in store (in-page scanner) before ordering again. Refreshing or reopening the old link does not unlock. If the camera fails, staff can unlock on the customer phone with a staff PIN from the scanner popup. Default 180 min. 顾客手机闲置超过此时长没操作，再下单会暂停，必须在店内重新扫桌上二维码（页内扫码）才能继续；刷新或重开旧链接不能解锁。相机扫不了时，店员可在扫码弹窗输入员工密码解锁。默认180分钟。</p>' +
+    '<p style="color:var(--mut);font-size:13px;line-height:1.6">If a customer phone sits idle this long with no taps, ordering pauses and they must rescan the table QR in store (in-page scanner) before ordering again. Refreshing or reopening the old link does not unlock. If the camera fails, staff can unlock on the customer phone with a staff PIN from the scanner popup. Default 15 min. 顾客手机闲置超过此时长没操作，再下单会暂停，必须在店内重新扫桌上二维码（页内扫码）才能继续；刷新或重开旧链接不能解锁。相机扫不了时，店员可在扫码弹窗输入员工密码解锁。默认十五分钟。</p>' +
     '<button class="big-btn" id="s-device-idle-save">Save idle expiry 保存闲置过期</button>' +
     '<div class="field"><label>Takeaway unpaid auto-cancel 外带未付款自动取消</label>' +
     '<select id="s-takeaway-expire">' +
