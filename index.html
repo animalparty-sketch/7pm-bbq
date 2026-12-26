@@ -562,6 +562,39 @@ background:#fbf7ee;color:var(--mut);font-size:13.5px;line-height:1.65;text-align
 .field input:focus,.remark-input:focus{border-color:var(--brass);
 box-shadow:0 0 0 3px rgba(185,143,78,.18)}
 .card{border:1px solid var(--line);box-shadow:var(--shadow)}
+/* deploy129: guest table-orders read-only card */
+.to-card{padding:16px 16px 14px}
+.to-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:4px}
+.to-head h3{margin:0;font-size:18px;font-weight:800;letter-spacing:.2px}
+.to-head h3 .to-head-en{font-size:13px;font-weight:650;color:var(--mut);margin-left:6px}
+.to-readonly{flex:none;font-size:11px;font-weight:750;letter-spacing:.6px;color:var(--mut);
+border:1px solid var(--line);background:#fbf7ee;border-radius:999px;padding:4px 10px}
+.to-empty{color:var(--mut);text-align:center;padding:18px 8px 14px;font-size:14.5px;line-height:1.7}
+.to-round{padding:12px 0 10px}
+.to-round+.to-round{border-top:1px dashed var(--line)}
+.to-round-head{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.to-chip{display:inline-flex;align-items:center;font-size:12px;font-weight:800;line-height:1;
+border-radius:999px;padding:5px 10px;white-space:nowrap}
+.to-chip-table{background:#2a1c12;color:#f3e5c3}
+.to-status{background:#fbf5e6;color:var(--mut);border:1px solid var(--line)}
+.to-status-pending{background:#fdeee6;color:var(--chili-d,#7c2d14);border-color:#f3cdb8}
+.to-status-cooking,.to-status-served,.to-status-confirmed{background:#fdf3da;color:#8a6414;border-color:#ecd9a8}
+.to-status-done,.to-status-delivered{background:#eef4ef;color:#1d6b45;border-color:#cfe3d4}
+.to-time{font-size:12.5px;font-weight:650;color:var(--mut);font-variant-numeric:tabular-nums}
+.to-round-total{margin-left:auto;font-size:14.5px;font-weight:850;color:var(--ink);font-variant-numeric:tabular-nums;white-space:nowrap}
+.to-item{padding:5px 0}
+.to-item-main{display:flex;align-items:baseline;justify-content:space-between;gap:14px}
+.to-item-name{min-width:0;flex:1;overflow-wrap:anywhere;font-size:15.5px;line-height:1.45}
+.to-qty{color:var(--mut);font-weight:800;font-size:13.5px;margin-left:5px;white-space:nowrap}
+.to-item-amt{flex:none;white-space:nowrap;font-size:15px;font-weight:700;font-variant-numeric:tabular-nums}
+.to-remark{margin:2px 0 0 2px;color:var(--mut);font-size:12.5px;line-height:1.55;overflow-wrap:anywhere}
+.to-item .topping-line{margin:2px 0 0 2px;font-size:12.5px;color:var(--mut)}
+.to-footer{display:flex;align-items:center;justify-content:space-between;gap:14px;
+margin-top:10px;padding:12px 14px;border-radius:14px;background:#fbf5e6;border:1px solid var(--line)}
+.to-footer .to-footer-label{font-size:15px;font-weight:800}
+.to-footer .to-footer-label small{display:block;font-size:11.5px;font-weight:650;color:var(--mut);letter-spacing:.4px;margin-top:1px}
+.to-footer strong{font-size:23px;font-weight:900;color:var(--chili);font-variant-numeric:tabular-nums;white-space:nowrap}
+
 .toast{background:#1d1712;color:#f3ead9;font-weight:600;border:1px solid #3a2f22}
 .empty .big{font-family:Georgia,serif;font-size:34px;color:var(--brass);filter:none}
 .step-dot .dot{border-color:#ddd0b8;font-family:Georgia,serif;font-size:14px;color:var(--mut)}
@@ -4878,22 +4911,45 @@ function drawTableOrders(){
   const el=document.getElementById('table-orders'); if(!el) return;
   if(!tableNo||orderingMode!=='dinein'){el.innerHTML='';return;}
   const d=tableOrdersCache;
-  const head='<div class="card"><h3 style="margin:0 0 8px">本桌订单 Table orders <small style="color:var(--mut)">只读 Read-only</small></h3>';
+  /* deploy129: redesigned read-only card — round header chips
+     (table / status / time / round total), item rows with the
+     amount right-aligned, remark small+muted under the dish,
+     prominent unpaid-total footer. */
+  const head='<div class="card to-card"><div class="to-head">'+
+    '<h3>本桌订单<span class="to-head-en">Table orders</span></h3>'+
+    '<span class="to-readonly">只读 Read-only</span></div>';
   if(!d||!Array.isArray(d.orders)||!d.orders.length){
-    el.innerHTML=head+'<div style="color:var(--mut)">'+
+    el.innerHTML=head+'<div class="to-empty">'+
       (!tableOrdersLoaded
-        ? '正在加载本桌订单… Loading table orders…'
+        ? '正在加载本桌订单…<br>Loading table orders…'
         : tableOrdersError
-        ? '本桌订单暂时无法显示 Table orders unavailable '+
+        ? '本桌订单暂时无法显示<br>Table orders unavailable '+
           '<button type="button" class="mini-btn" onclick="refreshTableOrders()">重试 Retry</button>'
-        : '暂无本桌未付订单 No unpaid orders at this table')+
+        : '暂无本桌未付订单<br>No unpaid orders at this table')+
       '</div></div>';
     return;
   }
+  const ST={pending:'待接单 Pending',confirmed:'已确认 Confirmed',
+    cooking:'制作中 Cooking',served:'制作中 Cooking',
+    done:'已完成 Done',delivered:'已交付 Delivered',
+    cancelled:'已取消 Cancelled'};
+  const hm=iso=>{
+    try{
+      const t=parseDbTime(iso); if(isNaN(t)) return '';
+      return new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kuala_Lumpur',
+        hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(t);
+    }catch(e){ return ''; }
+  };
   el.innerHTML=head+
-    d.orders.map(o=>
-    '<div class="to-round"><div><b>Table '+esc(o.table_no)+' · '+
-    esc(STATUS[o.status]||o.status)+' · '+money(o.total)+'</b></div>'+
+    d.orders.map(o=>{
+      const time=hm(o.created_at);
+      return '<div class="to-round"><div class="to-round-head">'+
+      '<span class="to-chip to-chip-table">T'+esc(o.table_no)+
+        ' · '+esc(o.table_no)+' 号桌</span>'+
+      '<span class="to-chip to-status to-status-'+esc(o.status||'')+'">'+
+        esc(ST[o.status]||STATUS[o.status]||o.status)+'</span>'+
+      (time?'<span class="to-time">'+time+'</span>':'')+
+      '<span class="to-round-total">'+money(o.total)+'</span></div>'+
     /* deploy127: dishNameHTML (name_en/name, lang-keep) like every
        other order view — raw esc(i.name) let the EN language
        stripper eat the Chinese dish name, leaving only "[1]".
@@ -4902,15 +4958,18 @@ function drawTableOrders(){
     (o.items||[]).map(i=>{
       const note=String(i.remark||i.note||'')
         .replace(/^\s*\[(?:手动单\s*)?Manual\]\s*/i,'').trim();
-      return '<div class="order-line"><span>'+dishNameHTML(i)+
-        ' x'+Number(i.qty||0)+
-        (note?' <span class="r lang-keep">('+esc(note)+')</span>':'')+
-        '</span><span>'+itemAmountHTML(i)+'</span></div>'+
-        toppingsHTML(i,o.items);
+      return '<div class="to-item"><div class="to-item-main">'+
+        '<span class="to-item-name">'+dishNameHTML(i)+
+        '<span class="to-qty">×'+Number(i.qty||0)+'</span></span>'+
+        '<span class="to-item-amt">'+itemAmountHTML(i)+'</span></div>'+
+        (note?'<div class="to-remark lang-keep">'+esc(note)+'</div>':'')+
+        toppingsHTML(i,o.items)+'</div>';
     }).join('')+
-    '</div>').join('')+
-    '<div class="sum-row grand"><span>未付合计 Unpaid</span><span>'+
-    money(d.unpaid_total)+'</span></div></div>';
+    '</div>';
+    }).join('')+
+    '<div class="to-footer"><span class="to-footer-label">未付合计'+
+    '<small>Unpaid total</small></span><strong>'+
+    money(d.unpaid_total)+'</strong></div></div>';
 }
 async function refreshTableOrders(){
   if(!tableNo||orderingMode!=='dinein') return;
