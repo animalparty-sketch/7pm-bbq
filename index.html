@@ -9062,6 +9062,7 @@ function openMergeModal(primary){
   const mask=document.createElement('div');
   mask.className='confirm-mask'; mask.id='merge-modal';
   mask.setAttribute('role','dialog'); mask.setAttribute('aria-modal','true');
+  /* deploy156: merge mode defaults to disable secondary (was release). */
   /* deploy151 language purity: separate ZH/EN paragraphs survive
      the walker, so render the modal in the UI language only. */
   mask.innerHTML='<div class="confirm-box"><h3>'+
@@ -9073,18 +9074,18 @@ function openMergeModal(primary){
     '<label style="display:block;margin:14px 0 6px;font-weight:800">'+
     langPick('拼桌方式','Merge mode')+'</label>' +
     '<label style="display:block;border:2px solid var(--line);border-radius:12px;padding:12px;margin:8px 0;cursor:pointer">' +
-      '<input type="radio" name="merge-mode" value="release" checked> ' +
-      '<b>'+langPick('释放副桌（默认）','Release secondary (default)')+'</b><br>' +
-      '<span class="confirm-meta">'+
-      langPick('客人已移到主桌；副桌立刻空出给下一桌新客人，新单不并入本账单。',
-        'Customers moved to the primary table; the secondary is free for a new party, and new orders there stay separate.')+
-      '</span></label>' +
-    '<label style="display:block;border:2px solid var(--line);border-radius:12px;padding:12px;margin:8px 0;cursor:pointer">' +
-      '<input type="radio" name="merge-mode" value="disable"> ' +
-      '<b>'+langPick('禁用副桌（物理拼桌）','Disable secondary (tables joined)')+'</b><br>' +
+      '<input type="radio" name="merge-mode" value="disable" checked> ' +
+      '<b>'+langPick('禁用副桌（默认 · 物理拼桌）','Disable secondary (default · tables joined)')+'</b><br>' +
       '<span class="confirm-meta">'+
       langPick('两桌拼在一起用；副桌二维码禁用到整组付款或拆分，客人扫主桌码点餐。',
         'Tables are physically joined; the secondary QR stays disabled until the group is paid or unmerged — order via the primary QR.')+
+      '</span></label>' +
+    '<label style="display:block;border:2px solid var(--line);border-radius:12px;padding:12px;margin:8px 0;cursor:pointer">' +
+      '<input type="radio" name="merge-mode" value="release"> ' +
+      '<b>'+langPick('释放副桌','Release secondary')+'</b><br>' +
+      '<span class="confirm-meta">'+
+      langPick('客人已移到主桌；副桌立刻空出给下一桌新客人，新单不并入本账单。',
+        'Customers moved to the primary table; the secondary is free for a new party, and new orders there stay separate.')+
       '</span></label>' +
     '<label style="display:block;margin:14px 0 6px;font-weight:800">'+
     langPick('副桌','Secondary table')+'</label>'+
@@ -9133,7 +9134,7 @@ function openMergeModal(primary){
     go.disabled=true; go.textContent=langPick('拼桌中…','Merging…');
     try{
       const modeEl=mask.querySelector('input[name="merge-mode"]:checked');
-      const mode=modeEl?modeEl.value:'release';
+      const mode=modeEl?modeEl.value:'disable';
       const r=await DB.mergeTables(primary,secondary,mode);
       /* deploy150: read back stored mode — a disable merge whose
          secondary still reports orderable must warn staff now,
