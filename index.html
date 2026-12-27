@@ -7498,6 +7498,16 @@ function printReceipts(orders,copies){
     recordPrintJob(list.map(o=>(isTakeawayOrder(o)?'Takeaway '+(takeawayNo(o)||''):'Table '+o.table_no)+' #'+shortOrderNo(o)).join(', '),parts); } return ok;
 }
 function printOrderReceipt(o){ return printReceipts([o],'both'); }
+/* deploy166: a BILL is customer copy only. The done-order
+   打印账单 button shared data-print with the pending/cooking
+   打印小票 button, whose handler always printed 'both'
+   (KITCHEN + CUSTOMER) -- so a single-round done table
+   reprinted the kitchen ticket with the bill, while a
+   multi-round table (printTableBill) never showed KITCHEN.
+   Same code since deploy156; not a 157-165 change.
+   Kitchen tickets stay: pending/cooking 打印小票 (both),
+   KDS print (merchant), new-order auto-print (setting). */
+function printCustomerBill166(o){ return printReceipts([o],'customer'); }
 /* deploy155: manual orders printed unconditionally since
    deploy106/107 (before deploy109 opening), ignoring the
    auto-print switch — every manual order landed in the print
@@ -7511,9 +7521,10 @@ function maybeAutoPrintManual(order){
     receiptSettings().autoPrintCopies==='merchant'?'merchant':'both');
 }
 function printTableBill(orders,copies){
-  /* combined table bill, copies per receipt settings (both/merchant) */
-  const mode=copies || (receiptSettings().autoPrintCopies==='merchant'
-    ? 'merchant' : 'both');
+  /* deploy166: table/group bill = customer copy only.
+     autoPrintCopies governs NEW-order auto-print, not bills;
+     it used to add a MERCHANT COPY of the whole table bill. */
+  const mode=copies || 'customer';
   const parts=[];
   const _pc=Math.max(0,...orders.map(o=>printCountOf(o.id)));
   if(_pc>0) parts.push('<div class="rc-center" style="font-weight:900;font-size:18px">REPRINT 补打 #'+(_pc+1)+'</div>');
@@ -9948,7 +9959,7 @@ function orderCardHTML(o,opts){
     '</span><span>'+money(o.total)+'</span></div>' +
     (!merged&&!isPaid(o)?cashPayableHTML158(o.total):'') +
     (!merged && !tw && o.status==='done'
-      ? '<div class="pay-row no-print"><button type="button" class="pay-print-btn" data-print="'+o.id+'">'+langPick('打印账单','Print bill')+'</button><button type="button" class="pay-btn'+
+      ? '<div class="pay-row no-print"><button type="button" class="pay-print-btn" data-print-bill="'+o.id+'">'+langPick('打印账单','Print bill')+'</button><button type="button" class="pay-btn'+
         (isPaid(o)?' on':'')+'" data-paid-toggle="'+(!isPaid(o))+'" data-id="'+o.id+
         '" aria-pressed="'+isPaid(o)+'">'+
         (isPaid(o)?langPick('设为未付款','Mark unpaid'):langPick('标记已付款','Mark paid'))+'</button></div>' : '') +
@@ -10344,7 +10355,7 @@ function finishedOrderRowHTML(o){
     '<div class="sum-row grand"><span>'+langPick('合计','Total')+'</span><span>'+money(o.total)+'</span></div>'+
     '<div class="finished-actions no-print">'+
     ((o.return_items||[]).length&&staffRole()==='admin'?'<button type="button" class="ghost-btn" style="color:#9c2b1e!important;background:#fff!important" data-undo-return="'+esc(o.id)+'">Undo return 撤销退货</button>':'')+
-    '<button class="table-bill-btn" data-print="'+esc(o.id)+'">'+langPick('打印小票','Print')+'</button>'+
+    '<button class="table-bill-btn" data-print-bill="'+esc(o.id)+'">'+langPick('打印账单','Print bill')+'</button>'+
     (o.status==='done'
       ? '<button type="button" class="table-paid-btn" data-paid-toggle="'+(!isPaid(o))+
         '" data-id="'+esc(o.id)+'">'+
@@ -12306,6 +12317,11 @@ function bindAdminTab(){
     const o=adminOrders.find(x=>String(x.id)===String(b.dataset.print));
     if(o && !printOrderReceipt(o)) toast('打印被浏览器拦截，请再点一次');
   });
+  main.querySelectorAll('[data-print-bill]').forEach(b=>b.onclick=()=>{
+    const o=adminOrders.find(x=>String(x.id)===String(b.dataset.printBill))
+      || (closingOrders||[]).find(x=>String(x.id)===String(b.dataset.printBill));
+    if(o && !printCustomerBill166(o)) toast('打印被浏览器拦截，请再点一次');
+  });
   main.querySelectorAll('[data-unmerge-table]').forEach(b=>b.onclick=async()=>{
     const sec=b.dataset.unmergeTable, gid=b.dataset.unmergeGroup||null;
     if(!await confirmDialog('Unmerge 拆分',
@@ -12423,7 +12439,7 @@ function bindAdminTab(){
   main.querySelectorAll('[data-table-bill]').forEach(b=>b.onclick=()=>{
     annotateTableSessions(adminOrders);
     const rounds=unitRounds(b.dataset.tableBill);
-    if(rounds.length && !printTableBill(rounds))
+    if(rounds.length && !printTableBill(rounds,'customer'))
       toast('打印被浏览器拦截，请再点一次');
   });
   main.querySelectorAll('[data-table-paid]').forEach(b=>b.onclick=async()=>{
@@ -12445,7 +12461,7 @@ function bindAdminTab(){
     const paidIds=[];
     let locked=false, freshIds=[];
     try{
-      if(!await confirmPrintedBill({table_no:rounds[0].table_no,total},unpaid,()=>printTableBill(rounds))) return;
+      if(!await confirmPrintedBill({table_no:rounds[0].table_no,total},unpaid,()=>printTableBill(rounds,'customer'))) return;
       if(ids.some(id=>orderActionBusy.has(id))){ toast('处理中，请稍等 Processing…'); return; }
       const freshRounds=unitRounds(b.dataset.tablePaid);
       /* Another device may have paid some rounds while the confirm
@@ -12539,9 +12555,9 @@ function bindAdminTab(){
         const gTotal=gUnpaid.reduce((sum,x)=>sum+Number(x.total||0),0);
         if(!await confirmPrintedBill(
           {table_no:[...new Set(group.map(x=>x.table_no))].join('+'),total:gTotal},
-          gUnpaid,()=>printTableBill(group))) return;
+          gUnpaid,()=>printTableBill(group,'customer'))) return;
       }else if(paid){
-        if(!await confirmPrintedBill(o,[o],()=>printOrderReceipt(o))) return;
+        if(!await confirmPrintedBill(o,[o],()=>printCustomerBill166(o))) return;
       }
       if(orderActionBusy.has(String(id))){ toast('处理中，请稍等 Processing…'); return; }
       const cur=findAdminOrder(id);
