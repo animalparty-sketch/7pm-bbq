@@ -6960,6 +6960,19 @@ async function renderOrderStatus(orderId){
     };
     const addMoreBtn=document.getElementById('add-more');
     if(addMoreBtn && !addMoreBtn.dataset.rescanScan) addMoreBtn.onclick = goMenu;
+    /* deploy179: cooldown countdown where the guest actually is
+       right after ordering -- the Add button on the status page,
+       not only inside the cart drawer they may open too late. */
+    if(addMoreBtn && !addMoreBtn.dataset.rescanScan &&
+       typeof orderCooldownLeft164==='function' && orderCooldownLeft164()>0){
+      const tick179=()=>{ const l=orderCooldownLeft164();
+        if(!document.body.contains(addMoreBtn)){ clearInterval(window.__cool179); return; }
+        if(l>0){ addMoreBtn.disabled=true;
+          addMoreBtn.textContent=langPick('请等 '+l+' 秒再加菜','Wait '+l+'s to add more'); }
+        else{ clearInterval(window.__cool179); addMoreBtn.disabled=false;
+          addMoreBtn.textContent='+ Add 加菜'; } };
+      tick179(); clearInterval(window.__cool179);
+      window.__cool179=setInterval(tick179,500); }
     const newOrderBtn=document.getElementById('new-order');
     if(newOrderBtn) newOrderBtn.onclick = ()=>{
       forgetCustomerOrder(o.table_no,o.id); goMenu();
