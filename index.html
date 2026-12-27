@@ -1319,8 +1319,10 @@ table.menu-tbl .menu-actions .mini-btn{display:block;width:100%;box-sizing:borde
  .switch{min-width:36px;min-height:28px;touch-action:manipulation}
  .switch input{pointer-events:auto}
 }
-.customer-history-btn{margin:10px 0 2px}
+.customer-history-btn{margin:10px 0 2px;white-space:nowrap;word-break:keep-all;overflow-wrap:normal}
 .history-row{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px dashed var(--line)}
+.history-row>div{min-width:0;flex:1 1 auto}
+.history-row .mini-btn{flex:0 0 auto;white-space:nowrap;word-break:keep-all;overflow-wrap:normal}
 
 
 /* round5 */
@@ -1724,6 +1726,34 @@ padding:10px 16px!important;font-size:16px;white-space:nowrap}
 .finished-head{padding:16px!important;gap:14px!important}.fh-times{display:flex;flex-direction:column;gap:4px;line-height:1.45}
 .modify-history{margin:12px 0;padding:12px 14px;background:#fff8e6;border-radius:12px;line-height:1.65}
 .check-progress{margin:12px 0;padding:12px 14px;background:#fff8e6;border-radius:12px;font-weight:850;line-height:1.6}
+
+/* deploy158 compact merchant card: 20 items one screen, big only
+   table no / cash payable / main buttons; kitchen rows stay big */
+.board{gap:12px!important}.order-card{padding:12px 14px!important;line-height:1.4}
+.table-card{padding:12px 14px!important}.table-rounds{gap:10px!important}
+.order-card .order-line{padding:3px 0!important;font-size:14.5px!important;line-height:1.35}
+.order-card .sum-row{padding-top:6px!important;font-size:14px!important}
+.order-card .sum-row.grand{font-size:16px!important}
+.oc-table{font-size:20px!important}.round-title{font-size:15px!important}
+.table-card-title{font-size:20px!important}
+.cash-payable{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:8px 0;padding:10px 14px;border:2px solid #2e6b4f;border-radius:12px;background:#eef7f0;font-size:20px;font-weight:950;line-height:1.25}
+.cash-payable small{display:block;font-size:12px;font-weight:700;color:#5b6b5f}
+.cash-payable .cp-amt{white-space:nowrap}
+.order-flow{margin:6px 2px 2px!important}
+.order-flow:before{top:9px!important}
+.flow-step i{width:19px!important;height:19px!important;margin-bottom:2px!important;font-size:10.5px!important}
+.flow-step b{font-size:11px!important}
+.stage-times{display:block;margin:4px 0;padding:5px 9px;background:#faf6ee;border-radius:8px;font-size:12.5px;line-height:1.45;color:#5b5344}
+.stage-times .stage-current{font-size:12.5px;font-weight:800}
+.check-progress{margin:6px 0;padding:7px 10px;font-size:13.5px;line-height:1.45}
+.order-card .kds-check-row{min-height:36px;padding:5px 9px;margin:4px 0;border-width:1px;border-radius:9px;font-size:14.5px;font-weight:700;gap:9px}
+.order-card .kds-check-row .box{flex:0 0 26px;width:26px;height:26px;border-width:2px;border-radius:7px;font-size:16px}
+.order-card .check-section-label{margin:8px 0 3px;font-size:13px}
+.modify-history{margin:6px 0;padding:7px 10px;font-size:13.5px;line-height:1.55}
+.table-status-bar{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin:8px 0;padding:8px 12px;background:#173d2c;color:#fff;border-radius:10px;font-size:14px;font-weight:800;line-height:1.45}
+.table-status-bar .tsb-remain{color:#ffd9d4}
+.table-status-bar .tsb-cash{margin-left:auto;font-size:17px;white-space:nowrap}
+.drink-block-warn{margin:6px 0;padding:7px 10px;background:#fdecea;border:1px solid #e5a49e;border-radius:9px;color:#9c2b1e;font-weight:850;font-size:13.5px;line-height:1.45}
 </style>
 </head>
 <body>
@@ -5091,7 +5121,9 @@ function customerHistory(table){
   const list=LS.get('qr_customer_history_'+(table||'x'),[]);
   if(!Array.isArray(list)) return [];
   /* stale open snapshots (yesterday's Pending) are not history */
-  return list.filter(o=>o&&o.id&&Array.isArray(o.items) && !o.paid &&
+  /* deploy158: today's paid/delivered orders ARE history (Reorder);
+     only stale unpaid open snapshots from >24h ago are dropped */
+  return list.filter(o=>o&&o.id&&Array.isArray(o.items) &&
     !(['pending','cooking','served'].includes(o.status) && !o.paid &&
       Date.now()-new Date(o.created_at||0).getTime()>24*3600000));
 }
@@ -5151,7 +5183,7 @@ function syncCustomerHistoryStatus(orders,pruneMissingIds){
      was never opened (menu-page payment + review used to lose them) */
   (orders||[]).forEach(o=>{
     if(o&&o.id&&o.table_no&&Array.isArray(o.items)&&o.items.length &&
-       (isPaid(o)||o.status==='cancelled'||o.status==='done'))
+       (isPaid(o)||o.status==='cancelled'||o.status==='done'||o.status==='delivered'))
       rememberCustomerHistory(o);
   });
   Object.entries(byTable).forEach(([table,list])=>{
@@ -5204,10 +5236,12 @@ function openCustomerHistory(){
     const o=list[Number(b.dataset.historyReorder)];
     if(o) refillCartFromOrder(o);
   });
-  if(list.length && !openCustomerHistory._refreshing && Date.now()-(openCustomerHistory._refreshedAt||0)>10000){
+  const refreshIds=[...new Set(list.map(o=>o.id).concat(
+    typeof trackedOrderIds==='function'?trackedOrderIds(tableNo):[]))];
+  if(refreshIds.length && !openCustomerHistory._refreshing && Date.now()-(openCustomerHistory._refreshedAt||0)>10000){
     openCustomerHistory._refreshing=true;
-    DB.getOrderSummaries(list.map(o=>o.id)).then(fresh=>{
-      syncCustomerHistoryStatus(fresh,list.map(o=>o.id));
+    DB.getOrderSummaries(refreshIds).then(fresh=>{
+      syncCustomerHistoryStatus(fresh,refreshIds);
       openCustomerHistory._refreshing=false; openCustomerHistory._refreshedAt=Date.now();
       if(d.classList.contains('open')) openCustomerHistory();
     }).catch(()=>{ openCustomerHistory._refreshing=false; });
@@ -5283,8 +5317,10 @@ function activeOrderElapsedMs(o,now){
   const created=new Date(o&&o.created_at).getTime();
   if(isNaN(created)) return 0;
   let end=now;
-  if(o.status==='done'){
-    const changed=new Date(o.updated_at||o.created_at).getTime();
+  if(['done','delivered'].includes(o.status)||isPaid(o)){
+    /* deploy158: freeze at completion, never keep counting */
+    const changed=new Date(o.done_at||o.delivered_at||o.paid_at||
+      o.updated_at||o.created_at).getTime();
     if(!isNaN(changed)) end=changed;
   }
   return Math.max(0,end-created);
@@ -5377,7 +5413,7 @@ async function refreshActiveOrderPill(){ if(document.hidden)return;
        done+paid、会话已结束/设备冷却、无未结订单、每单一次）。 */
     syncCustomerHistoryStatus(fetched);
     const paidDone=fetched
-      .filter(o=>o.status==='done' && isPaid(o) &&
+      .filter(o=>['done','delivered'].includes(o.status) && isPaid(o) &&
         String(o.table_no)===String(table))
       .sort((a,b)=>new Date(b.created_at)-new Date(a.created_at))[0];
     if(paidDone) maybeReviewPrompt(paidDone,fetched);
@@ -6123,8 +6159,9 @@ function reviewPromptedIds(){
 function maybeReviewPrompt(order,tracked){
   if(!order || reviewPromptOpen) return;
   if(!['done','delivered'].includes(order.status) || !isPaid(order)) return;
-  const paidAt=new Date(order.updated_at||order.created_at).getTime();
-  if(!isNaN(paidAt) && Date.now()-paidAt>15*60000 &&
+  const finishedAt=new Date(order.delivered_at||order.done_at||
+    order.paid_at||order.updated_at||order.created_at).getTime();
+  if(!isNaN(finishedAt) && Date.now()-finishedAt>24*3600000 &&
      !reviewCandidateIds(order.table_no).includes(String(order.id))) return;
   const open=(tracked||[]).some(o=>String(o.id)!==String(order.id)&&isOpenSessionOrder(o));
   if(open) return;
@@ -6409,7 +6446,6 @@ function showReviewPrompt(order,opts){ opts=opts||{};
     cleanup:()=>{ if(reviewPromptOwner===myReviewToken){
       reviewPromptOwner=null; reviewPromptOpen=false; } }});
   if(!reviewEntry) return;
-  if(opts.closeable){const _ids=reviewPromptedIds();if(!_ids.includes(String(order.id))){_ids.push(String(order.id));LS.set('qr_review_prompted',_ids.slice(-50));}}
   reviewPromptOwner=myReviewToken; reviewPromptOpen=true;
   const submit=mask.querySelector('#review-submit');
   const paint=()=>mask.querySelectorAll('[data-review-star]').forEach(b=>
@@ -6425,7 +6461,7 @@ function showReviewPrompt(order,opts){ opts=opts||{};
   const done=()=>{ reviewEntry.close();
     if(reviewPromptOwner===myReviewToken){
       reviewPromptOwner=null; reviewPromptOpen=false; }
-    if(opts.closeable){ markPrompted(); return; }
+    if(opts.closeable){ markPrompted(); rememberCustomerHistory(order); return; }
     rememberCustomerHistory(order);
     finishPaidSession(order.table_no); };
   const closeBtn=mask.querySelector('#review-close');
@@ -8634,7 +8670,41 @@ function sortedBillItems157(items){
   return (items||[]).map((it,i)=>[it,i]).sort((a,b)=>
     (isDrinkItem157(a[0])?0:1)-(isDrinkItem157(b[0])?0:1)||a[1]-b[1]).map(x=>x[0]);
 }
+function uncheckedDrinks158(o){
+  return (o&&o.items||[]).filter(it=>!it.checked_at&&isDrinkItem157(it));
+}
+function drinkBlockGuard158(orders,actionZh,actionEn){
+  const bad=[];
+  (orders||[]).forEach(o=>uncheckedDrinks158(o).forEach(it=>bad.push(it)));
+  if(!bad.length) return false;
+  toast(langPick('⚠ 饮料还没上，不能'+actionZh+'：','⚠ Drinks not served yet, cannot '+actionEn+': ')+
+    bad.map(it=>(it.name||it.name_en||'')+' ×'+it.qty).join('、'));
+  return true;
+}
+function cashPayableHTML158(amount){
+  const adj=roundAdj(amount);
+  return '<div class="cash-payable"><span>'+langPick('现金应付','Cash payable')+
+    (adj!==0?'<small>'+langPick('凑整','rounding')+' '+(adj>0?'+':'')+money(adj)+'</small>':'')+
+    '</span><span class="cp-amt">'+money(cashRound(amount))+'</span></div>';
+}
+function tableStatusBar158(rounds,unpaid){
+  const items=rounds.flatMap(o=>o.items||[]);
+  const checked=items.filter(it=>it.checked_at).length;
+  const remain=items.filter(it=>!it.checked_at);
+  const doneRounds=rounds.filter(o=>o.status==='done').length;
+  return '<div class="table-status-bar"><span>'+langPick('整桌进度','Table progress')+' '+
+    doneRounds+'/'+rounds.length+' '+langPick('轮完成','rounds done')+
+    (items.length?' · '+langPick('备餐','Prep')+' '+checked+'/'+items.length:'')+'</span>'+
+    (remain.length?'<span class="tsb-remain">'+langPick('还差','Remaining')+' '+
+      remain.slice(0,6).map(it=>esc(it.name||it.name_en||'')+' ×'+it.qty).join('、')+
+      (remain.length>6?' …+'+(remain.length-6):'')+'</span>'
+      :'<span>'+langPick('全部备完','All ready')+'</span>')+
+    '<span class="tsb-cash">'+(unpaid>0
+      ?langPick('现金应收','Cash due')+' '+money(cashRound(unpaid))
+      :langPick('已付清','Paid in full'))+'</span></div>';
+}
 function stageTimesHTML157(o){
+  /* deploy158: ONE small line, no big block, no duplicate */
   const t=v=>v?esc(fmtDateTime(v).slice(11,16)):'—';
   const doneAt=(o.status==='done'||o.status==='delivered')?o.done_at:null;
   const cur=o.status==='delivered'?langPick('已交付','Delivered')
@@ -8646,46 +8716,77 @@ function stageTimesHTML157(o){
   const end=o.delivered_at||doneAt||o.paid_at;
   const totalMin=(end&&o.created_at)
     ?Math.max(0,Math.round((parseDbTime(end)-parseDbTime(o.created_at))/60000)):null;
-  return '<div class="stage-times"><div class="stage-current">'+cur+
+  const parts=[langPick('下单','Ordered')+' '+t(o.created_at),
+    langPick('接单','Accepted')+' '+t(o.accepted_at)];
+  if(doneAt) parts.push(langPick('完成','Done')+' '+t(doneAt));
+  if(o.delivered_at) parts.push(langPick('交付','Delivered')+' '+t(o.delivered_at));
+  if(o.paid_at) parts.push(langPick('付款','Paid')+' '+t(o.paid_at));
+  return '<div class="stage-times"><span class="stage-current">'+cur+
     (totalMin!=null&&['done','delivered'].includes(o.status)
       ?' · '+langPick('总用时','Total')+' '+totalMin+' '+langPick('分钟','min'):'')+
-    (isPaid(o)?' · '+langPick('已付款','Paid'):'')+'</div>'+
-    '<details><summary>'+langPick('阶段时间','Stage times')+'</summary>'+
-    '<span>'+langPick('下单','Ordered')+' <b>'+t(o.created_at)+'</b></span> '+
-    '<span>'+langPick('接单','Accepted')+' <b>'+t(o.accepted_at)+'</b></span> '+
-    '<span>'+langPick('完成','Done')+' <b>'+t(doneAt)+'</b></span> '+
-    '<span>'+langPick('交付','Delivered')+' <b>'+t(o.delivered_at)+'</b></span> '+
-    '<span>'+langPick('付款','Paid')+' <b>'+t(o.paid_at)+'</b></span>'+
-    '</details></div>';
+    (isPaid(o)?' · '+langPick('已付款','Paid'):'')+'</span> · '+parts.join(' · ')+'</div>';
 }
 function orderEndTime157(o){
   return o.delivered_at||o.paid_at||o.done_at||o.updated_at||o.created_at;
 }
 function modifyHistoryHTML157(o){
-  const hist=o.modify_history||[];
+  /* deploy158: readable lines, deduped split rows, clear names */
+  const nameOf=(id,fallback)=>{
+    if(fallback) return fallback;
+    const it=(o.items||[]).find(x=>String(x.menu_item_id)===String(id))||
+      (o.prev_items||[]).find(x=>String(x.menu_item_id)===String(id));
+    if(it&&(it.name||it.name_en)) return uiLang==='en'?(it.name_en||it.name):(it.name||it.name_en);
+    try{ const d=(typeof menuCacheAll==='function'?menuCacheAll():[])
+      .find(m=>String(m.id)===String(id));
+      if(d) return uiLang==='en'?(d.name_en||d.name):(d.name||d.name_en); }catch(e){}
+    return langPick('菜品','Item');
+  };
+  const line=(name,from,to,desc)=>{
+    from=Number(from)||0; to=Number(to)||0;
+    if(from===to) return '';
+    const verb=to===0?langPick('删','Delete'):from===0?langPick('加','Add'):langPick('改','Change');
+    return '<div>'+verb+' <b>'+esc(name)+'</b>'+(desc?' ('+esc(desc)+')':'')+
+      ' ×'+from+'→×'+to+'</div>';
+  };
+  const descOf=c=>{
+    const tops=normalizeToppings(c.toppings).filter(t=>t.qty>0)
+      .map(t=>'+'+(uiLang==='en'?(t.name_en||t.name):(t.name||t.name_en))+'×'+t.qty).join(' ');
+    return [tops,c.remark?langPick('备注：','Note: ')+c.remark:''].filter(Boolean).join(' ');
+  };
   let rows=[];
+  const hist=o.modify_history||[];
   if(Array.isArray(hist)&&hist.length){
     rows=hist.map(h=>{
-      const ch=Array.isArray(h.changes)?h.changes.map(c=>{
-        const tops=normalizeToppings(c.toppings).filter(t=>t.qty>0)
-          .map(t=>'+'+(uiLang==='en'?(t.name_en||t.name):(t.name||t.name_en))+'×'+t.qty).join(' ');
-        const desc=[tops,c.remark?langPick('备注：','Note: ')+c.remark:''].filter(Boolean).join(' ');
-        return (Number(c.from)>Number(c.to)?langPick('删','Delete')+' ':Number(c.from)===0?langPick('加','Add')+' ':'')+
-        (c.name||'')+(desc?' ('+desc+')':'')+' ×'+c.from+'→×'+c.to;}).join('；'):'';
-      return '<div>'+esc(fmtDateTime(h.at||''))+' · '+
-        esc(ch||h.summary||langPick('已修改','Modified'))+'</div>';});
+      const merged=new Map();
+      (Array.isArray(h.changes)?h.changes:[]).forEach(c=>{
+        const key=String(c.menu_item_id||c.name||'')+'|'+descOf(c);
+        const cur=merged.get(key);
+        if(cur){ cur.from+=Number(c.from)||0; cur.to+=Number(c.to)||0; }
+        else merged.set(key,{name:nameOf(c.menu_item_id,c.name),
+          from:Number(c.from)||0,to:Number(c.to)||0,desc:descOf(c)});
+      });
+      const lines=[...merged.values()].map(c=>line(c.name,c.from,c.to,c.desc)).filter(Boolean);
+      if(!lines.length) return '';
+      return '<div style="margin:4px 0"><span style="color:#7a6a4a">'+
+        esc(fmtDateTime(h.at||'').slice(5,16))+'</span>'+lines.join('')+'</div>';
+    }).filter(Boolean);
   }else if(o.prev_items&&o.prev_items.length){
-    const cur=new Map((o.items||[]).map(it=>[String(it.menu_item_id),it]));
-    const changes=[];
-    (o.prev_items||[]).forEach(p=>{ const c=cur.get(String(p.menu_item_id));
-      if(!c) changes.push(langPick('删','Delete')+' '+(p.name||'')+' ×'+p.qty);
-      else if(c.qty!==p.qty) changes.push((p.name||'')+' ×'+p.qty+'→×'+c.qty); });
-    (o.items||[]).forEach(it=>{ if(!(o.prev_items||[]).some(p=>String(p.menu_item_id)===String(it.menu_item_id)))
-      changes.push(langPick('加','Add')+' '+(it.name||'')+' ×'+it.qty); });
-    if(changes.length) rows=['<div>'+esc(fmtDateTime(o.modified_at||''))+' · '+esc(changes.join('；'))+'</div>'];
+    const agg=list=>{ const m=new Map();
+      (list||[]).forEach(it=>{ const k=String(it.menu_item_id||it.name||'');
+        const cur=m.get(k)||{name:nameOf(it.menu_item_id,it.name),qty:0};
+        cur.qty+=Number(it.qty)||0; m.set(k,cur); }); return m; };
+    const prev=agg(o.prev_items), cur=agg(o.items);
+    const lines=[];
+    prev.forEach((p,k)=>{ const c=cur.get(k);
+      lines.push(line(p.name,p.qty,c?c.qty:0,'')); });
+    cur.forEach((c,k)=>{ if(!prev.has(k)) lines.push(line(c.name,0,c.qty,'')); });
+    const clean=lines.filter(Boolean);
+    if(clean.length) rows=['<div style="margin:4px 0"><span style="color:#7a6a4a">'+
+      esc(fmtDateTime(o.modified_at||'').slice(5,16))+'</span>'+clean.join('')+'</div>'];
   }
   if(!rows.length) return '';
-  return '<details class="modify-history"><summary><b>'+langPick('改单历史','Modify history')+'（'+rows.length+'）</b></summary>'+rows.join('')+'</details>';
+  return '<details class="modify-history"><summary><b>'+langPick('改单历史','Modify history')+
+    '（'+rows.length+'）</b></summary>'+rows.join('')+'</details>';
 }
 function checkRowHTML157(o,it,kds){
   const tops=normalizeToppings(it.toppings).filter(t=>t.qty>0);
@@ -8718,14 +8819,23 @@ function checkListHTML157(o,kds){
     g[1].map(it=>checkRowHTML157(o,it,kds)).join('')).join('');
 }
 function checkProgressHTML157(o){
-  if(['done','delivered','cancelled'].includes(o.status)) return '';
+  /* deploy158: done-unpaid still shows tick list so an unchecked
+     drink can be ticked to unblock Pay (needs deploy158.sql) */
+  if(['delivered','cancelled'].includes(o.status)) return '';
+  if(o.status==='done' && isPaid(o)) return '';
+  if(o.status==='done' && !(o.items||[]).some(it=>!it.checked_at)) return '';
   const items=o.items||[]; if(!items.length) return '';
   const done=items.filter(it=>it.checked_at).length;
   const remain=items.filter(it=>!it.checked_at);
   return '<div class="check-progress">'+langPick('备餐进度','Prep progress')+' '+done+'/'+items.length+
     (remain.length?' · <span style="color:#b42318">'+langPick('还差','Remaining')+' '+
       remain.map(it=>esc(it.name||'')+' ×'+it.qty+(it.remind_at?' 🔔':'')).join('、')+'</span>'
-      :' · '+langPick('全部备完','All ready'))+'</div>'+checkListHTML157(o,false);
+      :' · '+langPick('全部备完','All ready'))+'</div>'+
+    (uncheckedDrinks158(o).length?'<div class="drink-block-warn">⚠ '+
+      langPick('饮料还没上：','Drinks not served: ')+
+      uncheckedDrinks158(o).map(it=>esc(it.name||it.name_en||'')+' ×'+it.qty).join('、')+
+      ' · '+langPick('打勾后才能完成和付款','Tick them before Complete / Pay')+'</div>':'')+
+    checkListHTML157(o,false);
 }
 async function toggleCheckItem157(orderId,itemId){
   const o=(adminOrders||[]).find(x=>String(x.id)===String(orderId)); if(!o) return;
@@ -8871,7 +8981,7 @@ function closing157HTML(orders,refOrders){
 }
 
 function orderTimerHTML(o){
-  if(o.status==='done'||o.status==='delivered'||isPaid(o)) return stageTimesHTML157(o);
+  if(o.status==='done'||o.status==='delivered'||isPaid(o)) return ''; /* deploy158: card adds stage line once */
   if(!['pending','confirmed','cooking','served'].includes(o.status)) return '';
   const created=new Date(o.created_at).getTime();
   if(isNaN(created)) return '';
@@ -9568,10 +9678,15 @@ function orderCardHTML(o,opts){
         ?' style="background:#fff3d6;border:2px solid #f0a51c;border-radius:10px;padding:6px 8px"':'')+
       '><span>'+(tw&&String(it.remark||'').includes('加餐')?'➕ <b>'+langPick('加餐','Add-on')+'</b> ':'')+
       '<b>'+dishNameHTML(it)+'</b> × '+
-      (()=>{ const prev=(o.prev_items||[]).find(p=>String(p.menu_item_id)===String(it.menu_item_id));
-        if(!prev) return (o.prev_items&&o.prev_items.length?langPick('新增','New')+' × ':'')+it.qty;
-        return prev.qty!==it.qty
-          ? '<s style="color:#c0392b">x'+prev.qty+'</s>→x'+it.qty : it.qty; })()+
+      (()=>{ const prevQty=(o.prev_items||[])
+          .filter(p=>String(p.menu_item_id)===String(it.menu_item_id))
+          .reduce((a,p)=>a+(Number(p.qty)||0),0);
+        const curQty=(o.items||[])
+          .filter(x=>String(x.menu_item_id)===String(it.menu_item_id))
+          .reduce((a,x)=>a+(Number(x.qty)||0),0);
+        if(!prevQty) return (o.prev_items&&o.prev_items.length?langPick('新增','New')+' × ':'')+it.qty;
+        return prevQty!==curQty
+          ? '<s style="color:#c0392b">x'+prevQty+'</s>→x'+it.qty : it.qty; })()+
       (it.remark?' <span class="r lang-keep">'+esc(it.remark)+'</span>':'')+
       '</span><span>'+itemAmountHTML(it)+'</span></div>'+toppingsHTML(it,o.items)).join('') + '</div>' +
      ((o.return_items||[]).map(r=>'<div class="order-line" style="color:#c0392b"><span>↩ '+langPick('退货','Return')+' '+dishNameHTML(r)+' x'+r.qty+'</span><span>-'+money(r.amount||0)+'</span></div>').join('')) +
@@ -9579,7 +9694,7 @@ function orderCardHTML(o,opts){
        .map(p=>'<div class="order-line" style="color:#c0392b"><span><s>'+dishNameHTML(p)+'</s> '+langPick('已删除','Deleted')+'</span><span>x'+p.qty+'→x0</span></div>').join('')) +
      '<div class="sum-row grand"><span>'+(merged?langPick('本轮合计','Round total'):langPick('合计','Total'))+
     '</span><span>'+money(o.total)+'</span></div>' +
-    (!merged&&!isPaid(o)?'<div class="cash-payable"><span>'+langPick('现金应付','Cash payable')+(roundAdj(o.total)!==0?' ('+langPick('凑整','rounding')+' '+(roundAdj(o.total)>0?'+':'')+money(roundAdj(o.total))+')':'')+'</span><span>'+money(cashRound(o.total))+'</span></div>':'') +
+    (!merged&&!isPaid(o)?cashPayableHTML158(o.total):'') +
     (!merged && !tw && o.status==='done'
       ? '<div class="pay-row no-print"><button type="button" class="pay-print-btn" data-print="'+o.id+'">'+langPick('打印账单','Print bill')+'</button><button type="button" class="pay-btn'+
         (isPaid(o)?' on':'')+'" data-paid-toggle="'+(!isPaid(o))+'" data-id="'+o.id+
@@ -9693,9 +9808,8 @@ function tableCardHTML(rounds){
         }).join('')+'</div>' : '') +
     '<div class="table-card-totals">'+(isGroup?langPick('拼桌合计','Group total'):langPick('本桌合计','Table total'))+
     ' <b>'+money(total)+'</b><br>' +
-    '</div>'+(unpaid>0?'<div class="cash-payable"><span>'+langPick('现金应付','Cash payable')+
-    (roundAdj(unpaid)!==0?' ('+langPick('凑整','rounding')+' '+(roundAdj(unpaid)>0?'+':'')+money(roundAdj(unpaid))+')':'')+
-    '</span><span>'+money(cashRound(unpaid))+'</span></div>':'')+'</div>' +
+    '</div>'+(unpaid>0?cashPayableHTML158(unpaid):'')+'</div>' +
+    tableStatusBar158(sorted,unpaid) +
     '<div class="table-rounds">' +
       sorted.map((o,i)=>orderCardHTML(o,{merged:true,round:i+1})).join('') +
     '</div>' +
@@ -9848,10 +9962,13 @@ function takeawayQueueHTML(list,stickyTop){
       '<span style="font-size:26px;font-weight:900;min-width:84px">'+esc(takeawayNo(o)||'—')+'</span>'+
       '<span style="font-weight:900;flex:1">'+esc(takeawayStateLabelPure(o))+'</span>'+
       '<span style="font-weight:800">'+money(o.total)+'</span>'+
-      '<span class="wait-time" data-queue-wait="'+esc(o.created_at)+'" style="font-weight:800;min-width:64px;text-align:right;color:'+
-      (waitMs<600000?'#555':waitMs<1200000?'#B26A00':'#C62828')+'">⏱ '+
-      String(Math.floor(waitMs/60000)).padStart(2,'0')+':'+
-      String(Math.floor(waitMs/1000)%60).padStart(2,'0')+'</span>'+
+      (o.status==='done'
+        ? '<span class="wait-time" style="font-weight:800;min-width:64px;text-align:right;color:#2FA84F">'+
+          langPick('待交付','Deliver')+'</span>'
+        : '<span class="wait-time" data-queue-wait="'+esc(o.created_at)+'" style="font-weight:800;min-width:64px;text-align:right;color:'+
+          (waitMs<600000?'#555':waitMs<1200000?'#B26A00':'#C62828')+'">⏱ '+
+          String(Math.floor(waitMs/60000)).padStart(2,'0')+':'+
+          String(Math.floor(waitMs/1000)%60).padStart(2,'0')+'</span>')+
       '</button>';
   };
   return '<div class="queue-sticky" style="position:sticky;'+
@@ -10360,12 +10477,14 @@ function adminOrdersHTML(mode){
   if(mode==='dinein'){ html += adminTableOverviewHTML(open);
   html += adminIdleTableSessionsHTML(open); }
   const shownUnits=mode==='takeaway' ? [] : units.filter(unitMatchesFilter);
-  const twShown=twOpen.filter(o=>
+  /* deploy158: takeaway tab always shows in-progress cards
+     (dine-in filter / table filter must not hide Deliver) */
+  const twShown=mode==='takeaway' ? twOpen.slice() : twOpen.filter(o=>
     adminOrderFilter==='all'||adminOrderFilter==='takeaway'||
     (adminOrderFilter==='pending'&&o.status==='pending')||
     (adminOrderFilter==='cooking'&&['cooking','served'].includes(o.status))||
     (adminOrderFilter==='unpaid'&&o.status==='done'&&!isPaid(o)));
-  if(mode==='takeaway' && twShown.length && !adminTableFilter)
+  if(mode==='takeaway' && twShown.length)
     html += '<h3 style="margin:14px 0 8px">🥡 '+langPick('外带','Takeaway')+'（'+twShown.length+
       '）· '+langPick('确认→付款→制作→完成→交付，付款后才进厨房','Confirm → Pay → Cooking → Done → Delivered; kitchen after payment')+'</h3>'+
       '<div style="width:100%">'+takeawayQueueHTML(twShown)+'</div>'+
@@ -12048,6 +12167,7 @@ function bindAdminTab(){
        Say why, refresh stale state. */
     if(!rounds.length){ toast('找不到本桌订单，已刷新 No orders found, refreshed'); refreshAdmin(false); return; }
     if(!unpaid.length){ toast('本桌已全部付款 Already paid'); refreshAdmin(false); return; }
+    if(drinkBlockGuard158(unpaid,'付款','Pay')) return;
     if(!rounds.every(o=>o.status==='done')){
       const open=rounds.filter(o=>o.status!=='done');
       toast('还有 '+open.length+' 轮未完成（'+open.map(o=>'T'+o.table_no+' '+(STATUS[o.status]||o.status)).join('、')+
@@ -12141,6 +12261,9 @@ function bindAdminTab(){
     if(orderActionBusy.has(String(id))){ toast('处理中，请稍等 Processing…'); return; }
     const o=findAdminOrder(id);
     if(!o){ toast('找不到订单，已刷新 Order not found, refreshed'); refreshAdmin(false); return; }
+    if(paid && drinkBlockGuard158(
+      o.bill_group_id?billGroupOrders(o.bill_group_id).filter(x=>!isPaid(x)):[o],
+      '付款','Pay')) return;
     let locked=false;
     try{
       if(paid && o.bill_group_id){
@@ -12536,6 +12659,7 @@ function bindAdminTab(){
     if(already){ toast(already+' · '+(o.pickup_no||'')); refreshAdmin(false); return; }
     let locked=false;
     try{
+      if(action==='ready' && drinkBlockGuard158([o],'完成可取餐','Ready')) return;
       const labels={confirm:'Confirm order? 确认订单？',pay:'Collect payment? 确认收款？',
         start:'Start cooking? 开始制作？',ready:'Ready for pickup? 完成可取餐？',
         deliver:'Confirm delivered to customer? 确认已交付客户？',
@@ -12588,6 +12712,7 @@ function bindAdminTab(){
     const prev=o.status;
     let locked=false;
     try{
+      if(next==='done' && drinkBlockGuard158([o],'完成制作','Complete')) return;
       if(next==='done' &&
          !await confirmMerchantAction(o,'Complete?','确认完成制作？','Complete','完成',false)) return;
       if(next==='cancelled' &&
