@@ -1796,6 +1796,15 @@ body{padding-bottom:calc(72px + env(safe-area-inset-bottom))}
 .history-row{flex-wrap:wrap}
 .history-row .mini-btn{margin-left:auto;max-width:100%;box-sizing:border-box;white-space:normal;overflow-wrap:break-word;word-break:keep-all;text-align:center}
 .history-today160{margin:14px 0 2px;font-weight:950;color:#2e6b4f}
+/* deploy161 (hang): restore the small status progress bar on the
+   merchant card -- ONE row 接单→制作→完成→付款 (takeaway keeps its
+   5 steps), 19px circles + 11px labels. No reminder/warning bars
+   come back; the small time line stays under it. */
+.order-card .order-flow.flow161{margin:6px 2px 0!important}
+.order-card .order-flow.flow161:before{top:9px!important}
+.order-card .order-flow.flow161 .flow-step i{width:19px!important;height:19px!important;margin-bottom:2px!important;font-size:10.5px!important}
+.order-card .order-flow.flow161 .flow-step b{font-size:11px!important;white-space:nowrap}
+.mb-qty-old161{color:#c0392b}
 </style>
 </head>
 <body>
@@ -2164,11 +2173,12 @@ function orderFlowHTML(o,extraClass){
           (state==='done'?'✓':i+1)+'</i><b>'+langPick(step.zh,step.en)+'</b></div>';
       }).join('')+'</div>'; /* deploy153: one language per step */
   }
-  const paidDone=o.status==='done' && isPaid(o);
+  const paidDone=(o.status==='done'||o.status==='delivered') && isPaid(o);
   const current=o.status==='pending' ? 0 :
     (o.status==='cooking'||o.status==='served') ? 1 :
     o.status==='done' ? 3 : -1;
   const completedThrough=paidDone ? 3 :
+    o.status==='delivered' ? 2 :
     o.status==='done' ? 2 :
     (o.status==='cooking'||o.status==='served') ? 0 : -1;
   return '<div class="order-flow'+(extraClass?' '+extraClass:'')+'" data-order-flow '+
@@ -8749,6 +8759,12 @@ function cashPayableHTML158(amount){
     (adj!==0?'<small>'+langPick('凑整','rounding')+' '+(adj>0?'+':'')+money(adj)+'</small>':'')+
     '</span><span class="cp-amt">'+money(cashRound(amount))+'</span></div>';
 }
+function fmtShort161(iso){
+  /* deploy161: fmtMYT is DD/MM/YYYY HH:MM:SS, so slice(5,16) gave
+     the garbled "/2026 09:26". Short form = DD/MM HH:MM. */
+  const s=fmtDateTime(iso||'');
+  return s?s.slice(0,5)+' '+s.slice(11,16):'';
+}
 function progressTimeLine159(o){
   /* deploy159: the merchant card's ONLY progress/time line --
      elapsed (ticking while active) + stage clock times. Replaces
@@ -8763,7 +8779,7 @@ function progressTimeLine159(o){
   if(o.delivered_at) parts.push(langPick('交付','Delivered')+' '+t(o.delivered_at));
   if(o.paid_at) parts.push(langPick('付款','Paid')+' '+t(o.paid_at));
   if(o.modified_at) parts.push(langPick('已修改','Modified')+' '+
-    esc(fmtDateTime(o.modified_at).slice(5,16)));
+    esc(fmtShort161(o.modified_at)));
   const active=['pending','confirmed','cooking','served'].includes(o.status);
   const created=o.created_at?parseDbTime(o.created_at).getTime():NaN;
   if(active&&!isNaN(created)){
@@ -8829,7 +8845,7 @@ function modifyHistoryHTML157(o){
       const lines=[...merged.values()].map(c=>line(c.name,c.from,c.to,c.desc)).filter(Boolean);
       if(!lines.length) return '';
       return '<div style="margin:4px 0"><span style="color:#7a6a4a">'+
-        esc(fmtDateTime(h.at||'').slice(5,16))+'</span>'+lines.join('')+'</div>';
+        esc(fmtShort161(h.at||''))+'</span>'+lines.join('')+'</div>';
     }).filter(Boolean);
   }else if(o.prev_items&&o.prev_items.length){
     const agg=list=>{ const m=new Map();
@@ -8843,7 +8859,7 @@ function modifyHistoryHTML157(o){
     cur.forEach((c,k)=>{ if(!prev.has(k)) lines.push(line(c.name,0,c.qty,'')); });
     const clean=lines.filter(Boolean);
     if(clean.length) rows=['<div style="margin:4px 0"><span style="color:#7a6a4a">'+
-      esc(fmtDateTime(o.modified_at||'').slice(5,16))+'</span>'+clean.join('')+'</div>'];
+      esc(fmtShort161(o.modified_at||''))+'</span>'+clean.join('')+'</div>'];
   }
   if(!rows.length) return '';
   return '<details class="modify-history"><summary><b>'+langPick('改单历史','Modify history')+
@@ -8892,15 +8908,23 @@ function mergedBillHTML159(o,tw){
     && !(o.status==='done'&&isPaid(o))
     && !(o.status==='done'&&!items.some(it=>!it.checked_at));
   const qtyHTML=it=>{
+    /* deploy161: one clear form -- name ×2, or name ×1 → ×2 when
+       modified (old struck through). The row no longer adds its
+       own × in front, which produced the garbled "× x1→x2". */
     const prevQty=(o.prev_items||[])
       .filter(p=>String(p.menu_item_id)===String(it.menu_item_id))
       .reduce((a,p)=>a+(Number(p.qty)||0),0);
-    const curQty=(o.items||[])
-      .filter(x=>String(x.menu_item_id)===String(it.menu_item_id))
-      .reduce((a,x)=>a+(Number(x.qty)||0),0);
-    if(!prevQty) return (o.prev_items&&o.prev_items.length?langPick('新增','New')+' × ':'')+it.qty;
-    return prevQty!==curQty
-      ? '<s style="color:#c0392b">x'+prevQty+'</s>→x'+it.qty : it.qty;
+    const curLines=(o.items||[])
+      .filter(x=>String(x.menu_item_id)===String(it.menu_item_id));
+    const curQty=curLines.reduce((a,x)=>a+(Number(x.qty)||0),0);
+    if(!prevQty) return (o.prev_items&&o.prev_items.length
+      ? langPick('新增','New')+' ' : '')+'×'+it.qty;
+    /* split lines (e.g. plain + toppings): aggregate old->new on
+       every line would mislead, show this line's qty only; the
+       modify-history fold carries the aggregate change. */
+    if(prevQty!==curQty&&curLines.length===1)
+      return '<s class="mb-qty-old161">×'+prevQty+'</s> → <b>×'+curQty+'</b>';
+    return '×'+it.qty;
   };
   const row=it=>{
     const tops=normalizeToppings(it.toppings).filter(t=>t.qty>0);
@@ -8913,7 +8937,7 @@ function mergedBillHTML159(o,tw){
     const inner='<span class="box">'+(it.checked_at?'✓':'')+'</span>'+
       '<span class="mb-main159"><span class="mb-name159">'+
       (addon?'➕ <b>'+langPick('加餐','Add-on')+'</b> ':'')+
-      '<b>'+dishNameHTML(it)+'</b> × '+qtyHTML(it)+'</span>'+detail+'</span>'+
+      '<b>'+dishNameHTML(it)+'</b> '+qtyHTML(it)+'</span>'+detail+'</span>'+
       '<span class="mb-amt159">'+itemAmountHTML(it)+'</span>';
     const cls='mb-row159'+(it.checked_at?' checked':'')+(addon?' addon159':'');
     return canCheck
@@ -9741,6 +9765,7 @@ function orderCardHTML(o,opts){
     (tw&&o.status==='done'&&Date.now()-new Date(o.updated_at||o.created_at).getTime()>30*60000?' <span class="deliver-overdue">'+langPick('待交付超时','Delivery overdue')+'</span>':'')+
     (o.status==='done'?' <span class="badge '+(isPaid(o)?'b-served':'b-pending')+'">'+paidLabelPure(o)+'</span>':'')+
     '</span></div>' +
+    orderFlowHTML(o,'flow161') +
     progressTimeLine159(o) +
     (tw&&(takeawayContactText(o)||o.customer_remark)
       ? '<div class="oc-time" style="font-size:15px;font-weight:800">'+
@@ -9754,7 +9779,7 @@ function orderCardHTML(o,opts){
     mergedBillHTML159(o,tw) +
      ((o.return_items||[]).map(r=>'<div class="order-line" style="color:#c0392b"><span>↩ '+langPick('退货','Return')+' '+dishNameHTML(r)+' x'+r.qty+'</span><span>-'+money(r.amount||0)+'</span></div>').join('')) +
      ((o.prev_items||[]).filter(p=>!(o.items||[]).some(it=>String(it.menu_item_id)===String(p.menu_item_id)))
-       .map(p=>'<div class="order-line" style="color:#c0392b"><span><s>'+dishNameHTML(p)+'</s> '+langPick('已删除','Deleted')+'</span><span>x'+p.qty+'→x0</span></div>').join('')) +
+       .map(p=>'<div class="order-line" style="color:#c0392b"><span><s>'+dishNameHTML(p)+'</s> '+langPick('已删除','Deleted')+'</span><span><s class="mb-qty-old161">×'+p.qty+'</s> → <b>×0</b></span></div>').join('')) +
      '<div class="sum-row grand"><span>'+(merged?langPick('本轮合计','Round total'):langPick('合计','Total'))+
     '</span><span>'+money(o.total)+'</span></div>' +
     (!merged&&!isPaid(o)?cashPayableHTML158(o.total):'') +
