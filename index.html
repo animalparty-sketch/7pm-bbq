@@ -2139,6 +2139,11 @@ function customerErrorText(e){
   if(msg.includes('MERGED_TABLE_DISABLED')) return 'This table is merged — please scan the primary table QR or ask staff 本桌已拼桌，请扫主桌二维码点餐或找店员';
   if(msg.includes('TABLE_IN_USE')) return 'Table in use 本桌使用中，请找店员';
   if(msg.includes('EMPTY_ORDER')) return 'Empty order 空订单';
+  if(msg.includes('INVALID_ITEM')) return 'A dish was removed from the menu — delete that row, then save again 有菜品已从菜单删除，请删掉那一行再保存';
+  if(msg.includes('INVALID_TOPPING')) return 'A topping is no longer available — remove it, then save again 有加料已下架，请移除后再保存';
+  if(msg.includes('INVALID_QTY')) return 'Quantity out of range 数量超出范围';
+  if(msg.includes('TAKEAWAY_ADDON_CLOSED')) return 'This takeaway order can no longer be modified 此单已不能修改';
+  if(msg.includes('MERCHANT_AUTH')) return 'Merchant sign-in expired — sign in again 商家登录已过期，请重新登录';
   if(/failed to fetch|network|load failed/i.test(msg))
     return 'Network error 网络不好，请重试';
   console.error(e);
@@ -2301,6 +2306,10 @@ function itemName162(x,pools,fallbackZh,fallbackEn){
   const any=o=>{ const q=parts(o); if(!q) return '';
     return uiLang==='en'?(q.en||q.zh):uiLang==='zh'?(q.zh||q.en):
       (q.en&&q.en!==q.zh?q.en+' '+q.zh:(q.zh||q.en)); };
+  /* deploy165: snapshot name wins. A renamed menu dish must not
+     rewrite modify-history / order rows that carry their own name;
+     pools+menu only fill a completely blank row (deploy162 case). */
+  const own165=preferred(x)||any(x); if(own165) return own165;
   const mid=x&&(x.menu_item_id||x.id);
   const norm=v=>String(v||'').trim().toLowerCase();
   const candidates=[x];
@@ -5232,6 +5241,17 @@ function reviewStars163(orderId){
   }catch(e){}
   return '';
 }
+/* deploy165: rating TEXT in history too (comment was stored in
+   deploy163 but never rendered). lang-keep: guest comment may be
+   Chinese-only in EN mode / English-only in ZH mode. */
+function reviewHistoryHTML165(orderId){
+  try{ const r=(LS.get('qr_review_by_order',{})||{})[String(orderId)];
+    if(!r||!r.rating) return '';
+    const comment=String(r.comment||'').trim();
+    return esc(reviewStars163(orderId))+
+      (comment?'<br><span class="lang-keep">“'+esc(comment)+'”</span>':'');
+  }catch(e){ return ''; }
+}
 function customerHistory(table){
   const list=LS.get('qr_customer_history_'+(table||'x'),[]);
   if(!Array.isArray(list)) return [];
@@ -5340,7 +5360,7 @@ function openCustomerHistory(){
   const row=o=>'<div class="history-row"><div><b>#'+esc(shortOrderNo(o))+'</b> · '+
       esc(o.paid?'Done · Paid 已完成 · 已付款':(STATUS[o.status]||o.status))+'<br>'+
       '<span style="color:var(--mut);font-size:13px">'+
-      esc(fmtDateTime(o.created_at))+' · '+money(o.total)+esc(reviewStars163(o.id))+'<br>'+
+      esc(fmtDateTime(o.created_at))+' · '+money(o.total)+reviewHistoryHTML165(o.id)+'<br>'+
       esc((o.items||[]).map(it=>(it.name_en||it.name)+' ×'+it.qty).join(', '))+
       '</span></div>'+
       '<button type="button" class="mini-btn" data-history-reorder="'+esc(o.id)+'">Reorder 再来一单</button></div>';
@@ -6849,10 +6869,14 @@ async function renderModifyOrder(orderId){
       syncPortions(edit[key]);
     }else edit[key]=it;
   });
+  const ownKeys165=new Set(Object.keys(edit));
   menu.forEach(m=>{ const key='m:'+m.id;
     if(!edit[key]) edit[key]={menu_item_id:m.id,name:m.name,name_en:dishEn(m),
       base_price:Number(m.price),price:Number(m.price),qty:0,remark:'',toppings:[]};
-    edit[key].name=m.name; edit[key].name_en=dishEn(m);
+    /* deploy165: own-round rows keep their snapshot name (menu
+       rename must not rewrite this round); price still follows
+       menu because the server reprices on save. */
+    if(!ownKeys165.has(key)){ edit[key].name=m.name; edit[key].name_en=dishEn(m); }
     edit[key].base_price=Number(m.price); edit[key].price=Number(m.price);
   });
   let orderRemark=(order.items||[]).map(it=>it.remark).find(Boolean)||'';
@@ -6910,7 +6934,22 @@ async function renderModifyOrder(orderId){
       }
       return h;
     };
-    const modCats=[...new Set(menu.map(m=>String(m.category||'').trim()).filter(Boolean))];
+    /* deploy165 (hang): modify page = ONLY this round's own items
+       (editable, always visible, even sold-out/deleted-to-zero so
+       a delete can be undone) + an add section with AVAILABLE
+       dishes only. The old page listed the whole menu incl. 42
+       sold-out BBQ rows. Own dish can still grow via its own
+       stepper, so it is not duplicated in the add section. */
+    const addable165=menu.filter(m=>m.available&&!(originalQty[m.id]>0)&&maxQty(m)>0);
+    html+='<h3 style="margin:4px 0 8px">'+langPick('本轮菜品（可改）','This round (editable)')+'</h3><div id="modify-own-rows">';
+    menu.filter(m=>originalQty[m.id]>0).forEach(m=>{
+      html+=rowHTML('m:'+m.id,edit['m:'+m.id],m); });
+    Object.keys(edit).filter(k=>k.startsWith('x:')).forEach(key=>{
+      html+=rowHTML(key,edit[key],null);
+    });
+    html+='</div><h3 style="margin:14px 0 8px">'+
+      langPick('加菜（只显示有售）','Add dishes (available only)')+'</h3>';
+    const modCats=[...new Set(addable165.map(m=>String(m.category||'').trim()).filter(Boolean))];
     html+='<div class="modify-filter"><input id="modify-search" type="search" value="'+esc(modSearchState)+'" '+
       'placeholder="Search 搜索菜名" style="width:100%;padding:11px 13px;'+
       'border:1px solid var(--line);border-radius:10px;margin-bottom:8px">'+
@@ -6918,14 +6957,11 @@ async function renderModifyOrder(orderId){
       ['全部'].concat(modCats).map(c=>'<button type="button" class="cat lang-keep'+
         (c===modCatState?' on':'')+'" data-mod-cat="'+esc(c)+'">'+esc(catOptionLabel(c))+'</button>').join('')+
       '</div><div id="modify-selected" style="color:var(--mut);font-size:13px;margin-bottom:6px"></div></div><div id="modify-rows">';
-    menu.forEach(m=>{ html+=rowHTML('m:'+m.id,edit['m:'+m.id],m)
+    addable165.forEach(m=>{ html+=rowHTML('m:'+m.id,edit['m:'+m.id],m)
       .replace('data-edit-row=','data-mod-cat-row="'+esc(String(m.category||'').trim())+
         '" data-mod-search="'+esc(((m.name||'')+' '+(dishEn(m)||'')+' '+(m.category||'')).toLowerCase())+
         '" data-edit-row='); });
     html+='</div>';
-    Object.keys(edit).filter(k=>k.startsWith('x:')).forEach(key=>{
-      html+=rowHTML(key,edit[key],null);
-    });
     const selChips=enabledRemarkPresets().map(remarkValue)
       .filter(v=>String(orderRemark||'').split(/[、；;]/).map(x=>x.trim()).includes(v));
     html+=orderRemarkHTML(selChips,orderRemark,'data-edit-order-chip','data-edit-order-remark')+
@@ -6951,7 +6987,10 @@ async function renderModifyOrder(orderId){
         if(!shown){ if(!nr){nr=document.createElement('div');nr.id='modify-no-result';nr.className='empty';const rowsEl=main.querySelector('#modify-rows');if(rowsEl)rowsEl.appendChild(nr);} nr.textContent='无符合菜品，换个关键词或分类 No matching dish — try another search/category'; nr.style.display=''; }
         else if(nr) nr.style.display='none';
         const selEl=main.querySelector('#modify-selected');
-        if(selEl){const sel=Object.values(edit).filter(it=>it.qty>0);selEl.textContent=sel.length?('已选 Selected: '+sel.map(it=>(it.name||'')+' x'+it.qty).join('、')+'（筛选不影响已选）'):'';}
+        if(selEl){const sel=Object.values(edit).filter(it=>it.qty>0);
+          selEl.innerHTML=sel.length?(langPick('已选：','Selected: ')+
+            sel.map(it=>'<span class="lang-keep">'+esc(itemName162(it))+' x'+it.qty+'</span>').join('、')+
+            langPick('（筛选不影响已选）',' (filter does not affect selection)')):'';}
       };
       const ms=document.getElementById('modify-search');
       if(ms) ms.oninput=applyModFilter;
@@ -7040,7 +7079,16 @@ async function renderModifyOrder(orderId){
       const items=expandAllocItems(Object.values(edit).filter(it=>it.qty>0));
       items.forEach((it,i)=>it.remark=i===0
         ? (remarkSettings.mode==='off'?'':orderRemark) : '');
-      if(!items.length){ toast('Empty 空订单'); return; }
+      if(!items.length){ toast(langPick('本轮删光了：请取消订单，不能保存空单',
+        'All items deleted: cancel the order instead of saving an empty one'),true); return; }
+      /* deploy165: a kept row whose dish was deleted from the menu
+         (or manual row with no menu id) makes the server reject
+         the WHOLE save (INVALID_ITEM) with no dish named. Name it
+         here, keep edits, let guest delete that row and save. */
+      const gone165=items.find(it=>!it.menu_item_id||
+        !menu.some(m=>String(m.id)===String(it.menu_item_id)));
+      if(gone165){ toast(langPick('「'+itemName162(gone165)+'」已从菜单删除，请先删掉这一行再保存',
+        '"'+itemName162(gone165)+'" was removed from the menu — delete that row, then save'),true); return; }
       const btn=ev.currentTarget; btn.disabled=true; btn.textContent='…';
       try{
         const result=await DB.modifyOrder(orderId,items,Math.round(total()*100)/100);
@@ -7049,14 +7097,10 @@ async function renderModifyOrder(orderId){
         renderOrderStatus(orderId);
       }catch(e){
         const msg=String(e.message||e);
-        if(msg.includes('SOLD_OUT')){
-          const dish=(msg.split('SOLD_OUT:')[1]||'').split('|')[0].trim();
-          toast('Sold out 售罄：'+dish);
-          renderModifyOrder(orderId);
-        }else{
-          btn.disabled=false; btn.textContent='Save 保存 · '+money(total());
-          toast(customerErrorText(e));
-        }
+        /* deploy165: keep edits on failure (old SOLD_OUT path
+           re-rendered the page and threw the edits away) */
+        btn.disabled=false; btn.textContent='Save 保存 · '+money(total());
+        toast(customerErrorText(e),true);
       }
     };
   };
@@ -8934,7 +8978,7 @@ function modifyHistoryHTML157(o){
   /* deploy158: readable lines, deduped split rows, clear names */
   const nameOf=(id,fallback,fallbackEn,entry)=>
     itemName162({menu_item_id:id,name:fallback,name_en:fallbackEn},
-      [o.items,o.prev_items,entry&&entry.items,entry&&entry.prev_items]);
+      [entry&&entry.prev_items,entry&&entry.items,o.prev_items,o.items]);
   const line=(name,from,to,desc)=>{
     from=Number(from)||0; to=Number(to)||0;
     if(from===to) return '';
@@ -10409,7 +10453,9 @@ function drawMerchantModify(){
     '<h3>Modify order 修改订单 · '+(merchantEdit.order_type==='takeaway'
       ? '🥡 Takeaway 外带 '+esc(merchantEdit.pickup_no||'')
       : 'Table '+esc(merchantEdit.table_no)+' '+esc(merchantEdit.table_no)+' 号桌')+'</h3>'+
+    '<b>'+langPick('本轮菜品（可改）','This round (editable)')+'</b>'+
     '<div id="merchant-edit-rows">'+rows+'</div>'+
+    '<b>'+langPick('加菜（只显示有售）','Add dishes (available only)')+'</b>'+
     orderRemarkHTML(enabledRemarkPresets().map(remarkValue).filter(v=>String(merchantEdit.remark||'').split(/[、；;]/).map(x=>x.trim()).includes(v)),merchantEdit.remark,'data-mer-order-chip','data-mer-order-remark')+'<div class="merchant-edit-add"><input id="mer-add-search" type="search" value="'+esc(merchantEdit.addSearch||'')+'" '+
     'placeholder="Search 搜索" style="padding:10px;border:1px solid var(--line);border-radius:10px">'+
     /* deploy121: category options were Chinese-only, so EN mode
@@ -10536,7 +10582,12 @@ function drawMerchantModify(){
     const items=expandAllocItems(merchantEdit.items.filter(it=>it.qty>0));
     items.forEach((it,i)=>it.remark=i===0
       ? (remarkSettings.mode==='off'?'':merchantEdit.remark||'') : '');
-    if(!items.length){ toast('Order cannot be empty 订单不能为空'); return; }
+    if(!items.length){ toast(langPick('本轮删光了：请取消订单，不能保存空单',
+      'All items deleted: cancel the order instead of saving an empty one'),true); return; }
+    const gone165=adminMenu.length?items.find(it=>!it.menu_item_id||
+      !adminMenu.some(m=>String(m.id)===String(it.menu_item_id))):null;
+    if(gone165){ toast(langPick('「'+itemName162(gone165)+'」已从菜单删除，请先删掉这一行再保存',
+      '"'+itemName162(gone165)+'" was removed from the menu — delete that row, then save'),true); return; }
     const total=merchantEditTotal(), orderId=merchantEdit.orderId;
     const table=merchantEdit.table_no;
     const pickup162=merchantEdit.pickup_no, type162=merchantEdit.order_type;
@@ -10563,8 +10614,8 @@ function drawMerchantModify(){
         : 'Order modified 订单已修改 · Table '+table+' 号桌');
       refreshAdmin(false);
     }catch(e){
-      toast('Modify failed 修改失败：'+e.message+
-        (LIVE?'（如提示函数不存在，请先运行 merchant_modify_order SQL）':''));
+      toast(langPick('修改失败：','Modify failed: ')+customerErrorText(e)+
+        ' ('+String(e.message||e)+')',true);
       if(!__activeModal || __activeModal.priority<3) drawMerchantModify();
     }
   };
@@ -11334,7 +11385,7 @@ function dashboardHTML(){
       ((rv.reviews||[]).length ? rv.reviews.slice(0,5).map(r=>
         '<div class="rank-row"><span>'+stars(Number(r.rating||0))+
         ' Table '+esc(r.table_no)+
-        (r.comment?' · '+esc(r.comment):'')+
+        (r.comment?' · <span class="lang-keep">'+esc(r.comment)+'</span>':'')+
         '</span><span style="color:var(--mut)">'+
         esc(fmtDateTime(r.created_at))+'</span></div>').join('')
         : '<div class="dash-empty">No reviews yet 暂无评价</div>')+'</div>'; })(),
@@ -13670,7 +13721,7 @@ function twMyOrdersHTML(currentId){
       '" style="display:flex;justify-content:space-between;width:100%;margin-top:8px'+
       (String(x.id)===String(currentId)?';outline:3px solid #178a52':'')+'">'+
       '<span style="font-size:22px;font-weight:900">'+esc(x.pickup_no||'外带单')+'</span>'+
-      '<span>'+esc((x.status==='delivered'?'delivered 已交付':x.status||'查看状态')+reviewStars163(x.id))+'</span></button>';
+      '<span>'+esc(x.status==='delivered'?'delivered 已交付':x.status||'查看状态')+reviewHistoryHTML165(x.id)+'</span></button>';
   const active=list.filter(x=>x.status!=='delivered'),done=list.filter(x=>x.status==='delivered');
   return '<div class="card" style="margin:12px 0"><b>My orders 我的订单（'+list.length+'）</b>'+
     active.map(row).join('')+
