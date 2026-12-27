@@ -2640,13 +2640,19 @@ async function syncOfflineQueue(){
         const saved=await DB.createOrder(entry.order);
         rememberCustomerOrder(entry.order.table_no,saved.id);
         done++;
+      }else if(entry.kind==='complete168'){
+        await DB.completeOrder168({id:entry.id,
+          order_type:entry.order_type,paid:entry.paid,
+          paid_method:entry.paid?'cash':'',status:'cooking',
+          items:(entry.itemIds||[]).map(itemId=>
+            ({id:itemId,checked_at:null}))}); done++;
       }else if(entry.kind==='status'){
         await DB.setOrderStatus(entry.id,entry.status); done++;
       }else if(entry.kind==='paid'){
         await DB.setPaid(entry.id,entry.paid); done++;
       }else done++;
     }catch(e){
-      if(/SOLD_OUT|TABLE_IN_USE|SESSION_ENDED|DEVICE_BLOCKED|Order flow|Complete first/.test(
+      if(/SOLD_OUT|TABLE_IN_USE|SESSION_ENDED|DEVICE_BLOCKED|Order flow|Complete first|ORDER_CLOSED|ORDER_PENDING|ORDER_NOT_COOKING|ORDER_UNPAID|ORDER_NOT_FOUND|ITEM_NOT_FOUND/.test(
            String(e.message||e))){ done++; /* stale, drop */ }
       else remain.push(entry);
     }
@@ -4081,7 +4087,8 @@ const DB = {
       if(action==='confirm') o.status='confirmed';
       if(action==='pay'){ o.paid=true; o.paid_method='cash'; }
       if(action==='start'){ o.status='cooking'; o.accepted_at=new Date().toISOString(); }
-      if(action==='ready') o.status='done';
+      if(action==='ready'){ o.status='done';
+        o.done_at=new Date().toISOString(); }
       if(action==='deliver'){o.status='delivered';}
       if(action==='cancel'){
         if(paid){ o.paid=false; o.paid_method=''; }
@@ -4104,6 +4111,77 @@ const DB = {
     if(rpc.data!==true) throw flowError();
     if(action==='cancel') invalidateMenuCache();
     invalidateOpenOrdersCache();
+  },
+  /* deploy168: one-tap Complete -- auto-check every unchecked item
+     and finish, atomically server-side (merchant_complete_order168).
+     If that SQL is not applied yet, fall back to checking each
+     unchecked item via merchant_check_item then the old status
+     transition, so frontend/SQL deploy order cannot break Complete.
+     Partial fallback failure leaves already-ticked items ticked;
+     tapping Complete again resumes. */
+  async completeOrder168(o){
+    const id=o.id;
+    /* guards mirror the RPC so the SQL-missing fallback below can
+       never tick/complete a pending or unpaid-takeaway order
+       (merchant_check_item alone would auto-done a cooking
+       unpaid takeaway on the last tick). */
+    if(o.status==='pending') throw new Error('ORDER_PENDING');
+    if(isTakeawayOrder(o) && !isPaid(o))
+      throw new Error('ORDER_UNPAID');
+    if(!LIVE){
+      const orders=LS.get('qr_orders',[]);
+      const x=orders.find(y=>String(y.id)===String(id));
+      if(!x || !['cooking','served'].includes(x.status))
+        throw new Error('Order flow: Accept → Cooking → Done → Paid');
+      if(isTakeawayOrder(x) && !isPaid(x))
+        throw new Error('Takeaway flow: Confirm → Pay → Cooking → Ready → Delivered');
+      const now=new Date().toISOString();
+      (x.items||[]).forEach(it=>{ if(!it.checked_at){
+        it.checked_at=now; it.checked_by=staffRole()||'merchant';
+        it.remind_at=null; }});
+      x.status='done'; x.done_at=now; x.updated_at=now;
+      if(!x.accepted_at) x.accepted_at=now;
+      LS.set('qr_orders',orders);
+      return {ok:true,status:'done',already_done:false};
+    }
+    const rpc=await merchantRpc('merchant_complete_order168',
+      {p_order_id:id});
+    if(!rpc.missing){
+      if(!rpc.data || rpc.data.ok!==true)
+        throw new Error('Complete failed');
+      invalidateOpenOrdersCache(); return rpc.data;
+    }
+    /* SQL not applied: tick each unchecked item, then old transition.
+       Re-read o.items ids; items without an id cannot be ticked --
+       fail loudly instead of completing with drinks unchecked. */
+    if(!['cooking','served'].includes(o.status))
+      throw new Error('ORDER_NOT_COOKING');
+    const unchecked=(o.items||[]).filter(it=>!it.checked_at);
+    if(unchecked.some(it=>!(it.id||it.order_item_id)))
+      throw new Error('Item id missing; refresh and retry');
+    let lastStatus=null;
+    for(const it of unchecked){
+      const itemId=it.id||it.order_item_id;
+      const r=await merchantRpc('merchant_check_item',
+        {p_order_id:id,p_item_id:itemId,p_checked:true});
+      if(r.missing) throw new Error('deploy157 SQL not applied');
+      if(!r.data || r.data.ok!==true) throw new Error('Check failed');
+      lastStatus=r.data.status;
+      it.checked_at=new Date().toISOString();
+      it.checked_by=staffRole()||'merchant'; it.remind_at=null;
+    }
+    /* Last tick auto-completes cooking/served server-side
+       (merchant_check_item); only transition if it did not
+       (nothing was unchecked, or server still has unchecked
+       items this client had not seen). */
+    if(unchecked.length && lastStatus!=='done')
+      throw new Error('Order updated — refreshing 订单已更新，正在刷新');
+    if(lastStatus!=='done'){
+      if(isTakeawayOrder(o)) await DB.takeawayTransition(id,'ready');
+      else await DB.setOrderStatus(id,'done');
+    }
+    invalidateOpenOrdersCache();
+    return {ok:true,status:'done',already_done:false};
   },
   async modifyOrder(id,items,total){
     const clean = (items||[]).filter(it=>Number(it.qty)>0).map(it=>({
@@ -4349,6 +4427,11 @@ const DB = {
       }
       o.status=action.restoreStatus; o.updated_at=new Date().toISOString();
       if(action.restoreStatus==='pending') o.accepted_at=null;
+      if(action.autoCheckedIds168){ o.done_at=null;
+        (o.items||[]).forEach(it=>{
+          if(action.autoCheckedIds168.includes(
+               String(it.id||it.order_item_id||''))){
+            it.checked_at=null; it.checked_by=null; }}); }
       LS.set('qr_orders',orders);
       if(action.expectedStatus==='cancelled'){
         demoUnblockDevice(o.table_no,o.device_hash);
@@ -8317,6 +8400,7 @@ function setOrderButtonsDisabled(id,disabled){
   document.querySelectorAll('[data-status][data-id="'+CSS.escape(String(id))+'"],'+
     '[data-paid-toggle][data-id="'+CSS.escape(String(id))+'"],'+
     '[data-merchant-modify="'+CSS.escape(String(id))+'"],'+
+    '[data-tw-action][data-id="'+CSS.escape(String(id))+'"],'+
     '[data-print="'+CSS.escape(String(id))+'"]')
     .forEach(b=>{ b.disabled=disabled;
       b.setAttribute('aria-disabled',String(!!disabled)); });
@@ -8398,15 +8482,15 @@ function confirmPrintedBill(o,orders,printFn){
   });
 }
 
-function confirmDialog(title,body,goLabel,danger){
+function confirmDialog(title,body,goLabel,danger,keepBody168){
   return new Promise(resolve=>{
     const mask=document.createElement('div');
     mask.className='confirm-mask'; mask.id='generic-confirm';
     mask.setAttribute('role','alertdialog'); mask.setAttribute('aria-modal','true');
     mask.innerHTML='<div class="confirm-box"><h3>'+esc(title)+'</h3>'+
-      '<div class="confirm-meta" style="white-space:pre-line;overflow-wrap:anywhere">'+esc(body)+'</div>'+
+      '<div class="confirm-meta'+(keepBody168?' lang-keep':'')+'" style="white-space:pre-line;overflow-wrap:anywhere">'+esc(body)+'</div>'+
       '<div class="confirm-actions">'+
-      '<button type="button" class="confirm-back" id="confirm-back">Back 返回</button>'+
+      '<button type="button" class="confirm-back" id="confirm-back">'+langPick('返回','Back')+'</button>'+
       '<button type="button" class="confirm-go'+(danger?' danger':'')+'" id="confirm-go">'+
       esc(goLabel||'Confirm 确认')+'</button></div></div>';
     let entry=null;
@@ -8449,13 +8533,32 @@ function showUndoToast(label,action){
         }));
       }else{
         await DB.undoOrderAction(action.id,action);
+        /* deploy168: undoing one-tap Complete also unchecks the
+           items it auto-checked, back to the pre-complete state. */
+        for(const itemId of (action.autoCheckedIds168||[])){
+          if(!itemId) continue;
+          if(LIVE){
+            const r=await merchantRpc('merchant_check_item',
+              {p_order_id:action.id,p_item_id:itemId,p_checked:false});
+            if(r.missing) throw new Error('deploy157 SQL not applied');
+            if(!r.data || r.data.ok!==true)
+              throw new Error('Cannot undo — uncheck failed 无法撤销打勾');
+          }
+        }
         [adminOrders,closingOrders||[]].forEach(list=>{
           const o=list.find(x=>String(x.id)===String(action.id));
           if(!o) return;
           if(action.kind==='paid'){ o.paid=action.restorePaid;
             o.paid_method=action.restorePaid?'cash':''; }
           else { o.status=action.restoreStatus;
-            if(action.restoreStatus==='pending') o.accepted_at=null; }
+            if(action.restoreStatus==='pending') o.accepted_at=null;
+            if(action.autoCheckedIds168){
+              o.done_at=null;
+              (o.items||[]).forEach(it=>{
+                if(action.autoCheckedIds168.includes(
+                     String(it.id||it.order_item_id||''))){
+                  it.checked_at=null; it.checked_by=null; }});
+            } }
         });
       }
       hideUndoToast(); toast('Undone 已撤销');
@@ -8937,6 +9040,55 @@ function drinkBlockGuard158(orders,actionZh,actionEn){
       '⚠ Drinks not served yet, cannot '+actionEn+': ')+
     [...merged.entries()].map(([name,qty])=>name+' ×'+qty).join('、'),true);
   return true;
+}
+/* deploy168: Complete with unchecked items -- one confirm listing
+   every unchecked item (drinks AND food), then auto-check all.
+   Pure language via langPick; names via itemName162 + keep162 so
+   the language walker cannot strip them. No unchecked items keeps
+   the old plain Complete confirm. Returns true to proceed. */
+async function confirmComplete168(o,actionZh,actionEn){
+  const unchecked=(o.items||[]).filter(it=>!it.checked_at);
+  const snapshot=unchecked.map(it=>
+      String(it.id||it.order_item_id||'')+':'+(Number(it.qty)||0))
+    .sort().join(',');
+  if(!unchecked.length){
+    const ok=await confirmMerchantAction(o,actionEn+'?','确认'+actionZh+'？',
+      actionEn,'完成',false);
+    return ok?snapshot:false;
+  }
+  const merged=new Map();
+  unchecked.forEach(it=>{
+    const name=itemName162(it,[o.items],
+      '菜品','Dish');
+    merged.set(name,(merged.get(name)||0)+(Number(it.qty)||0));
+  });
+  const where=isTakeawayOrder(o)
+    ? langPick('外带','Takeaway')+' '+(takeawayNo(o)||'')
+    : tableLabel(o.table_no);
+  const body=where+'\n'+
+    langPick('还有 '+merged.size+
+        ' 项没打勾：',
+      merged.size+' item(s) not checked yet:')+'\n'+
+    [...merged.entries()].map(([n,q])=>'· '+n+' ×'+q).join('\n')+
+    '\n'+langPick('全部打勾并'+actionZh+'？',
+      'Check all and '+actionEn.toLowerCase()+'?');
+  const ok=await confirmDialog(
+    langPick('全部打勾并'+actionZh,
+      'Check all and '+actionEn),
+    body,
+    langPick('全部打勾并完成',
+      'Check all & complete'),
+    false,true);
+  return ok?snapshot:false;
+}
+/* deploy168: dialog listed a snapshot; if another staff member
+   changed checks while it was open, do not complete a state the
+   user never saw -- refresh and let them tap again. */
+function completeSnapshotStale168(snapshot,o){
+  const now=(o.items||[]).filter(it=>!it.checked_at)
+    .map(it=>String(it.id||it.order_item_id||'')+':'+(Number(it.qty)||0))
+    .sort().join(',');
+  return now!==snapshot;
 }
 function cashPayableHTML158(amount){
   const adj=roundAdj(amount);
@@ -12975,27 +13127,46 @@ function bindAdminTab(){
     try{
       if(action==='pay' && drinkBlockGuard158([o],'收款','Collect payment')) return;
       if(action==='deliver' && drinkBlockGuard158([o],'交付','Deliver')) return;
-      if(action==='ready' && drinkBlockGuard158([o],'完成可取餐','Ready')) return;
+      /* deploy168: Ready auto-checks all after one confirm instead
+         of blocking on unchecked drinks. */
+      let snap168=null;
+      if(action==='ready'){
+        snap168=await confirmComplete168(o,'完成可取餐','Ready');
+        if(snap168===false) return;
+      }
       const labels={confirm:'Confirm order? 确认订单？',pay:'Collect payment? 确认收款？',
         start:'Start cooking? 开始制作？',ready:'Ready for pickup? 完成可取餐？',
         deliver:'Confirm delivered to customer? 确认已交付客户？',
         cancel:isPaid(o)?'Refund and cancel? 退款并取消？':'Cancel order? 取消订单？'};
-      if(!await confirmMerchantAction(o,labels[action]||action,'','Confirm','确认',
+      if(action!=='ready' &&
+         !await confirmMerchantAction(o,labels[action]||action,'','Confirm','确认',
         action==='cancel')) return;
       if(orderActionBusy.has(String(id))) return;
       const cur=findAdminOrder(id);
-      if(!cur || cur.status!==o.status || isPaid(cur)!==isPaid(o)){
+      if(!cur || cur.status!==o.status || isPaid(cur)!==isPaid(o) ||
+         (action==='ready' && completeSnapshotStale168(snap168,cur))){
         toast('Order updated — refreshing 订单已更新，正在刷新');
         refreshAdmin(false); return; }
       orderActionBusy.add(String(id)); locked=true;
       setOrderButtonsDisabled(id,true);
-      await DB.takeawayTransition(id,action);
+      let done168=null;
+      if(action==='ready') done168=await DB.completeOrder168(cur);
+      else await DB.takeawayTransition(id,action);
       /* optimistic local state: repeat click pre-check hits instantly,
          not after next poll */
       if(action==='confirm') o.status='confirmed';
       if(action==='pay'){ o.paid=true; o.paid_method=o.paid_method||'cash'; }
       if(action==='start') o.status='cooking';
-      if(action==='ready') o.status='done';
+      if(action==='ready'){
+        [adminOrders,closingOrders||[]].forEach(list=>{
+          const x=list.find(y=>String(y.id)===String(id)); if(!x) return;
+          x.status='done'; x.done_at=new Date().toISOString();
+          if(!(done168&&done168.already_done))
+            (x.items||[]).forEach(it=>{ if(!it.checked_at){
+              it.checked_at=x.done_at;
+              it.checked_by=staffRole()||'merchant';
+              it.remind_at=null; }}); });
+        o.status='done'; }
       if(action==='deliver'){o.status='delivered';}
       if(action==='cancel'){ o.status='cancelled'; o.paid=false; o.paid_method=''; }
       logOperation('takeaway_transition',{id,action});
@@ -13003,6 +13174,21 @@ function bindAdminTab(){
       refreshAdmin(false,action==='cancel');
     }catch(e){
       const cur=findAdminOrder(id)||o;
+      if(action==='ready' && isNetworkError(e)){
+        queueOffline({kind:'complete168',id,
+          order_type:cur.order_type,paid:isPaid(cur),
+          itemIds:(cur.items||[]).filter(it=>!it.checked_at)
+            .map(it=>it.id||it.order_item_id).filter(Boolean)});
+        [adminOrders,closingOrders||[]].forEach(list=>{
+          const x=list.find(y=>String(y.id)===String(id)); if(!x) return;
+          x.status='done'; x.done_at=new Date().toISOString();
+          (x.items||[]).forEach(it=>{ if(!it.checked_at){
+            it.checked_at=x.done_at;
+            it.checked_by=staffRole()||'merchant';
+            it.remind_at=null; }}); });
+        toast('Offline — queued 离线已排队，恢复网络自动同步');
+        drawAdmin(); return;
+      }
       const why=cur.status==='delivered'
         ? 'Already delivered 已交付，无需重复确认'
         : action==='deliver'&&cur.status!=='done'
@@ -13028,33 +13214,64 @@ function bindAdminTab(){
     const prev=o.status;
     let locked=false;
     try{
-      if(next==='done' && drinkBlockGuard158([o],'完成制作','Complete')) return;
-      if(next==='done' &&
-         !await confirmMerchantAction(o,'Complete?','确认完成制作？','Complete','完成',false)) return;
+      /* deploy168: Complete auto-checks all after one confirm
+         listing unchecked items, instead of blocking. */
+      let snap168=null;
+      if(next==='done'){
+        snap168=await confirmComplete168(o,'完成制作','Complete');
+        if(snap168===false) return;
+      }
       if(next==='cancelled' &&
          !await confirmMerchantAction(o,'Cancel order?','确认取消订单？','Cancel','取消订单',true)) return;
       if(orderActionBusy.has(String(id))) return;
       const cur=findAdminOrder(id);
-      if(!cur || cur.status!==prev){
+      if(!cur || cur.status!==prev ||
+         (next==='done' && completeSnapshotStale168(snap168,cur))){
         toast('Order updated — refreshing 订单已更新，正在刷新');
         refreshAdmin(false); return; }
       orderActionBusy.add(String(id)); locked=true;
       setOrderButtonsDisabled(id,true);
-      await DB.setOrderStatus(id,next);
+      let done168=null;
+      if(next==='done') done168=await DB.completeOrder168(cur);
+      else await DB.setOrderStatus(id,next);
       logOperation('order_status',{id,status:next});
       [adminOrders,closingOrders||[]].forEach(list=>{
         const x=list.find(y=>String(y.id)===String(id));
-        if(x){ x.status=next; if(next==='cooking'&&!x.accepted_at) x.accepted_at=new Date().toISOString(); }
+        if(x){ x.status=next; if(next==='cooking'&&!x.accepted_at) x.accepted_at=new Date().toISOString();
+          if(next==='done') x.done_at=new Date().toISOString();
+          if(next==='done' && !(done168&&done168.already_done))
+            (x.items||[]).forEach(it=>{ if(!it.checked_at){
+            it.checked_at=new Date().toISOString();
+            it.checked_by=staffRole()||'merchant'; it.remind_at=null; }}); }
       });
       drawAdmin();
       const label={cooking:'Accepted 已接单',done:'Done 已完成',
         cancelled:'Cancelled 已取消'}[next]||('已更新：'+STATUS[next]);
       showUndoToast(label+' · '+(isTakeawayOrder(o)?'Takeaway 外带 '+(takeawayNo(o)||''):'Table '+o.table_no+' 号桌'),
-        {kind:'status',id,expectedStatus:next,restoreStatus:prev});
+        {kind:'status',id,expectedStatus:next,restoreStatus:prev,
+         autoCheckedIds168:(next==='done'&&
+             !(done168&&done168.already_done))
+           ? ((done168&&Array.isArray(done168.auto_checked_ids))
+              ? done168.auto_checked_ids.map(String)
+              : (snap168?snap168.split(',').filter(Boolean)
+                  .map(x=>x.split(':')[0]).filter(Boolean):null))
+           : null});
       refreshAdmin(false,next==='cancelled');
     }catch(e){
       if(isNetworkError(e)){
-        queueOffline({kind:'status',id,status:next});
+        if(next==='done') queueOffline({kind:'complete168',id,
+          order_type:o.order_type,paid:isPaid(o),
+          itemIds:(o.items||[]).filter(it=>!it.checked_at)
+            .map(it=>it.id||it.order_item_id).filter(Boolean)});
+        else queueOffline({kind:'status',id,status:next});
+        [adminOrders,closingOrders||[]].forEach(list=>{
+          const x=list.find(y=>String(y.id)===String(id)); if(!x) return;
+          x.status=next;
+          if(next==='done'){ x.done_at=new Date().toISOString();
+            (x.items||[]).forEach(it=>{ if(!it.checked_at){
+              it.checked_at=x.done_at;
+              it.checked_by=staffRole()||'merchant';
+              it.remind_at=null; }}); }});
         o.status=next; drawAdmin();
         toast('Offline — queued 离线已排队，恢复网络自动同步');
       }else toast('操作失败：'+e.message);
