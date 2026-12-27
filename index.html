@@ -1708,6 +1708,7 @@ padding:10px 16px!important;font-size:16px;white-space:nowrap}
 .kds-check-row{display:flex;align-items:center;gap:14px;width:100%;min-height:60px;background:#fff8e6;padding:12px 14px;margin:8px 0;border:2px solid #e3d9c8;border-radius:14px;font-size:21px;font-weight:750;text-align:left;cursor:pointer}
 .kds-check-row .box{flex:0 0 48px;width:48px;height:48px;border:3px solid #8a6a24;border-radius:12px;display:grid;place-items:center;font-size:30px}
 .kds-check-row.checked{background:#e7f4ea;color:#5b6b5f;text-decoration:line-through}
+.kds-check-row.static167{cursor:default;opacity:.75} /* deploy167 pending: not yet accepted */
 .kds-check-row.checked .box{background:#2e6b4f;color:#fff;border-color:#2e6b4f}
 .kds-remind{min-height:48px;padding:8px 14px;border-radius:12px;border:2px solid #b42318;color:#b42318;background:#fff5f3;font-weight:900}
 .cash-payable{display:flex;justify-content:space-between;align-items:center;gap:16px;margin:14px 0;padding:18px;border:3px solid #2e6b4f;border-radius:16px;background:#eef7f0;font-size:30px;font-weight:950;line-height:1.25}
@@ -9047,11 +9048,15 @@ function checkRowHTML157(o,it,kds){
     tops.map(t=>'<br><small>+ '+toppingNameHTML(t)+' × '+
       (t.qty*Math.max(1,Number(it.qty)||1))+'</small>').join('')+
     (it.remark?'<br><small>'+langPick('备注：','Note: ')+remarkHTML(it.remark)+'</small>':'');
-  const btn='<button type="button" class="kds-check-row'+(it.checked_at?' checked':'')+
+  const inner='<span class="box">'+(it.checked_at?'✓':'')+'</span><span>×'+esc(it.qty)+' '+
+    dishNameHTML(it)+detail+'</span>';
+  /* deploy167: pending (not accepted yet) rows are static -- staff
+     accept first (dine-in 接单 / takeaway 确认), then tick. */
+  if(o.status==='pending')
+    return '<div class="kds-check-row static167'+(it.checked_at?' checked':'')+'">'+inner+'</div>';
+  return '<button type="button" class="kds-check-row'+(it.checked_at?' checked':'')+
     '" data-check-item="'+esc(o.id)+'" data-item-id="'+esc(it.id||it.order_item_id||'')+
-    '"><span class="box">'+(it.checked_at?'✓':'')+'</span><span>×'+esc(it.qty)+' '+
-    dishNameHTML(it)+detail+'</span></button>';
-  return btn; /* deploy160: ONE remind button per order (kds actions) */
+    '">'+inner+'</button>'; /* deploy160: ONE remind button per order (kds actions) */
 }
 function checkListHTML157(o,kds){
   const items=sortedBillItems157(o.items||[]);
@@ -9062,9 +9067,12 @@ function checkListHTML157(o,kds){
   return groups.filter(g=>g[1].length).map(g=>
     '<div class="check-section-label">'+g[0]+'</div>'+
     g[1].map(it=>checkRowHTML157(o,it,kds)).join('')).join('')+
-    (done.length?'<details class="kds-done-fold160"><summary>'+
+    (done.length?'<details class="kds-done-fold160"'+
+      (o.status==='done'?' open':'')+'><summary>'+
       langPick('已完成','Done')+' '+done.length+' · '+
-      langPick('点开看','tap to view')+'</summary>'+
+      (o.status==='done'
+        ? langPick('点菜品可撤销打勾','tap an item to uncheck')
+        : langPick('点开看','tap to view'))+'</summary>'+
       done.map(it=>checkRowHTML157(o,it,kds)).join('')+'</details>':'');
 }
 function mergedBillHTML159(o,tw){
@@ -9074,14 +9082,18 @@ function mergedBillHTML159(o,tw){
      bill reads in a stable order). NO progress or drink warning
      bar (hang: too cluttered) -- unticked rows show what is
      missing, drink block pops up on Complete/Pay only.
-     Interactivity matches deploy158 exactly:
-     tickable unless delivered/cancelled, done+paid, or done with
-     everything already ticked; otherwise a static box. */
+     Tickable unless pending/delivered/cancelled. deploy167
+     rollback: a done card with everything ticked stays tickable
+     so staff can tap the mistaken last item again to uncheck it
+     (order returns to cooking); paid alone does not lock this,
+     only delivered/cancelled do. */
   const items=sortedBillItems157(o.items||[]);
   if(!items.length) return '';
-  const canCheck=!['delivered','cancelled'].includes(o.status)
-    && !(o.status==='done'&&isPaid(o))
-    && !(o.status==='done'&&!items.some(it=>!it.checked_at));
+  /* deploy167: pending excluded -- accept first, then tick.
+     confirmed (takeaway, drink tick before Collect), cooking,
+     served and done-unpaid (deploy158 anti-deadlock) stay tickable. */
+  const canCheck=o.status!=='pending'
+    && !['delivered','cancelled'].includes(o.status);
   const qtyHTML=it=>{
     /* deploy161: one clear form -- name ×2, or name ×1 → ×2 when
        modified (old struck through). The row no longer adds its
@@ -9134,11 +9146,12 @@ async function toggleCheckItem157(orderId,itemId){
     refreshAdmin(false,true); return; }
   const it=(o.items||[]).find(x=>String(x.id||x.order_item_id||'')===String(itemId));
   if(!it) return;
-  if(it.checked_at&&o.status==='done'&&isPaid(o)){
-    toast(langPick('已付款已完成，不能取消打勾','Paid and done; cannot uncheck')); return; }
-  if(staffRole()==='kitchen'&&(o.status==='pending'
-     ||(o.order_type==='takeaway'&&!isPaid(o)))){
-    toast(langPick('后厨不能处理待接单或未付款外带','Kitchen cannot handle pending or unpaid takeaway')); return; }
+  if(['delivered','cancelled'].includes(o.status)){
+    toast(langPick('订单已结束，不能改打勾','Order closed; cannot change checks')); return; }
+  if(o.status==='pending'){
+    toast(langPick('接单后才能打勾','Accept the order before checking items')); return; }
+  if(staffRole()==='kitchen'&&o.order_type==='takeaway'&&!isPaid(o)){
+    toast(langPick('后厨不能处理未付款外带','Kitchen cannot handle unpaid takeaway')); return; }
   const prev={checked_at:it.checked_at||null,checked_by:it.checked_by||null,
     remind_at:it.remind_at||null,status:o.status,done_at:o.done_at||null};
   const next=!it.checked_at;
@@ -9146,7 +9159,9 @@ async function toggleCheckItem157(orderId,itemId){
   it.checked_by=next?(staffRole()||'merchant'):null;
   if(next) it.remind_at=null;
   if(next&&(o.items||[]).length&&(o.items||[]).every(x=>x.checked_at)
-     &&['cooking','served'].includes(o.status)){ o.status='done'; o.done_at=it.checked_at; }
+     &&(['cooking','served'].includes(o.status)
+       ||(o.status==='confirmed'&&isTakeawayOrder(o)&&isPaid(o)))){
+    o.status='done'; o.done_at=it.checked_at; }
   if(!next&&o.status==='done'){ o.status='cooking'; o.done_at=null; }
   drawAdmin();
   try{
@@ -9158,7 +9173,9 @@ async function toggleCheckItem157(orderId,itemId){
     Object.assign(it,{checked_at:prev.checked_at,checked_by:prev.checked_by,
       remind_at:prev.remind_at});
     o.status=prev.status; o.done_at=prev.done_at; drawAdmin();
-    toast(langPick('打勾未同步，已恢复','Check not synced; reverted'));
+    toast(/ORDER_PENDING/.test(String(e&&e.message||e))
+      ? langPick('接单后才能打勾','Accept the order before checking items')
+      : langPick('打勾未同步，已恢复','Check not synced; reverted'));
   }
 }
 function bindCheckItems157(){
@@ -10793,6 +10810,7 @@ function kdsTimerClass(ms){ return ms>=10*60000?'late':(ms>=5*60000?'warn':''); 
 function kdsCardHTML(o){
   const cooking=o.status==='cooking'||o.status==='served';
   const awaiting=isTakeawayOrder(o)&&o.status==='confirmed'&&isPaid(o);
+  const justDone=o.status==='done'; /* deploy167 rollback window */
   const ms=kdsElapsedMs(o);
   return '<article class="kds-card '+(cooking?'cooking':'pending')+
     (o._isAddOn?' add-on':'')+(o._flash?' flash':'')+
@@ -10806,7 +10824,8 @@ function kdsCardHTML(o){
         '<small>#'+esc(shortOrderNo(o))+'</small>')+
     '</div>' +
     '<div class="kds-meta"><span class="kds-status">'+
-      (awaiting?langPick('已付款待制作','Paid · awaiting kitchen'):cooking?langPick('制作中','Cooking'):langPick('堂食待接单','Dine-in pending'))+'</span>' +
+      (justDone?langPick('已完成 · 可撤销打勾','Done · tap item to uncheck')
+        :awaiting?langPick('已付款待制作','Paid · awaiting kitchen'):cooking?langPick('制作中','Cooking'):langPick('堂食待接单','Dine-in pending'))+'</span>' +
     (o._roundNo>1?'<br><span class="kds-addon-badge">'+langPick('加菜第'+o._roundNo+'轮','Add-on Round '+o._roundNo)+'</span>'
       :'<br><span class="kds-addon-badge">'+langPick('第一轮','Round 1')+'</span>') +
     '<div class="kds-timer '+kdsTimerClass(ms)+'" data-kds-timer="'+esc(o.created_at)+'">'+
@@ -10817,7 +10836,9 @@ function kdsCardHTML(o){
     '<div class="kds-items">' + checkListHTML157(o,true) + '</div>' +
 
     '<div class="kds-actions no-print">' +
-      (isTakeawayOrder(o)
+      (justDone
+        ? '<button class="kds-main" disabled>'+langPick('已完成','Done')+'</button>'
+        : isTakeawayOrder(o)
         ? (awaiting
           ? '<button class="kds-main" data-tw-action="start" data-id="'+esc(o.id)+'">'+langPick('开始制作','Start')+'</button>'
           : '<button class="kds-main" data-tw-action="ready" data-id="'+esc(o.id)+'">'+langPick('完成可取餐','Ready')+'</button>')
@@ -10834,7 +10855,17 @@ function adminKitchenHTML(){
   annotateTableSessions(adminOrders);
   const active=dedupeOrders(adminOrders).filter(isKitchenOrder)
     .sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
-  const kdsUnitsHTML=active.map(kdsCardHTML).join('');
+  /* deploy167 rollback: keep just-done orders on the KDS for
+     15 minutes so a mistaken last tick can be tapped again to
+     uncheck (status returns to cooking). Not part of the queue
+     counts/badge (isKitchenOrder unchanged); merchant card can
+     roll back any done order until delivered/cancelled. */
+  const recentDone=dedupeOrders(adminOrders).filter(o=>{
+    if(o.status!=='done'||!o.done_at) return false;
+    const age=Date.now()-parseDbTime(o.done_at).getTime();
+    return age>=-60000&&age<=15*60000;
+  }).sort((a,b)=>parseDbTime(b.done_at)-parseDbTime(a.done_at));
+  const kdsUnitsHTML=active.concat(recentDone).map(kdsCardHTML).join('');
   /* deploy121: three distinct stages, no duplicate "To cook".
      Pending 待接单 = dine-in not accepted yet; To cook 待制作 =
      paid takeaway awaiting kitchen; Cooking 制作中 = on the stove.
@@ -10864,7 +10895,7 @@ function adminKitchenHTML(){
       '<button class="kds-tool" id="kds-fullscreen">'+langPick('全屏','Fullscreen')+'</button>' +
     '</div></div>' +
     (kitchenMode?'<p class="kds-note" style="color:var(--mut);font-size:12.5px;margin:0 0 10px">Kitchen mode stays on this tab until Exit with Admin PIN or the tab is closed — the Merchant link in this tab will still show this screen. 后厨模式留在本标签页，管理员密码退出或关标签页才解除；同标签打开商家链接仍是后厨屏。</p>':'') +
-    (active.length
+    ((active.length||recentDone.length)
       ? '<div class="kds-grid">'+kdsUnitsHTML+'</div>'
       : '<div class="kds-empty"><b>'+langPick('全部出餐','All clear')+'</b>'+langPick('暂无后厨订单','No kitchen orders')+'<br>'+langPick('新订单到会响铃并闪烁','New orders ring and flash')+'</div>') +
     '</section>';
