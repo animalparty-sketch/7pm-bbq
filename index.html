@@ -7655,7 +7655,7 @@ function printOrderReceipt(o){ return printReceipts([o],'both'); }
    Same code since deploy156; not a 157-165 change.
    Kitchen tickets stay: pending/cooking 打印小票 (both),
    KDS print (merchant), new-order auto-print (setting). */
-function previewBill173(html,printFn){
+function previewBill173(html,printFn){ return new Promise(resolve174=>{
   const mask=document.createElement('div'); mask.className='confirm-mask';
   mask.innerHTML='<div class="confirm-box" style="max-height:90vh;overflow:auto"><h3>'+
     langPick('账单预览（客户联）','Bill preview (customer copy)')+'</h3>'+
@@ -7663,14 +7663,13 @@ function previewBill173(html,printFn){
     '<div class="confirm-actions"><button type="button" class="confirm-back" id="bill-prev-back">'+
     langPick('返回','Back')+'</button><button type="button" class="confirm-go" id="bill-prev-print">'+
     langPick('确认打印','Print')+'</button></div></div>';
-  let entry=null; let esc173=null; const done=()=>{ document.removeEventListener('keydown',esc173); if(entry)entry.close(); else mask.remove(); };
-  entry=openModal(mask,{priority:3}); if(!entry) return;
-  esc173=e=>{ if(e.key==='Escape') done(); }; document.addEventListener('keydown',esc173);
-  mask.querySelector('#bill-prev-back').onclick=done;
-  mask.querySelector('#bill-prev-print').onclick=()=>{ done();
-    if(printFn && !printFn()) toast('打印被浏览器拦截，请再点一次'); };
-  mask.addEventListener('click',e=>{ if(e.target===mask) done(); });
-}
+  let entry=null; let esc173=null; let settled174=false; const done=v=>{ if(settled174)return; settled174=true; document.removeEventListener('keydown',esc173); if(entry)entry.close(); else mask.remove(); resolve174(!!v); };
+  entry=openModal(mask,{priority:3}); if(!entry){ resolve174(false); return; }
+  esc173=e=>{ if(e.key==='Escape') done(false); }; document.addEventListener('keydown',esc173);
+  mask.querySelector('#bill-prev-back').onclick=()=>done(false);
+  mask.querySelector('#bill-prev-print').onclick=()=>{ let ok174=false; try{ ok174=printFn?printFn():false; }catch(e){ toast('打印失败：'+(e&&e.message||e)); return; } if(!ok174){ toast('打印被浏览器拦截，请再点一次'); return; } done(true); };
+  mask.addEventListener('click',e=>{ if(e.target===mask) done(false); });
+}); }
 function printCustomerBill166(o){ return printReceipts([o],'customer'); }
 /* deploy155: manual orders printed unconditionally since
    deploy106/107 (before deploy109 opening), ignoring the
@@ -8524,7 +8523,7 @@ function confirmMerchantAction(o,titleEn,titleZh,goEn,goZh,danger,backEn,backZh)
     mask.querySelector('#confirm-back').focus();
   });
 }
-function confirmPrintedBill(o,orders,printFn){
+function confirmPrintedBill(o,orders,printFn,previewHTML174){
   const list=orders||[o];
   if(list.every(x=>printedBillIds.has(String(x.id))))
     return confirmMerchantAction(o,'Confirm payment received?','确认已收款？','Paid','已付款',false,'Cancel','取消');
@@ -8553,7 +8552,8 @@ function confirmPrintedBill(o,orders,printFn){
     mask.querySelector('#confirm-print-first').onclick=async()=>{
       try{
         if(entry) entry.detach();
-        if(printFn && !printFn()) toast('打印被浏览器拦截，请再点一次');
+        if(previewHTML174){ if(!await previewBill173(previewHTML174,printFn)){ resolve(false); return; } }
+        else if(printFn && !printFn()) toast('打印被浏览器拦截，请再点一次');
         resolve(await confirmMerchantAction(o,'Confirm payment received?','确认已收款？','Paid','已付款',false,'Cancel','取消'));
       }catch(e){ toast('Print failed 打印失败：'+(e&&e.message||e));
         resolve(false);
@@ -12780,7 +12780,7 @@ function bindAdminTab(){
     const paidIds=[];
     let locked=false, freshIds=[];
     try{
-      if(!await confirmPrintedBill({table_no:rounds[0].table_no,total},unpaid,()=>printTableBill(rounds,'customer'))) return;
+      if(!await confirmPrintedBill({table_no:rounds[0].table_no,total},unpaid,()=>printTableBill(rounds,'customer'),tableBillReceiptHTML(rounds,'customer'))) return;
       if(ids.some(id=>orderActionBusy.has(id))){ toast('处理中，请稍等 Processing…'); return; }
       const freshRounds=unitRounds(b.dataset.tablePaid);
       /* Another device may have paid some rounds while the confirm
@@ -12874,9 +12874,9 @@ function bindAdminTab(){
         const gTotal=gUnpaid.reduce((sum,x)=>sum+Number(x.total||0),0);
         if(!await confirmPrintedBill(
           {table_no:[...new Set(group.map(x=>x.table_no))].join('+'),total:gTotal},
-          gUnpaid,()=>printTableBill(group,'customer'))) return;
+          gUnpaid,()=>printTableBill(group,'customer'),tableBillReceiptHTML(group,'customer'))) return;
       }else if(paid){
-        if(!await confirmPrintedBill(o,[o],()=>printCustomerBill166(o))) return;
+        if(!await confirmPrintedBill(o,[o],()=>printCustomerBill166(o),customerReceiptHTML(o))) return;
       }
       if(orderActionBusy.has(String(id))){ toast('处理中，请稍等 Processing…'); return; }
       const cur=findAdminOrder(id);
