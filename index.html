@@ -6168,6 +6168,35 @@ function drawDrawer(){
     orderingMode==='takeaway' ? twSubmit : submitOrder;
   saveCart();
 }
+/* deploy164: order cooldown (default 30s per device, server
+   RATE_LIMIT_TOO_FAST) looked like "add-on order broken": guest
+   ordered drinks, added food seconds later, tap did nothing
+   visible. Track last successful submit on this device and
+   count down on the button instead of firing a doomed RPC. */
+function orderCooldownLeft164(){
+  const cool=orderCooldownSeconds(); if(cool<=0) return 0;
+  const last=Number(LS.get('qr_last_submit164_at',0))||0;
+  if(!last) return 0;
+  return Math.max(0,Math.ceil(cool-(Date.now()-last)/1000));
+}
+let cooldownTimer164=null;
+function showCooldown164(){
+  const left=orderCooldownLeft164(); if(left<=0) return false;
+  toast(langPick('刚下过单，请等 '+left+' 秒再加菜，购物车不会丢',
+                 'Just ordered — wait '+left+'s to add more, your cart is kept'),true);
+  clearInterval(cooldownTimer164);
+  const tick=()=>{
+    const btn=document.getElementById('submit-order');
+    const l=orderCooldownLeft164();
+    if(!btn||!cartCount()){ clearInterval(cooldownTimer164); return; }
+    if(l>0){ btn.disabled=true;
+      btn.textContent=langPick('请等 '+l+' 秒再下单','Wait '+l+'s to order'); }
+    else{ clearInterval(cooldownTimer164); btn.disabled=false;
+      btn.textContent=langPick('下单','Order')+' · '+money(cartTotal()); }
+  };
+  tick(); cooldownTimer164=setInterval(tick,500);
+  return true;
+}
 async function submitOrder(){
   if(submittingOrder) return;
   submittingOrder=true;
@@ -6199,6 +6228,7 @@ async function submitOrderOnce(){
       says scan primary QR, not generic table-in-use */
     return;
   }
+  if(showCooldown164()) return;
   LS.set('qr_table',table);
   tableNo = table;
   const btn = document.getElementById('submit-order');
@@ -6217,6 +6247,7 @@ async function submitOrderOnce(){
     created_at:new Date().toISOString(),items};
   try{
     const saved = await DB.createOrder(order);
+    LS.set('qr_last_submit164_at',Date.now());
     try{ localStorage.removeItem(pendingKey); }catch(e){}
     await refreshTableSessionStatus(false);
     cart = {}; cartRemarkChips=[]; cartRemarkText=''; cartOwnerTable=String(tableNo||''); saveCart(); closeDrawer(); drawMenu(); drawCartBar();
@@ -6269,6 +6300,11 @@ async function submitOrderOnce(){
       cart={}; cartRemarkChips=[]; cartRemarkText=''; cartOwnerTable=String(tableNo||''); saveCart();
       closeDrawer(); drawMenu(); drawCartBar();
       toast('Offline — order queued, will send when back online 离线已排队，恢复网络自动发送');
+    }else if(msg.includes('RATE_LIMIT_TOO_FAST')){
+      if(orderCooldownLeft164()<=0)
+        LS.set('qr_last_submit164_at',
+               Date.now()-(orderCooldownSeconds()-5)*1000);
+      showCooldown164();
     }else toast(customerErrorText(e));
   }
 }
