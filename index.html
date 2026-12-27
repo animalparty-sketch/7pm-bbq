@@ -8552,8 +8552,7 @@ function confirmPrintedBill(o,orders,printFn,previewHTML174){
     mask.querySelector('#confirm-print-first').onclick=async()=>{
       try{
         if(entry) entry.detach();
-        if(previewHTML174){ if(!await previewBill173(previewHTML174,printFn)){ resolve(false); return; } }
-        else if(printFn && !printFn()) toast('打印被浏览器拦截，请再点一次');
+        if(printFn && !printFn()) toast('打印被浏览器拦截，请再点一次');
         resolve(await confirmMerchantAction(o,'Confirm payment received?','确认已收款？','Paid','已付款',false,'Cancel','取消'));
       }catch(e){ toast('Print failed 打印失败：'+(e&&e.message||e));
         resolve(false);
@@ -12639,7 +12638,7 @@ function bindAdminTab(){
   main.querySelectorAll('[data-print-bill]').forEach(b=>b.onclick=()=>{
     const o=adminOrders.find(x=>String(x.id)===String(b.dataset.printBill))
       || (closingOrders||[]).find(x=>String(x.id)===String(b.dataset.printBill));
-    if(o) previewBill173(customerReceiptHTML(o),()=>printCustomerBill166(o));
+    if(o && !printCustomerBill166(o)) toast('打印被浏览器拦截，请再点一次');
   });
   main.querySelectorAll('[data-unmerge-table]').forEach(b=>b.onclick=async()=>{
     const sec=b.dataset.unmergeTable, gid=b.dataset.unmergeGroup||null;
@@ -12758,8 +12757,8 @@ function bindAdminTab(){
   main.querySelectorAll('[data-table-bill]').forEach(b=>b.onclick=()=>{
     annotateTableSessions(adminOrders);
     const rounds=unitRounds(b.dataset.tableBill);
-    if(rounds.length) previewBill173(tableBillReceiptHTML(rounds,'customer'),
-      ()=>printTableBill(rounds,'customer'));
+    if(rounds.length && !printTableBill(rounds,'customer'))
+      toast('打印被浏览器拦截，请再点一次');
   });
   main.querySelectorAll('[data-table-paid]').forEach(b=>b.onclick=async()=>{
     annotateTableSessions(adminOrders);
