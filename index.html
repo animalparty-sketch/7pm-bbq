@@ -1710,13 +1710,11 @@ padding:10px 16px!important;font-size:16px;white-space:nowrap}
 .kds-check-row.checked{background:#e7f4ea;color:#5b6b5f;text-decoration:line-through}
 .kds-check-row.checked .box{background:#2e6b4f;color:#fff;border-color:#2e6b4f}
 .kds-remind{min-height:48px;padding:8px 14px;border-radius:12px;border:2px solid #b42318;color:#b42318;background:#fff5f3;font-weight:900}
-.stage-times{display:flex;flex-wrap:wrap;gap:8px 16px;margin:10px 0;padding:10px 12px;background:#faf6ee;border-radius:12px;font-size:14px;line-height:1.6}
 .cash-payable{display:flex;justify-content:space-between;align-items:center;gap:16px;margin:14px 0;padding:18px;border:3px solid #2e6b4f;border-radius:16px;background:#eef7f0;font-size:30px;font-weight:950;line-height:1.25}
 .check-section-label{display:flex;align-items:center;gap:12px;margin:16px 0 6px;font-size:17px;font-weight:950;letter-spacing:1px;color:#7a5a12}
 .check-section-label:after{content:'';flex:1;border-top:2px solid #e3d9c8}
 .kds-table-big{font-size:44px!important;font-weight:950!important;line-height:1.05}
 .stage-current{font-size:22px;font-weight:950;line-height:1.4}
-.stage-times details{width:100%}.stage-times summary{cursor:pointer;font-weight:850;min-height:36px}
 .closing-main-num{font-size:36px!important;font-weight:950}
 .btn-deliver157{min-width:min(100%,280px)}
 .btn-deliver157{background:#178a52!important;color:#fff!important;font-size:22px!important;font-weight:950!important;min-height:64px!important;padding:16px 22px!important;border-radius:16px!important;box-shadow:0 4px 14px rgba(23,138,82,.35)}
@@ -1725,7 +1723,6 @@ padding:10px 16px!important;font-size:16px;white-space:nowrap}
 .closing157-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:18px}
 .finished-head{padding:16px!important;gap:14px!important}.fh-times{display:flex;flex-direction:column;gap:4px;line-height:1.45}
 .modify-history{margin:12px 0;padding:12px 14px;background:#fff8e6;border-radius:12px;line-height:1.65}
-.check-progress{margin:12px 0;padding:12px 14px;background:#fff8e6;border-radius:12px;font-weight:850;line-height:1.6}
 
 /* deploy158 compact merchant card: 20 items one screen, big only
    table no / cash payable / main buttons; kitchen rows stay big */
@@ -1743,17 +1740,40 @@ padding:10px 16px!important;font-size:16px;white-space:nowrap}
 .order-flow:before{top:9px!important}
 .flow-step i{width:19px!important;height:19px!important;margin-bottom:2px!important;font-size:10.5px!important}
 .flow-step b{font-size:11px!important}
-.stage-times{display:block;margin:4px 0;padding:5px 9px;background:#faf6ee;border-radius:8px;font-size:12.5px;line-height:1.45;color:#5b5344}
-.stage-times .stage-current{font-size:12.5px;font-weight:800}
-.check-progress{margin:6px 0;padding:7px 10px;font-size:13.5px;line-height:1.45}
 .order-card .kds-check-row{min-height:36px;padding:5px 9px;margin:4px 0;border-width:1px;border-radius:9px;font-size:14.5px;font-weight:700;gap:9px}
 .order-card .kds-check-row .box{flex:0 0 26px;width:26px;height:26px;border-width:2px;border-radius:7px;font-size:16px}
 .order-card .check-section-label{margin:8px 0 3px;font-size:13px}
 .modify-history{margin:6px 0;padding:7px 10px;font-size:13.5px;line-height:1.55}
-.table-status-bar{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin:8px 0;padding:8px 12px;background:#173d2c;color:#fff;border-radius:10px;font-size:14px;font-weight:800;line-height:1.45}
-.table-status-bar .tsb-remain{color:#ffd9d4}
-.table-status-bar .tsb-cash{margin-left:auto;font-size:17px;white-space:nowrap}
-.drink-block-warn{margin:6px 0;padding:7px 10px;background:#fdecea;border:1px solid #e5a49e;border-radius:9px;color:#9c2b1e;font-weight:850;font-size:13.5px;line-height:1.45}
+
+/* deploy159 (hang): merchant checklist + bill merged into ONE row
+   per item -- checkbox left, name/qty middle, amount right,
+   drinks first then food; total + cash payable directly below.
+   Kitchen KDS rows (.kds-check-row, 60px) are NOT touched. */
+.merged-bill159{margin-top:6px}
+.mb-row159{display:flex;align-items:center;gap:9px;width:100%;min-height:40px;padding:6px 9px;margin:4px 0;border:1px solid #e3d9c8;border-radius:9px;background:#fff8e6;font-family:inherit;font-size:14.5px;font-weight:700;line-height:1.35;text-align:left;color:inherit}
+button.mb-row159{cursor:pointer}
+.mb-row159 .box{flex:0 0 26px;width:26px;height:26px;border:2px solid #8a6a24;border-radius:7px;display:grid;place-items:center;font-size:16px;background:#fff}
+.mb-row159.static159{background:#fffdf7}
+.mb-row159.checked{background:#e7f4ea}
+.mb-row159.checked .box{background:#2e6b4f;color:#fff;border-color:#2e6b4f}
+.mb-row159.checked .mb-name159{color:#5b6b5f;text-decoration:line-through}
+.mb-row159.checked .mb-amt159{color:#5b6b5f}
+.mb-row159.addon159{background:#fff3d6;border:2px solid #f0a51c}
+.mb-main159{flex:1;min-width:0;overflow-wrap:anywhere}
+.mb-main159 small{display:block;font-size:12.5px;font-weight:650;color:var(--mut);line-height:1.4}
+.mb-amt159{flex:none;white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
+.mb-amt159 .amt-split{font-size:12px}
+.mb-amt159 .amt-split b{font-size:14px}
+/* deploy159 simplify (hang): NO reminder/warning bars, NO stacked
+   flow+timer+clock+stage lines on the merchant card. One small
+   progress+time line under the head; status itself is the head
+   badge, missing items are the unticked rows, and the drink
+   block still pops up on Complete/Pay (drinkBlockGuard158). */
+.progress-time159{margin:4px 0 2px;font-size:12.5px;line-height:1.45;color:#5b5344;font-variant-numeric:tabular-nums}
+.progress-time159 b{color:#2e6b4f}
+.progress-time159.warn b{color:#8a6a24}
+.progress-time159.late b{color:#9c2b1e}
+.progress-time159 .overdue-badge{padding:1px 7px;font-size:11px}
 </style>
 </head>
 <body>
@@ -8687,44 +8707,38 @@ function cashPayableHTML158(amount){
     (adj!==0?'<small>'+langPick('凑整','rounding')+' '+(adj>0?'+':'')+money(adj)+'</small>':'')+
     '</span><span class="cp-amt">'+money(cashRound(amount))+'</span></div>';
 }
-function tableStatusBar158(rounds,unpaid){
-  const items=rounds.flatMap(o=>o.items||[]);
-  const checked=items.filter(it=>it.checked_at).length;
-  const remain=items.filter(it=>!it.checked_at);
-  const doneRounds=rounds.filter(o=>o.status==='done').length;
-  return '<div class="table-status-bar"><span>'+langPick('整桌进度','Table progress')+' '+
-    doneRounds+'/'+rounds.length+' '+langPick('轮完成','rounds done')+
-    (items.length?' · '+langPick('备餐','Prep')+' '+checked+'/'+items.length:'')+'</span>'+
-    (remain.length?'<span class="tsb-remain">'+langPick('还差','Remaining')+' '+
-      remain.slice(0,6).map(it=>esc(it.name||it.name_en||'')+' ×'+it.qty).join('、')+
-      (remain.length>6?' …+'+(remain.length-6):'')+'</span>'
-      :'<span>'+langPick('全部备完','All ready')+'</span>')+
-    '<span class="tsb-cash">'+(unpaid>0
-      ?langPick('现金应收','Cash due')+' '+money(cashRound(unpaid))
-      :langPick('已付清','Paid in full'))+'</span></div>';
-}
-function stageTimesHTML157(o){
-  /* deploy158: ONE small line, no big block, no duplicate */
-  const t=v=>v?esc(fmtDateTime(v).slice(11,16)):'—';
-  const doneAt=(o.status==='done'||o.status==='delivered')?o.done_at:null;
-  const cur=o.status==='delivered'?langPick('已交付','Delivered')
-    :o.status==='done'?langPick('已完成','Done')
-    :o.status==='cancelled'?langPick('已取消','Cancelled')
-    :o.status==='cooking'||o.status==='served'?langPick('制作中','Cooking')
-    :o.status==='confirmed'?langPick('已确认','Confirmed')
-    :langPick('待接单','Pending');
-  const end=o.delivered_at||doneAt||o.paid_at;
-  const totalMin=(end&&o.created_at)
-    ?Math.max(0,Math.round((parseDbTime(end)-parseDbTime(o.created_at))/60000)):null;
-  const parts=[langPick('下单','Ordered')+' '+t(o.created_at),
-    langPick('接单','Accepted')+' '+t(o.accepted_at)];
-  if(doneAt) parts.push(langPick('完成','Done')+' '+t(doneAt));
+function progressTimeLine159(o){
+  /* deploy159: the merchant card's ONLY progress/time line --
+     elapsed (ticking while active) + stage clock times. Replaces
+     the flow stepper, timer pill, clock line and stage-times
+     block, which all repeated the head badge. */
+  const t=v=>v?esc(fmtDateTime(v).slice(11,16)):'';
+  const parts=[];
+  if(o.created_at) parts.push(langPick('下单','Ordered')+' '+t(o.created_at));
+  if(o.accepted_at) parts.push(langPick('接单','Accepted')+' '+t(o.accepted_at));
+  if(o.done_at&&['done','delivered'].includes(o.status))
+    parts.push(langPick('完成','Done')+' '+t(o.done_at));
   if(o.delivered_at) parts.push(langPick('交付','Delivered')+' '+t(o.delivered_at));
   if(o.paid_at) parts.push(langPick('付款','Paid')+' '+t(o.paid_at));
-  return '<div class="stage-times"><span class="stage-current">'+cur+
-    (totalMin!=null&&['done','delivered'].includes(o.status)
-      ?' · '+langPick('总用时','Total')+' '+totalMin+' '+langPick('分钟','min'):'')+
-    (isPaid(o)?' · '+langPick('已付款','Paid'):'')+'</span> · '+parts.join(' · ')+'</div>';
+  if(o.modified_at) parts.push(langPick('已修改','Modified')+' '+
+    esc(fmtDateTime(o.modified_at).slice(5,16)));
+  const active=['pending','confirmed','cooking','served'].includes(o.status);
+  const created=o.created_at?parseDbTime(o.created_at).getTime():NaN;
+  if(active&&!isNaN(created)){
+    const ms=Math.max(0,Date.now()-created);
+    return '<div class="progress-time159 '+timerClass(ms)+'" data-order-timer '+
+      'data-created="'+esc(o.created_at)+'" data-stage-start="'+created+'">'+
+      langPick('已等','Elapsed')+' <b data-elapsed>'+elapsedText(ms)+'</b>'+
+      (parts.length?' · '+parts.join(' · '):'')+
+      (ms>=10*60000?' <span class="overdue-badge" data-overdue>'+
+        langPick('超时','Overdue')+'</span>':'')+'</div>';
+  }
+  const end=o.delivered_at||o.done_at||o.paid_at;
+  const totalMin=(end&&o.created_at&&['done','delivered'].includes(o.status))
+    ?Math.max(0,Math.round((parseDbTime(end)-parseDbTime(o.created_at))/60000)):null;
+  if(totalMin!=null) parts.push(langPick('总用时','Total')+' '+totalMin+' '+
+    langPick('分钟','min'));
+  return parts.length?'<div class="progress-time159">'+parts.join(' · ')+'</div>':'';
 }
 function orderEndTime157(o){
   return o.delivered_at||o.paid_at||o.done_at||o.updated_at||o.created_at;
@@ -8794,9 +8808,7 @@ function checkRowHTML157(o,it,kds){
       ?'<br><small>'+langPick('原味','Plain')+'</small>':'')+
     tops.map(t=>'<br><small>+ '+toppingNameHTML(t)+' × '+
       (t.qty*Math.max(1,Number(it.qty)||1))+'</small>').join('')+
-    (it.remark?'<br><small>'+langPick('备注：','Note: ')+remarkHTML(it.remark)+'</small>':'')+
-    (it.remind_at&&!it.checked_at
-      ?'<br><small style="color:#b42318">🔔 '+langPick('后厨提醒','Kitchen remind')+'</small>':'');
+    (it.remark?'<br><small>'+langPick('备注：','Note: ')+remarkHTML(it.remark)+'</small>':'');
   const btn='<button type="button" class="kds-check-row'+(it.checked_at?' checked':'')+
     '" data-check-item="'+esc(o.id)+'" data-item-id="'+esc(it.id||it.order_item_id||'')+
     '"><span class="box">'+(it.checked_at?'✓':'')+'</span><span>×'+esc(it.qty)+' '+
@@ -8818,24 +8830,58 @@ function checkListHTML157(o,kds){
     '<div class="check-section-label">'+g[0]+'</div>'+
     g[1].map(it=>checkRowHTML157(o,it,kds)).join('')).join('');
 }
-function checkProgressHTML157(o){
-  /* deploy158: done-unpaid still shows tick list so an unchecked
-     drink can be ticked to unblock Pay (needs deploy158.sql) */
-  if(['delivered','cancelled'].includes(o.status)) return '';
-  if(o.status==='done' && isPaid(o)) return '';
-  if(o.status==='done' && !(o.items||[]).some(it=>!it.checked_at)) return '';
-  const items=o.items||[]; if(!items.length) return '';
-  const done=items.filter(it=>it.checked_at).length;
-  const remain=items.filter(it=>!it.checked_at);
-  return '<div class="check-progress">'+langPick('备餐进度','Prep progress')+' '+done+'/'+items.length+
-    (remain.length?' · <span style="color:#b42318">'+langPick('还差','Remaining')+' '+
-      remain.map(it=>esc(it.name||'')+' ×'+it.qty+(it.remind_at?' 🔔':'')).join('、')+'</span>'
-      :' · '+langPick('全部备完','All ready'))+'</div>'+
-    (uncheckedDrinks158(o).length?'<div class="drink-block-warn">⚠ '+
-      langPick('饮料还没上：','Drinks not served: ')+
-      uncheckedDrinks158(o).map(it=>esc(it.name||it.name_en||'')+' ×'+it.qty).join('、')+
-      ' · '+langPick('打勾后才能完成和付款','Tick them before Complete / Pay')+'</div>':'')+
-    checkListHTML157(o,false);
+function mergedBillHTML159(o,tw){
+  /* deploy159: ONE list for merchant -- tick + bill in the same
+     row (checkbox | name x qty | amount), drinks first, food
+     after, checked rows stay in their group (no sinking, so the
+     bill reads in a stable order). NO progress or drink warning
+     bar (hang: too cluttered) -- unticked rows show what is
+     missing, drink block pops up on Complete/Pay only.
+     Interactivity matches deploy158 exactly:
+     tickable unless delivered/cancelled, done+paid, or done with
+     everything already ticked; otherwise a static box. */
+  const items=sortedBillItems157(o.items||[]);
+  if(!items.length) return '';
+  const canCheck=!['delivered','cancelled'].includes(o.status)
+    && !(o.status==='done'&&isPaid(o))
+    && !(o.status==='done'&&!items.some(it=>!it.checked_at));
+  const qtyHTML=it=>{
+    const prevQty=(o.prev_items||[])
+      .filter(p=>String(p.menu_item_id)===String(it.menu_item_id))
+      .reduce((a,p)=>a+(Number(p.qty)||0),0);
+    const curQty=(o.items||[])
+      .filter(x=>String(x.menu_item_id)===String(it.menu_item_id))
+      .reduce((a,x)=>a+(Number(x.qty)||0),0);
+    if(!prevQty) return (o.prev_items&&o.prev_items.length?langPick('新增','New')+' × ':'')+it.qty;
+    return prevQty!==curQty
+      ? '<s style="color:#c0392b">x'+prevQty+'</s>→x'+it.qty : it.qty;
+  };
+  const row=it=>{
+    const tops=normalizeToppings(it.toppings).filter(t=>t.qty>0);
+    const detail=(isPlainSplitLine(it,o.items)
+        ?'<small>'+langPick('原味','Plain')+'</small>':'')+
+      tops.map(t=>'<small>+ '+toppingNameHTML(t)+' × '+
+        (t.qty*Math.max(1,Number(it.qty)||1))+'</small>').join('')+
+      (it.remark?'<small>'+langPick('备注：','Note: ')+remarkHTML(it.remark)+'</small>':'');
+    const addon=tw&&String(it.remark||'').includes('加餐');
+    const inner='<span class="box">'+(it.checked_at?'✓':'')+'</span>'+
+      '<span class="mb-main159"><span class="mb-name159">'+
+      (addon?'➕ <b>'+langPick('加餐','Add-on')+'</b> ':'')+
+      '<b>'+dishNameHTML(it)+'</b> × '+qtyHTML(it)+'</span>'+detail+'</span>'+
+      '<span class="mb-amt159">'+itemAmountHTML(it)+'</span>';
+    const cls='mb-row159'+(it.checked_at?' checked':'')+(addon?' addon159':'');
+    return canCheck
+      ? '<button type="button" class="'+cls+'" data-check-item="'+esc(o.id)+
+        '" data-item-id="'+esc(it.id||it.order_item_id||'')+
+        '" aria-pressed="'+!!it.checked_at+'">'+inner+'</button>'
+      : '<div class="'+cls+' static159">'+inner+'</div>';
+  };
+  const groups=[
+    [langPick('饮料','Drinks'),items.filter(it=>isDrinkItem157(it))],
+    [langPick('食物','Food'),items.filter(it=>!isDrinkItem157(it))]];
+  return '<div class="merged-bill159">'+groups.filter(g=>g[1].length).map(g=>
+    '<div class="check-section-label">'+g[0]+'</div>'+g[1].map(row).join('')
+  ).join('')+'</div>';
 }
 async function toggleCheckItem157(orderId,itemId){
   const o=(adminOrders||[]).find(x=>String(x.id)===String(orderId)); if(!o) return;
@@ -8980,25 +9026,6 @@ function closing157HTML(orders,refOrders){
     '</section></div>';
 }
 
-function orderTimerHTML(o){
-  if(o.status==='done'||o.status==='delivered'||isPaid(o)) return ''; /* deploy158: card adds stage line once */
-  if(!['pending','confirmed','cooking','served'].includes(o.status)) return '';
-  const created=new Date(o.created_at).getTime();
-  if(isNaN(created)) return '';
-  const ms=Math.max(0,Date.now()-created);
-  const stageStart=(o.status==='pending') ? created :
-    (o.accepted_at ? new Date(o.accepted_at).getTime() :
-     (o.updated_at ? new Date(o.updated_at).getTime() : created));
-  const stageLabel=o.status==='pending'?langPick('等待接单','Waiting'):o.status==='confirmed'?(isPaid(o)?langPick('已付款待制作','Paid · awaiting kitchen'):langPick('待付款','Awaiting payment')):o.status==='done'?langPick('可取餐','Ready'):langPick('制作中','Cooking');
-  return '<div><span class="order-timer '+timerClass(ms)+'" data-order-timer '+
-    'data-created="'+esc(o.created_at)+'" data-stage-start="'+stageStart+'" '+
-    'data-stage-label="'+stageLabel+'">'+
-    '<span>'+langPick('已等','Elapsed')+' <b data-elapsed>'+elapsedText(ms)+'</b></span>'+
-    '<span class="stage">'+stageLabel+' <b data-stage-elapsed>'+
-      elapsedText(Math.max(0,Date.now()-stageStart))+'</b></span>'+
-    (ms>=10*60000?'<span class="overdue-badge" data-overdue>'+langPick('超时','Overdue')+'</span>':'')+
-    '</span></div>';
-}
 let adminTimerTick=null;
 function startOrderTimerTick(){
   if(adminTimerTick) return;
@@ -9661,34 +9688,17 @@ function orderCardHTML(o,opts){
     (tw&&o.status==='done'&&Date.now()-new Date(o.updated_at||o.created_at).getTime()>30*60000?' <span class="deliver-overdue">'+langPick('待交付超时','Delivery overdue')+'</span>':'')+
     (o.status==='done'?' <span class="badge '+(isPaid(o)?'b-served':'b-pending')+'">'+paidLabelPure(o)+'</span>':'')+
     '</span></div>' +
-    orderFlowHTML(o) + orderTimerHTML(o) +
+    progressTimeLine159(o) +
     (tw&&(takeawayContactText(o)||o.customer_remark)
       ? '<div class="oc-time" style="font-size:15px;font-weight:800">'+
         esc([takeawayContactText(o),
              o.customer_remark?langPick('备注 ','Note ')+o.customer_remark:''].filter(Boolean).join(' · '))+
         '</div>' : '') +
-    '<div class="oc-time">'+fmtTime(o.created_at)+
-    (o.modified_at?' · '+langPick('已修改','Modified')+' '+esc(fmtDateTime(o.modified_at)):'')+'</div>' +
     (!merged && o._tableOrderCount>1
       ? '<div class="table-unpaid">'+langPick('本桌未付','Table unpaid')+' <b>'+money(o._tableUnpaidTotal)+
         '</b> · '+langPick(o._tableOrderCount+'轮',o._tableOrderCount+(o._tableOrderCount===1?' round':' rounds'))+'</div>' : '') +
-    stageTimesHTML157(o) + checkProgressHTML157(o) + modifyHistoryHTML157(o) +
-    '<div style="margin-top:8px">' + sortedBillItems157(o.items||[]).map(it=>
-      '<div class="order-line"'+(tw&&String(it.remark||'').includes('加餐')
-        ?' style="background:#fff3d6;border:2px solid #f0a51c;border-radius:10px;padding:6px 8px"':'')+
-      '><span>'+(tw&&String(it.remark||'').includes('加餐')?'➕ <b>'+langPick('加餐','Add-on')+'</b> ':'')+
-      '<b>'+dishNameHTML(it)+'</b> × '+
-      (()=>{ const prevQty=(o.prev_items||[])
-          .filter(p=>String(p.menu_item_id)===String(it.menu_item_id))
-          .reduce((a,p)=>a+(Number(p.qty)||0),0);
-        const curQty=(o.items||[])
-          .filter(x=>String(x.menu_item_id)===String(it.menu_item_id))
-          .reduce((a,x)=>a+(Number(x.qty)||0),0);
-        if(!prevQty) return (o.prev_items&&o.prev_items.length?langPick('新增','New')+' × ':'')+it.qty;
-        return prevQty!==curQty
-          ? '<s style="color:#c0392b">x'+prevQty+'</s>→x'+it.qty : it.qty; })()+
-      (it.remark?' <span class="r lang-keep">'+esc(it.remark)+'</span>':'')+
-      '</span><span>'+itemAmountHTML(it)+'</span></div>'+toppingsHTML(it,o.items)).join('') + '</div>' +
+    modifyHistoryHTML157(o) +
+    mergedBillHTML159(o,tw) +
      ((o.return_items||[]).map(r=>'<div class="order-line" style="color:#c0392b"><span>↩ '+langPick('退货','Return')+' '+dishNameHTML(r)+' x'+r.qty+'</span><span>-'+money(r.amount||0)+'</span></div>').join('')) +
      ((o.prev_items||[]).filter(p=>!(o.items||[]).some(it=>String(it.menu_item_id)===String(p.menu_item_id)))
        .map(p=>'<div class="order-line" style="color:#c0392b"><span><s>'+dishNameHTML(p)+'</s> '+langPick('已删除','Deleted')+'</span><span>x'+p.qty+'→x0</span></div>').join('')) +
@@ -9809,7 +9819,6 @@ function tableCardHTML(rounds){
     '<div class="table-card-totals">'+(isGroup?langPick('拼桌合计','Group total'):langPick('本桌合计','Table total'))+
     ' <b>'+money(total)+'</b><br>' +
     '</div>'+(unpaid>0?cashPayableHTML158(unpaid):'')+'</div>' +
-    tableStatusBar158(sorted,unpaid) +
     '<div class="table-rounds">' +
       sorted.map((o,i)=>orderCardHTML(o,{merged:true,round:i+1})).join('') +
     '</div>' +
