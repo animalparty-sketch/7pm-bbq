@@ -3388,7 +3388,7 @@ async function refreshMerchantTokenIfNeeded(){
 function rpcMissingError(name){ return new Error('Server function missing: '+name+' 服务器功能缺失，请联系管理员'); }
 function rpcMissing(error){
   const m=String((error&&(error.message||error.code))||error||'');
-  return /PGRST202|42883|Could not find the function|function .* does not exist/i.test(m);
+  return /PGRST202|Could not find the function .* in the schema cache/i.test(m); /* deploy163: 42883 inside a function body is a backend bug, not a missing RPC */
 }
 async function merchantRpc(name,args,retried){
   await refreshMerchantTokenIfNeeded();
@@ -3844,10 +3844,12 @@ const DB = {
         rating,comment:payload.p_comment,
         created_at:new Date().toISOString()});
       LS.set('qr_reviews',list);
+      rememberReview163(orderId,rating,payload.p_comment);
       return {ok:true};
     }
     const rpc=await readRpc('submit_review',payload);
     if(rpc.missing) throw new Error('Run review SQL first 请先运行评价 SQL');
+    rememberReview163(orderId,rating,payload.p_comment);
     return rpc.data;
   },
   async merchantListReviews(){
@@ -5219,6 +5221,17 @@ function forgetCustomerOrder(table,id){
 }
 /* Customer order history (this device/table): cancelled/paid orders stay
    reachable for Reorder after leaving the status page. Snapshots only. */
+function rememberReview163(orderId,rating,comment){
+  try{ const m=LS.get('qr_review_by_order',{})||{};
+    m[String(orderId)]={rating:Number(rating)||0,comment:String(comment||''),at:Date.now()};
+    LS.set('qr_review_by_order',m); }catch(e){}
+}
+function reviewStars163(orderId){
+  try{ const r=(LS.get('qr_review_by_order',{})||{})[String(orderId)];
+    if(r&&r.rating) return ' · '+'★'.repeat(Math.min(5,r.rating))+' '+r.rating+'/5';
+  }catch(e){}
+  return '';
+}
 function customerHistory(table){
   const list=LS.get('qr_customer_history_'+(table||'x'),[]);
   if(!Array.isArray(list)) return [];
@@ -5327,7 +5340,7 @@ function openCustomerHistory(){
   const row=o=>'<div class="history-row"><div><b>#'+esc(shortOrderNo(o))+'</b> · '+
       esc(o.paid?'Done · Paid 已完成 · 已付款':(STATUS[o.status]||o.status))+'<br>'+
       '<span style="color:var(--mut);font-size:13px">'+
-      esc(fmtDateTime(o.created_at))+' · '+money(o.total)+'<br>'+
+      esc(fmtDateTime(o.created_at))+' · '+money(o.total)+esc(reviewStars163(o.id))+'<br>'+
       esc((o.items||[]).map(it=>(it.name_en||it.name)+' ×'+it.qty).join(', '))+
       '</span></div>'+
       '<button type="button" class="mini-btn" data-history-reorder="'+esc(o.id)+'">Reorder 再来一单</button></div>';
@@ -13621,7 +13634,7 @@ function twMyOrdersHTML(currentId){
       '" style="display:flex;justify-content:space-between;width:100%;margin-top:8px'+
       (String(x.id)===String(currentId)?';outline:3px solid #178a52':'')+'">'+
       '<span style="font-size:22px;font-weight:900">'+esc(x.pickup_no||'外带单')+'</span>'+
-      '<span>'+esc(x.status==='delivered'?'delivered 已交付':x.status||'查看状态')+'</span></button>';
+      '<span>'+esc((x.status==='delivered'?'delivered 已交付':x.status||'查看状态')+reviewStars163(x.id))+'</span></button>';
   const active=list.filter(x=>x.status!=='delivered'),done=list.filter(x=>x.status==='delivered');
   return '<div class="card" style="margin:12px 0"><b>My orders 我的订单（'+list.length+'）</b>'+
     active.map(row).join('')+
