@@ -7130,8 +7130,11 @@ async function renderModifyOrder(orderId){
       .filter(v=>String(orderRemark||'').split(/[、；;]/).map(x=>x.trim()).includes(v));
     html+=orderRemarkHTML(selChips,orderRemark,'data-edit-order-chip','data-edit-order-remark')+
       '<div class="sum-row grand"><span>Total 合计</span><span id="modify-total">'+money(total())+'</span></div></div>'+
-      ((Object.values(edit).some(it=>it.qty>0))?'<button class="big-btn" id="save-modify">Save 保存 · '+money(total())+'</button>':'<button class="big-btn" id="save-modify">'+langPick('整轮已删光：取消这一轮','All deleted: cancel this round')+'</button>')+
-      '<button class="ghost-btn" id="cancel-modify">Back 返回</button>';
+      /* deploy180: sticky save bar -- add list is long, confirm
+         must stay reachable without scrolling to the bottom. */
+      '<div style="position:sticky;bottom:0;z-index:30;background:var(--bg,#f7f2e9);padding:10px 0 calc(10px + env(safe-area-inset-bottom));display:flex;gap:10px">'+
+      ((Object.values(edit).some(it=>it.qty>0))?'<button class="big-btn" id="save-modify" style="flex:1;margin:0">Save 保存 · '+money(total())+'</button>':'<button class="big-btn" id="save-modify" style="flex:1;margin:0">'+langPick('整轮已删光：取消这一轮','All deleted: cancel this round')+'</button>')+
+      '<button class="ghost-btn" id="cancel-modify" style="margin:0">Back 返回</button></div>';
     main.innerHTML=html;
     { const applyModFilter=()=>{
         const q=(document.getElementById('modify-search')||{}).value||'';
@@ -10785,7 +10788,7 @@ function drawMerchantModify(){
     '<button type="button" class="ghost-btn" id="mer-add-btn">+ Add dish 加菜</button></div>'+
     '<div class="sum-row grand"><span>Total 合计</span><span id="mer-total">'+
     money(merchantEditTotal())+'</span></div>'+
-    '<div class="confirm-actions">'+
+    '<div class="confirm-actions" style="position:sticky;bottom:0;background:inherit;padding:10px 0">'+
     '<button type="button" class="confirm-back" id="mer-cancel">Cancel 取消</button>'+
     '<button type="button" class="confirm-go" id="mer-save">'+
     (merchantEdit.items.some(it=>it.qty>0)?'Save 保存 · '+money(merchantEditTotal())
