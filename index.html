@@ -7111,8 +7111,12 @@ async function renderModifyOrder(orderId){
     Object.keys(edit).filter(k=>k.startsWith('x:')).forEach(key=>{
       html+=rowHTML(key,edit[key],null);
     });
-    html+='</div><h3 style="margin:14px 0 8px">'+
-      langPick('加菜（只显示有售）','Add dishes (available only)')+'</h3>';
+    /* deploy180: add list folded by default (hang) -- tap to open,
+       auto-open when an added dish is already selected. */
+    const addOpen180=addable165.some(m=>edit['m:'+m.id]&&edit['m:'+m.id].qty>0);
+    html+='</div><details id="modify-add-fold"'+(addOpen180?' open':'')+
+      ' style="margin:14px 0 8px"><summary style="font-size:18px;font-weight:800;cursor:pointer;padding:10px 0">'+
+      langPick('加菜（点开显示）','Add dishes (tap to open)')+'</summary>';
     const modCats=[...new Set(addable165.map(m=>String(m.category||'').trim()).filter(Boolean))];
     html+='<div class="modify-filter"><input id="modify-search" type="search" value="'+esc(modSearchState)+'" '+
       'placeholder="Search 搜索菜名" style="width:100%;padding:11px 13px;'+
@@ -7125,7 +7129,7 @@ async function renderModifyOrder(orderId){
       .replace('data-edit-row=','data-mod-cat-row="'+esc(String(m.category||'').trim())+
         '" data-mod-search="'+esc(((m.name||'')+' '+(dishEn(m)||'')+' '+(m.category||'')).toLowerCase())+
         '" data-edit-row='); });
-    html+='</div>';
+    html+='</div></details>';
     const selChips=enabledRemarkPresets().map(remarkValue)
       .filter(v=>String(orderRemark||'').split(/[、；;]/).map(x=>x.trim()).includes(v));
     html+=orderRemarkHTML(selChips,orderRemark,'data-edit-order-chip','data-edit-order-remark')+
