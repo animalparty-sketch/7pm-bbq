@@ -2959,7 +2959,7 @@ const LS = {
   get(k,d){ try{ const v=JSON.parse(localStorage.getItem(k)); return v==null?d:v; }catch(e){ return d; } },
   set(k,v){ localStorage.setItem(k,JSON.stringify(v)); }
 };
-const ORDER_COLUMNS='id,table_no,total,status,paid,paid_method,modified_at,accepted_at,created_at,updated_at,device_hash,order_type,customer_name,customer_phone,pickup_time,customer_remark,pickup_no,addon_count,prev_items,return_items';
+const ORDER_COLUMNS='id,table_no,total,status,paid,paid_method,modified_at,accepted_at,created_at,updated_at,device_hash,order_type,customer_name,customer_phone,pickup_time,customer_remark,pickup_no,pickup_date,pickup_seq,addon_count,prev_items,return_items';
 /* Demo-only fingerprint; live device_hash is server SHA-256 prefix. */
 function deviceHashOf(token){ let h1=0x811c9dc5,h2=0x01000193; const t=String(token||'');
   for(let i=0;i<t.length;i++){ h1=Math.imul(h1^t.charCodeAt(i),0x01000193)>>>0;
@@ -7922,7 +7922,7 @@ function closingCSV(orders){
     .sort((a,b)=>new Date(a.created_at)-new Date(b.created_at)).map(o=>[
       shortOrderNo(o),o.id,fmtMYT(o.created_at),
       isTakeawayOrder(o)?'TAKEAWAY 外带':o.table_no,
-      isTakeawayOrder(o)?'takeaway':'dinein',o.pickup_no||'',
+      isTakeawayOrder(o)?'takeaway':'dinein',takeawayNo(o),
       o.customer_name||'',o.customer_phone||'',
       o.pickup_time?fmtMYT(o.pickup_time):'',
       STATUS[o.status]||o.status,paidLabel(o),
@@ -8655,9 +8655,9 @@ function showKitchenModifyNotice(o,changes,oldList,fromQueue){
   const mask=document.createElement('div');
   mask.className='confirm-mask'; mask.id='kitchen-modify-'+o.id;
   mask.innerHTML='<div class="confirm-box"><h3>⚠ '+langPick('改单','Order changed')+' · '+
-    (o.order_type==='takeaway'?langPick('外带','Takeaway')+' '+esc(o.pickup_no||''):esc(tableLabel(o.table_no)))+'</h3>'+
+    (o.order_type==='takeaway'?langPick('外带','Takeaway')+' '+esc(takeawayNo(o)):esc(tableLabel(o.table_no)))+'</h3>'+
     '<p style="font-size:26px;font-weight:950">'+
-    (o.order_type==='takeaway'?'🥡 外带 '+esc(o.pickup_no||''):('桌 '+esc(o.table_no||'')))+'</p>'+
+    (o.order_type==='takeaway'?'🥡 外带 '+esc(takeawayNo(o)):('桌 '+esc(o.table_no||'')))+'</p>'+
     '<div style="text-align:left;font-size:24px;font-weight:900;line-height:1.8">'+
     (changes.length?changes.map(esc).join('<br>'):'内容已修改')+'</div>'+
     '<details style="text-align:left;margin-top:16px"><summary>改后整轮 After</summary>'+
@@ -8773,7 +8773,7 @@ let refreshAdminTimer=null;function refreshAdminDebounced(){clearTimeout(refresh
         toast(addOns.length
           ? 'Add-on 加菜！'+addOns.map(o=>o.table_no+'号桌 · 本桌未付 '+money(o._tableUnpaidTotal)).join('、')
           : '新订单！'+fresh.map(o=>o.order_type==='takeaway'
-              ? '外带 '+(o.pickup_no||'') : o.table_no+'号桌').join('、'));
+              ? '外带 '+takeawayNo(o) : o.table_no+'号桌').join('、'));
         fresh.forEach(o=>o._flash=true); window.__freshOrders=true;
         if(receiptSettings().autoPrint && !window.__autoPrinting){
           window.__autoPrinting=true;
@@ -8791,7 +8791,7 @@ let refreshAdminTimer=null;function refreshAdminDebounced(){clearTimeout(refresh
         knownOrderStatus.get(o.id) && knownOrderStatus.get(o.id)!=='done');
       if(doneFresh.length){ beep('done');
         toast('完成制作！'+doneFresh.map(o=>o.order_type==='takeaway'
-          ? '外带 '+(o.pickup_no||'')+' 可取餐' : o.table_no+'号桌可上菜').join('、'));
+          ? '外带 '+takeawayNo(o)+' 可取餐' : o.table_no+'号桌可上菜').join('、'));
       }
     }
     if(window.__knownItems && !first){
@@ -10511,7 +10511,7 @@ function finishedOrderRowHTML(o){
     '<div class="finished-detail" data-finished-detail="'+esc(o.id)+'"'+(open?'':' hidden')+'>'+
     '<div class="oc-time">#'+esc(shortOrderNo(o))+
     (isTakeawayOrder(o)
-      ? ' · 🥡 '+langPick('外带','TAKEAWAY')+(o.pickup_no?' '+esc(o.pickup_no):'')+
+      ? ' · 🥡 '+langPick('外带','TAKEAWAY')+(o.pickup_no?' '+esc(takeawayNo(o)):'')+
         (takeawayContactText(o)?' · '+esc(takeawayContactText(o)):'')
       : ' · '+esc(tableLabel(o.table_no)))+
     (o.modified_at?' · <span class="modified-badge">'+langPick('已修改','Modified')+'</span>':'')+'</div>'+
@@ -10570,7 +10570,7 @@ function openMerchantModify(orderId){
     toast('This order cannot be modified now 此状态不能修改订单');
     return;
   }
-  merchantEdit={orderId:String(o.id),table_no:o.table_no,pickup_no:o.pickup_no||'',order_type:o.order_type||'',
+  merchantEdit={orderId:String(o.id),table_no:o.table_no,pickup_no:takeawayNo(o),order_type:o.order_type||'',
     remark:(o.items||[]).map(it=>it.remark).find(Boolean)||'',
     addSearch:'',addCat:'',
     items:aggregateOrderItems(o.items)};
@@ -10813,7 +10813,7 @@ function openReturnItems(orderId){if(__activeModal && __activeModal.priority>2)r
       'data-return-qty="'+esc(it.id)+'" data-unit-price="'+Number(it.price||0)+'"></div>';}).join('');
   const mask=document.createElement('div'); mask.className='confirm-mask';
   mask.innerHTML='<div class="confirm-box"><h3>Return items 退货 · Table '+
-    esc(o.pickup_no||(o.table_no?'Table '+o.table_no:langPick('外带','Takeaway')))+'</h3>'+rows+'<input id="ret-reason" placeholder="Refund reason 退款原因（必填）" style="width:100%;margin:8px 0">'+
+    esc(takeawayNo(o)||(o.table_no?'Table '+o.table_no:langPick('外带','Takeaway')))+'</h3>'+rows+'<input id="ret-reason" placeholder="Refund reason 退款原因（必填）" style="width:100%;margin:8px 0">'+
     '<div id="ret-preview" style="font-size:24px;color:#C9A227;font-weight:900">'+money(0)+'</div><div class="confirm-actions"><button type="button" class="ghost-btn" id="ret-cancel">Cancel 取消</button>'+
     '<button type="button" class="confirm-go" id="ret-save">Confirm return 确认退货</button></div></div>';
   const retEntry=openModal(mask,{priority:2});
@@ -13122,7 +13122,7 @@ function bindAdminTab(){
       ready:['done','delivered'].includes(o.status)&&'Already ready 已完成可取餐，无需重复',
       deliver:o.status==='delivered'&&'Already delivered 已交付，无需重复',
       cancel:o.status==='cancelled'&&'Already cancelled 已取消，无需重复'}[action];
-    if(already){ toast(already+' · '+(o.pickup_no||'')); refreshAdmin(false); return; }
+    if(already){ toast(already+' · '+takeawayNo(o)); refreshAdmin(false); return; }
     let locked=false;
     try{
       if(action==='pay' && drinkBlockGuard158([o],'收款','Collect payment')) return;
@@ -13170,7 +13170,7 @@ function bindAdminTab(){
       if(action==='deliver'){o.status='delivered';}
       if(action==='cancel'){ o.status='cancelled'; o.paid=false; o.paid_method=''; }
       logOperation('takeaway_transition',{id,action});
-      toast('Updated 已更新 · '+(o.pickup_no||''));
+      toast('Updated 已更新 · '+takeawayNo(o));
       refreshAdmin(false,action==='cancel');
     }catch(e){
       const cur=findAdminOrder(id)||o;
@@ -13815,7 +13815,17 @@ function bindAdminTab(){
    session. Server RPC place_takeaway_order reprices + rate-limits;
    status needs the unguessable token kept on this device. */
 function isTakeawayOrder(o){ return !!o && o.order_type==='takeaway'; }
-function takeawayNo(o){ return (o&&o.pickup_no)||''; }
+function takeawayNo(o){ if(!o||!o.pickup_no) return '';
+  /* deploy169: pickup numbers reset daily, but undelivered orders
+     from a previous business day stay open (READY A010-A017 from
+     2026-12-26 were still open when 2026-12-27 reached A016), so
+     two live orders showed the same A016. Stale-date numbers now
+     carry their date everywhere takeawayNo is shown/printed;
+     same-day numbers stay bare. Business day cut-off 04:00 MYT. */
+  const d=String(o.pickup_date||'').slice(0,10);
+  if(!d) return o.pickup_no;
+  const biz=new Date(Date.now()+8*3600e3-4*3600e3).toISOString().slice(0,10);
+  return d===biz?o.pickup_no:(o.pickup_no+'\u00b7'+d.slice(8,10)+'/'+d.slice(5,7)); }
 /* deploy162 NOTE (duplicate pickup numbers): pickup_no (A001...)
    repeats every business day BY DESIGN. The server guard is the
    unique index orders_pickup_no_unique_idx on (pickup_date,
@@ -13970,7 +13980,7 @@ function twMyOrders(){
 function twRememberOrder(saved,order){
   const list=twMyOrders().filter(x=>String(x.id)!==String(saved.id));
   list.unshift(Object.assign({at:Date.now()},saved,
-    order?{pickup_no:order.pickup_no||saved.pickup_no||'',
+    order?{pickup_no:order.pickup_no||saved.pickup_no||'',pickup_date:order.pickup_date||saved.pickup_date||'',
       status:order.status||saved.status||''}:{}));
   LS.set('qr_takeaway_orders',list.slice(0,20));
   LS.set('qr_takeaway_last',list[0]);
@@ -13984,7 +13994,7 @@ function twMyOrdersHTML(currentId){
   const row=x=>'<button type="button" class="ghost-btn" data-tw-my="'+esc(x.id)+
       '" style="display:flex;justify-content:space-between;width:100%;margin-top:8px'+
       (String(x.id)===String(currentId)?';outline:3px solid #178a52':'')+'">'+
-      '<span style="font-size:22px;font-weight:900">'+esc(x.pickup_no||'外带单')+'</span>'+
+      '<span style="font-size:22px;font-weight:900">'+esc(takeawayNo(x)||'外带单')+'</span>'+
       '<span>'+esc(x.status==='delivered'?'delivered 已交付':x.status||'查看状态')+reviewHistoryHTML165(x.id)+'</span></button>';
   const active=list.filter(x=>x.status!=='delivered'),done=list.filter(x=>x.status==='delivered');
   return '<div class="card" style="margin:12px 0"><b>My orders 我的订单（'+list.length+'）</b>'+
