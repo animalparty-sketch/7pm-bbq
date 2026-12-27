@@ -7264,12 +7264,13 @@ function saveReceiptSettings(v){ localStorage.setItem('qr_receipt',JSON.stringif
 function fmtDateTime(iso){ return fmtMYT(iso); }
 function shortOrderNo(o){ return String(o.id||'').replace(/-/g,'').slice(-6).toUpperCase(); }
 function rcDishHTML(it){
-  let en=it.name_en||'';
-  if(!en){ try{ const pool=((typeof menuCache!=='undefined'&&menuCache)||[]);
-    const hit=pool.find(m=>m&&(String(m.id)===String(it.menu_item_id||it.id)||m.name===it.name));
-    if(hit) en=hit.name_en||''; }catch(e){} }
-  if(!en) en=NAME_EN[it.name]||'';
-  return (en&&en!==it.name) ? esc(en)+' <span class="rc-zh">'+esc(it.name)+'</span>' : esc(it.name);
+  const dn176=dishNames171(it);
+  let en=dn176.en||'', zh=dn176.zh||'';
+  if(!en||fragName171(zh)){ try{ const pool=[].concat((typeof menuCache!=='undefined'&&menuCache)||[],(typeof adminMenu!=='undefined'&&adminMenu)||[]);
+    const hit=pool.find(m=>m&&it.menu_item_id&&String(m.id)===String(it.menu_item_id));
+    if(hit){ en=en||hit.name_en||''; if(fragName171(zh)) zh=hit.name||zh; } }catch(e){} }
+  if(!en) en=NAME_EN[zh]||'';
+  return (en&&en!==zh) ? esc(en)+' <span class="rc-zh">'+esc(zh)+'</span>' : esc(zh||en);
 }
 function merchantReceiptHTML(o,groupLabel){
   const n=(o.items||[]).reduce((s,i)=>s+Number(i.qty||0),0);
@@ -11129,7 +11130,7 @@ function kdsCardHTML(o){
         ? '<button class="kds-main" data-status="done" data-id="'+esc(o.id)+'">'+langPick('完成出餐','Done')+'</button>'
         : (kitchenMode||staffRole()==='kitchen')
         ? '<button class="kds-main" disabled>'+langPick('待商家接单','Waiting for merchant to accept')+'</button>'
-        : '<button class="kds-main" data-status="cooking" data-id="'+esc(o.id)+'">'+langPick('开始制作','Start')+'</button>') +
+        : '<button class="kds-main" data-status="cooking" data-id="'+esc(o.id)+'">'+langPick('接单并开始制作','Accept & start')+'</button>') +
       (uncheckedDrinks158(o).length
         ? '<button type="button" class="kds-remind160" data-remind-order="'+esc(o.id)+'">'+
           langPick('提醒前台上饮料','Remind front: drinks')+' ('+uncheckedDrinks158(o).length+')</button>' : '') +
