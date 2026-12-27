@@ -7106,9 +7106,9 @@ async function renderModifyOrder(orderId){
       '<div class="sum-row grand"><span>Total 合计</span><span id="modify-total">'+money(total())+'</span></div></div>'+
       /* deploy180: sticky save bar -- add list is long, confirm
          must stay reachable without scrolling to the bottom. */
-      '<div style="position:sticky;bottom:0;z-index:30;background:var(--bg,#f7f2e9);padding:10px 0 calc(10px + env(safe-area-inset-bottom));display:flex;gap:10px">'+
+      '<div style="position:fixed;left:0;right:0;bottom:0;z-index:60;background:var(--bg,#f7f2e9);padding:10px 16px calc(10px + env(safe-area-inset-bottom));display:flex;gap:10px;box-shadow:0 -4px 16px rgba(0,0,0,.12)"><div style="max-width:760px;margin:0 auto;width:100%;display:flex;gap:10px">'+
       ((Object.values(edit).some(it=>it.qty>0))?'<button class="big-btn" id="save-modify" style="flex:1;margin:0">Save 保存 · '+money(total())+'</button>':'<button class="big-btn" id="save-modify" style="flex:1;margin:0">'+langPick('整轮已删光：取消这一轮','All deleted: cancel this round')+'</button>')+
-      '<button class="ghost-btn" id="cancel-modify" style="margin:0">Back 返回</button></div>';
+      '<button class="ghost-btn" id="cancel-modify" style="margin:0">Back 返回</button></div></div><div style="height:96px"></div>';
     main.innerHTML=html;
     { const applyModFilter=()=>{
         const q=(document.getElementById('modify-search')||{}).value||'';
