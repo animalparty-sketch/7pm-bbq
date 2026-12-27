@@ -3464,7 +3464,7 @@ function rpcMissing(error){
   const m=String((error&&(error.message||error.code))||error||'');
   return /PGRST202|Could not find the function .* in the schema cache/i.test(m); /* deploy163: 42883 inside a function body is a backend bug, not a missing RPC */
 }
-async function merchantRpc(name,args,retried){
+async function merchantRpc(name,args,retried){if(name==='merchant_list_orders'&&!retried){try{return await merchantRpc(name,args,'__list_retry');}catch(e){if(/57014|statement timeout|500|upstream/i.test(String([e&&e.code,e&&e.message,e&&e.status,e&&e.details].join(' ')))){await new Promise(r=>setTimeout(r,1200));return merchantRpc(name,args,'__list_retry');}throw e;}}
   await refreshMerchantTokenIfNeeded();
   const {data,error}=await sb.rpc(name,
 Object.assign({},args,{p_merchant_token:merchantToken()}));
@@ -3477,7 +3477,7 @@ Object.assign({},args,{p_merchant_token:merchantToken()}));
          or kill polling; only expiry re-authenticates. */
       if(/FORBIDDEN|PERMISSION|NOT_ALLOWED|ADMIN_ONLY|ROLE/i.test(msg))
         throw error;
-      if(retried){ window.__authDead=1; throw error; }
+      if(retried&&retried!=='__list_retry'){ window.__authDead=1; throw error; }
       if(!merchantReauthPromise){
         merchantReauthPromise=(async()=>{
           try{
@@ -4061,7 +4061,7 @@ const DB = {
   async listOrders(){
     if(!LIVE) return LS.get('qr_orders',[]);
     const rpc=await merchantRpc('merchant_list_orders',
-      {p_limit:300,p_from:new Date(Date.now()-864e5).toISOString(),p_to:null});
+      {p_limit:150,p_from:new Date(Date.now()-864e5).toISOString(),p_to:null});
     if(rpc.missing) throw rpcMissingError('merchant_list_orders');
     const recent=dedupeOrders(rpc.data||[]);
     /* Open/unpaid orders older than 24h or beyond the 300 cap would be
@@ -4071,10 +4071,10 @@ const DB = {
        needed for a complete guarantee. */
     try{
       const cache=window.__openOrdersCache;
-      if(!cache || Date.now()-cache.at>90000){
+      if(!cache || Date.now()-cache.at>300000){
         try{
           const wide=await merchantRpc('merchant_list_orders',
-            {p_limit:1000,p_from:null,p_to:null});
+            {p_limit:500,p_from:null,p_to:null});
           if(wide.missing) throw rpcMissingError('merchant_list_orders');
           /* isOpenTableOrder keeps done+paid takeaway ready orders */
           window.__openOrdersCache={at:Date.now(),
