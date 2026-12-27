@@ -1751,6 +1751,13 @@ padding:10px 16px!important;font-size:16px;white-space:nowrap}
    drinks first then food; total + cash payable directly below.
    Kitchen KDS rows (.kds-check-row, 60px) are NOT touched. */
 .merged-bill159{margin-top:6px}
+/* deploy172: small item progress (checked/total rows) on merchant
+   + kitchen cards, e.g. 3/4. One slim line, no warning bar. */
+.item-progress172{display:flex;align-items:center;gap:8px;margin:6px 0 2px;font-size:12px;font-weight:800;color:#5b6b5f;font-variant-numeric:tabular-nums}
+.item-progress172 .ip-track{flex:1;height:6px;border-radius:99px;background:#e6e0d2;overflow:hidden}
+.item-progress172 .ip-fill{display:block;height:100%;border-radius:99px;background:#2e9e62}
+.item-progress172.full{color:#2e6b4f}
+.kds-items .item-progress172{font-size:13px;margin:2px 0 4px}
 .mb-row159{display:flex;align-items:center;gap:9px;width:100%;min-height:40px;padding:6px 9px;margin:4px 0;border:1px solid #e3d9c8;border-radius:9px;background:#fff8e6;font-family:inherit;font-size:14.5px;font-weight:700;line-height:1.35;text-align:left;color:inherit}
 button.mb-row159{cursor:pointer}
 .mb-row159 .box{flex:0 0 26px;width:26px;height:26px;border:2px solid #8a6a24;border-radius:7px;display:grid;place-items:center;font-size:16px;background:#fff}
@@ -1806,6 +1813,14 @@ body{padding-bottom:calc(72px + env(safe-area-inset-bottom))}
 .order-card .order-flow.flow161 .flow-step i{width:19px!important;height:19px!important;margin-bottom:2px!important;font-size:10.5px!important}
 .order-card .order-flow.flow161 .flow-step b{font-size:11px!important;white-space:nowrap}
 .mb-qty-old161{color:#c0392b}
+/* deploy171 (hang): yesterday's takeaway number date was as big
+   as the number itself (A012\u00b726/12 all 30px, ugly) and the
+   Deliver button was oversized (22px/64px, wrapped two lines).
+   Date becomes a small muted suffix; number stays big. Deliver
+   matches other action buttons (16px) but stays green, >=48px
+   touch height. */
+.tw-date171{font-size:min(.45em,15px);font-weight:700;opacity:.55;letter-spacing:0;margin-left:2px;white-space:nowrap}
+.btn-deliver157{min-width:0;font-size:16px!important;font-weight:900!important;min-height:48px!important;padding:12px 16px!important;border-radius:12px!important}
 </style>
 </head>
 <body>
@@ -2276,9 +2291,31 @@ const REMARK_EN = {'少辣':'Less spicy','不要辣':'No spicy','不要香菜':'
 function dishEn(x){ if(!x) return '';
   if(typeof x==='string') return NAME_EN[x]||x;
   return x.name_en || NAME_EN[x.name] || x.name || ''; }
+/* deploy171: a one-character name (\u5e72) is a stripped fragment,
+   not a dish name -- the language walker or a truncated snapshot
+   ate the rest. When the row carries menu_item_id, recover the
+   full name from the menu instead of showing the fragment.
+   Legit one-char dishes keep theirs (menu name is the same). */
+const fragName171=v=>[...String(v||'').trim()].length===1;
+function dishNames171(x){
+  if(typeof x==='string') return {zh:x,en:NAME_EN[x]||''};
+  let zh=String((x&&x.name)||'').trim();
+  let en=String((x&&x.name_en)||NAME_EN[zh]||'').trim();
+  const fillZh171=fragName171(zh)||(!zh&&(!en||fragName171(en)));
+  const fillEn171=fragName171(en)||(!en&&(!zh||fragName171(zh)));
+  if(x&&x.menu_item_id&&(fillZh171||fillEn171)){
+    try{ const m=(menuCacheAll()||[]).find(m=>String(m.id)===String(x.menu_item_id));
+      if(m){ const mz=String(m.name||'').trim(),
+               me=String(m.name_en||NAME_EN[mz]||'').trim();
+        if(fillZh171&&mz.length>1) zh=mz;
+        if(fillEn171&&me.length>1) en=me; }
+    }catch(e){}
+  }
+  return {zh,en};
+}
 /* English primary + Chinese secondary (HTML, escaped) */
 function dishNameHTML(x){
-  const en=dishEn(x), zh=(typeof x==='string'?x:(x&&x.name))||'';
+  const dn171=dishNames171(x), en=dn171.en||dn171.zh, zh=dn171.zh;
   /* lang-keep: no-English dishes fall back to Chinese name; the en-mode
      language stripper must not blank it out (merchant blank-name bug) */
   if(uiLang==='en') return '<span class="lang-keep">'+esc(en||zh)+'</span>';
@@ -2310,7 +2347,12 @@ function itemName162(x,pools,fallbackZh,fallbackEn){
   /* deploy165: snapshot name wins. A renamed menu dish must not
      rewrite modify-history / order rows that carry their own name;
      pools+menu only fill a completely blank row (deploy162 case). */
-  const own165=preferred(x)||any(x); if(own165) return own165;
+  const merged171=dishNames171(x);
+  const own165=(uiLang==='en'?(merged171.en||merged171.zh)
+    :uiLang==='zh'?(merged171.zh||merged171.en)
+    :(merged171.en&&merged171.en!==merged171.zh
+      ?merged171.en+' '+merged171.zh:(merged171.zh||merged171.en)))||'';
+  if(own165&&!fragName171(own165)) return own165;
   const mid=x&&(x.menu_item_id||x.id);
   const norm=v=>String(v||'').trim().toLowerCase();
   const candidates=[x];
@@ -2331,8 +2373,11 @@ function itemName162(x,pools,fallbackZh,fallbackEn){
   /* preferred language first across ALL sources (a row carrying
      only name_en must not block the menu's Chinese name in ZH
      mode), then any language, then the generic fallback. */
-  for(const c of candidates){ const got=preferred(c); if(got) return got; }
-  for(const c of candidates){ const got=any(c); if(got) return got; }
+  for(const c of candidates){ const got=preferred(c);
+    if(got&&!fragName171(got)) return got; }
+  for(const c of candidates){ const got=any(c);
+    if(got&&!fragName171(got)) return got; }
+  if(own165) return own165; /* legit one-char dish, nothing fuller */
   return langPick(fallbackZh||'菜品',fallbackEn||'Item');
 }
 /* ---- dish photo 商品图：有图显示照片，没图回退 emoji ---- */
@@ -7224,7 +7269,7 @@ function merchantReceiptHTML(o,groupLabel){
     (groupLabel?' · '+esc(groupLabel):'')+'</span></div>' +
     (isTakeawayOrder(o)
       ? '<div class="rc-center" style="font-size:44px;font-weight:900;line-height:1.1">'+
-        esc(takeawayNo(o)||'TAKEAWAY')+'</div>' +
+        (takeawayNoHTML171(o)||'TAKEAWAY')+'</div>' +
         '<div class="rc-table">TAKEAWAY <span class="rc-zh">外带</span></div>' +
         '<div class="rc-meta rc-center" style="font-weight:900">'+
         esc(takeawayStateLabel(o))+' · '+(isPaid(o)?'PAID 已付款':'UNPAID 未付款')+'</div>' +
@@ -7257,7 +7302,7 @@ function customerReceiptHTML(o){
     '<span class="rc-copy">CUSTOMER COPY <span class="rc-zh">· 客户联</span></span></div>' +
     (isTakeawayOrder(o)
       ? '<div class="rc-center" style="font-size:44px;font-weight:900;line-height:1.1">'+
-        esc(takeawayNo(o)||'TAKEAWAY')+'</div>' +
+        (takeawayNoHTML171(o)||'TAKEAWAY')+'</div>' +
         '<div class="rc-table">TAKEAWAY <span class="rc-zh">外带</span></div>' +
         (takeawayContactText(o)
           ? '<div class="rc-meta rc-center" style="font-size:14px;font-weight:700">'+
@@ -7332,7 +7377,8 @@ function itemPrintGroup(it){
   const dish=menuCacheAll().find(m=>String(m.id)===String(it.menu_item_id));
   const cat=String((dish&&(dish.category_en||dish.category))||'');
   const zh=String((dish&&dish.category)||'');
-  if(/drink|beverage/i.test(cat)||zh.includes('饮')) return 'drinks';
+  if(/drink|beverage|beer|wine/i.test(cat)||/饮|酒|威士忌|汽水|果汁|奶昔|冰沙/.test(zh)) return 'drinks';
+  if(!dish&&isDrinkItem157(it)) return 'drinks';
   if(/skewer|grill|bbq/i.test(cat)||zh.includes('烤')||zh.includes('串'))
     return 'bbq';
   return 'other';
@@ -7359,7 +7405,7 @@ function printViaFrame(html,widthMm){
     const d=f.contentWindow.document;
     d.open();
     d.write('<!doctype html><html><head><meta charset="utf-8"><style>'+
-      '@page{size:'+widthMm+'mm auto;margin:2mm}*{box-sizing:border-box}body{font-family:monospace;width:'+(widthMm-4)+'mm;margin:0 auto;color:#000;font-size:13px;line-height:1.45}.receipt{padding:2mm 1mm 4mm;page-break-after:always;break-after:page}.receipt:last-child{page-break-after:auto;break-after:auto}.rc-center{text-align:center}.rc-shop{font-size:19px;font-weight:900;letter-spacing:1px}.rc-copy{display:inline-block;border:2px solid #000;border-radius:4px;padding:1px 10px;font-weight:900;font-size:14px;margin:4px 0}.rc-table{font-size:34px;font-weight:900;text-align:center;line-height:1.15;margin:2px 0}.rc-meta{font-size:12px}.rc-hr{border-top:1.5px dashed #000;margin:6px 0}.rc-row{display:table;width:100%}.rc-row>span{display:table-cell}.rc-row>span:last-child{text-align:right;padding-left:12px;white-space:nowrap}.rc-row>span:first-child{min-width:0;overflow-wrap:anywhere}.rc-item{font-size:16px;font-weight:700}.rc-remark{font-size:15px;font-weight:900;padding-left:14px}.rc-total{font-size:19px;font-weight:900}.rc-cut{text-align:center;font-size:12px;letter-spacing:2px;margin:2px 0}.rc-thanks{text-align:center;font-size:14px;font-weight:700;margin-top:4px}.rc-round{font-size:15px;font-weight:900;margin-top:6px}.rc-zh{font-size:.72em;font-weight:600}.rc-table .rc-zh{font-size:18px}</style></head><body>'+
+      '@page{size:'+widthMm+'mm auto;margin:2mm}*{box-sizing:border-box}body{font-family:monospace;width:'+(widthMm-4)+'mm;margin:0 auto;color:#000;font-size:13px;line-height:1.45}.receipt{padding:2mm 1mm 4mm;page-break-after:always;break-after:page}.receipt:last-child{page-break-after:auto;break-after:auto}.rc-center{text-align:center}.rc-shop{font-size:19px;font-weight:900;letter-spacing:1px}.rc-copy{display:inline-block;border:2px solid #000;border-radius:4px;padding:1px 10px;font-weight:900;font-size:14px;margin:4px 0}.rc-table{font-size:34px;font-weight:900;text-align:center;line-height:1.15;margin:2px 0}.rc-meta{font-size:12px}.rc-hr{border-top:1.5px dashed #000;margin:6px 0}.rc-row{display:table;width:100%}.rc-row>span{display:table-cell}.rc-row>span:last-child{text-align:right;padding-left:12px;white-space:nowrap}.rc-row>span:first-child{min-width:0;overflow-wrap:anywhere}.rc-item{font-size:16px;font-weight:700}.rc-remark{font-size:15px;font-weight:900;padding-left:14px}.rc-total{font-size:19px;font-weight:900}.rc-cut{text-align:center;font-size:12px;letter-spacing:2px;margin:2px 0}.rc-thanks{text-align:center;font-size:14px;font-weight:700;margin-top:4px}.rc-round{font-size:15px;font-weight:900;margin-top:6px}.rc-zh{font-size:.72em;font-weight:600}.rc-table .rc-zh{font-size:18px}.tw-date171{font-size:min(.45em,15px);font-weight:700;opacity:.55;letter-spacing:0;margin-left:2px;white-space:nowrap}</style></head><body>'+
       html+'</body></html>');
     d.close();
     setTimeout(()=>{ try{ f.contentWindow.focus(); f.contentWindow.print();
@@ -8427,7 +8473,7 @@ function confirmMerchantAction(o,titleEn,titleZh,goEn,goZh,danger,backEn,backZh)
     mask.setAttribute('role','alertdialog'); mask.setAttribute('aria-modal','true');
     mask.innerHTML='<div class="confirm-box"><h3>'+esc(titleEn)+' '+esc(titleZh)+'</h3>'+
       '<div class="confirm-meta">'+(isTakeawayOrder(o)
-        ? '🥡 Takeaway 外带 · Pickup 取餐号 <b>'+esc(takeawayNo(o)||'')+'</b>'
+        ? '🥡 Takeaway 外带 · Pickup 取餐号 <b>'+takeawayNoHTML171(o)+'</b>'
         : 'Table '+esc(o.table_no)+' · '+esc(o.table_no)+' 号桌')+
       '<br><b>'+money(o.total)+'</b></div>'+
       '<div class="confirm-actions">'+
@@ -8461,7 +8507,7 @@ function confirmPrintedBill(o,orders,printFn){
     const mask=document.createElement('div'); mask.className='confirm-mask'; mask.id='merchant-confirm';
     mask.innerHTML='<div class="confirm-box"><h3>Bill printed? 已打印账单？</h3>'+
       '<div class="confirm-meta">'+(isTakeawayOrder(o)
-        ? '🥡 Takeaway 外带 · Pickup 取餐号 <b>'+esc(takeawayNo(o)||'')+'</b>'
+        ? '🥡 Takeaway 外带 · Pickup 取餐号 <b>'+takeawayNoHTML171(o)+'</b>'
         : 'Table '+esc(o.table_no)+' · '+esc(o.table_no)+' 号桌')+
       '<br><b>'+money(o.total)+'</b></div>'+
       '<div class="confirm-actions" style="flex-direction:column;align-items:stretch">'+
@@ -8664,13 +8710,13 @@ function showKitchenModifyNotice(o,changes,oldList,fromQueue){
   const mask=document.createElement('div');
   mask.className='confirm-mask'; mask.id='kitchen-modify-'+o.id;
   mask.innerHTML='<div class="confirm-box"><h3>⚠ '+langPick('改单','Order changed')+' · '+
-    (o.order_type==='takeaway'?langPick('外带','Takeaway')+' '+esc(takeawayNo(o)):esc(tableLabel(o.table_no)))+'</h3>'+
+    (o.order_type==='takeaway'?langPick('外带','Takeaway')+' '+takeawayNoHTML171(o):esc(tableLabel(o.table_no)))+'</h3>'+
     '<p style="font-size:26px;font-weight:950">'+
-    (o.order_type==='takeaway'?'🥡 外带 '+esc(takeawayNo(o)):('桌 '+esc(o.table_no||'')))+'</p>'+
-    '<div style="text-align:left;font-size:24px;font-weight:900;line-height:1.8">'+
+    (o.order_type==='takeaway'?'🥡 外带 '+takeawayNoHTML171(o):('桌 '+esc(o.table_no||'')))+'</p>'+
+    '<div class="lang-keep" style="text-align:left;font-size:24px;font-weight:900;line-height:1.8">'+
     (changes.length?changes.map(esc).join('<br>'):'内容已修改')+'</div>'+
     '<details style="text-align:left;margin-top:16px"><summary>改后整轮 After</summary>'+
-    sortedBillItems157(o.items||[]).map(it=>esc(it.name||'')+' × '+Number(it.qty||0)).join('<br>')+'</details>'+
+    sortedBillItems157(o.items||[]).map(it=>'<span class="lang-keep">'+esc(itemName162(it,[o.items]))+'</span> × '+Number(it.qty||0)).join('<br>')+'</details>'+
     '<div class="confirm-actions" style="grid-template-columns:1fr;margin-top:18px">'+
     '<button type="button" class="confirm-go">后厨确认 Kitchen confirmed</button></div></div>';
   const entry=openModal(mask,{priority:1,onDisplaced:()=>{
@@ -8812,9 +8858,9 @@ let refreshAdminTimer=null;function refreshAdminDebounced(){clearTimeout(refresh
           const changes=(o.items||[]).map(it=>{
             const d=it.qty-(oldMap[it.menu_item_id]||0);
             delete oldMap[it.menu_item_id];
-            const rk=(it.remark||'')!==(oldRk[it.menu_item_id]||'')?' 备注:'+(it.remark||'无'):''; return d?((d>0?'加 ':'减 ')+Math.abs(d)+' × '+(it.name||'')+rk):(rk?((it.name||'')+rk):null);
+            const rk=(it.remark||'')!==(oldRk[it.menu_item_id]||'')?' 备注:'+(it.remark||'无'):''; const nm171=itemName162(it,[o.items]); return d?((d>0?'加 ':'减 ')+Math.abs(d)+' × '+nm171+rk):(rk?(nm171+rk):null);
           }).filter(Boolean);
-          Object.keys(oldMap).forEach(id=>{const nm=(JSON.parse(prev).find(x=>String(x[0])===String(id))||[])[2]||id;changes.push('删 '+nm+' ×'+oldMap[id]);});
+          Object.keys(oldMap).forEach(id=>{const nm=itemName162({menu_item_id:id,name:(JSON.parse(prev).find(x=>String(x[0])===String(id))||[])[2]||''},[o.items]);changes.push('删 '+nm+' ×'+oldMap[id]);});
           const oldList=JSON.parse(prev).map(([id,q,name])=>({name:name||id,qty:q}));
           showKitchenModifyNotice(o,changes,oldList);
         }
@@ -9020,10 +9066,10 @@ function isDrinkItem157(it){
         (it.name_en&&norm(m.name_en)===norm(it.name_en)));
     const cat=String((d&&(d.category_en||d.category))||it.category_en||it.category||'');
     const zh=String((d&&d.category)||it.category||'');
-    if(/drink|beverage|beer/i.test(cat)||zh.includes('饮')||zh.includes('啤酒')) return true;
+    if(/drink|beverage|beer|wine/i.test(cat)||/饮|酒|威士忌|汽水|果汁|奶昔|冰沙/.test(zh)) return true;
     if(d) return false; /* known menu dish, not a drink category */
   }catch(e){}
-  return /water|tea|coffee|cola|sprite|beer|juice|soda|anchor|somersby|bottle|\b\d+\s*ml\b|水|茶|咖啡|啤酒|可乐|雪碧|饮料|毫升|气泡|酸梅|茉莉|蜂蜜|柚子|水蜜桃|冰糖雪梨|葡萄味|白桃味|强爽|康师傅|老冰棍/i
+  return /water|tea|coffee|cola|sprite|beer|wine|juice|soda|anchor|somersby|bottle|\b\d+\s*ml\b|水|茶|咖啡|酒|威士忌|汽水|果汁|奶昔|冰沙|可乐|雪碧|饮料|毫升|气泡|酸梅|茉莉|蜂蜜|柚子|水蜜桃|冰糖雪梨|葡萄味|白桃味|强爽|康师傅|老冰棍/i
     .test(String((it.name_en||'')+' '+(it.name||'')));
 }
 function sortedBillItems157(items){
@@ -9209,8 +9255,11 @@ function checkRowHTML157(o,it,kds){
     tops.map(t=>'<br><small>+ '+toppingNameHTML(t)+' × '+
       (t.qty*Math.max(1,Number(it.qty)||1))+'</small>').join('')+
     (it.remark?'<br><small>'+langPick('备注：','Note: ')+remarkHTML(it.remark)+'</small>':'');
-  const inner='<span class="box">'+(it.checked_at?'✓':'')+'</span><span>×'+esc(it.qty)+' '+
-    dishNameHTML(it)+detail+'</span>';
+  /* deploy171: pending hides the checkbox entirely (merchant +
+     kitchen) -- no tick affordance before merchant accepts. */
+  const inner=(o.status==='pending'?''
+    :'<span class="box">'+(it.checked_at?'✓':'')+'</span>')+
+    '<span>×'+esc(it.qty)+' '+dishNameHTML(it)+detail+'</span>';
   /* deploy167: pending (not accepted yet) rows are static -- staff
      accept first (dine-in 接单 / takeaway 确认), then tick. */
   if(o.status==='pending')
@@ -9219,29 +9268,46 @@ function checkRowHTML157(o,it,kds){
     '" data-check-item="'+esc(o.id)+'" data-item-id="'+esc(it.id||it.order_item_id||'')+
     '">'+inner+'</button>'; /* deploy160: ONE remind button per order (kds actions) */
 }
+/* deploy172: checked/total item-row progress, e.g. 3/4.
+   Rows, not qty units: one tick covers a whole row (x3 = 1 row),
+   matching the tick action. Hidden while pending (no tick boxes
+   yet, deploy171) and once delivered/cancelled. Merchant done
+   cards show full 4/4 and stay tickable for rollback. */
+function itemProgress172(o){
+  const items=o.items||[];
+  if(!items.length||o.status==='pending'
+     ||['delivered','cancelled'].includes(o.status)) return '';
+  const done=items.filter(it=>it.checked_at).length;
+  const pct=Math.round(done/items.length*100);
+  return '<div class="item-progress172'+(done===items.length?' full':'')+
+    '" role="progressbar" aria-valuemin="0" aria-valuemax="'+items.length+
+    '" aria-valuenow="'+done+'" aria-label="'+
+    langPick('已打勾','Checked')+' '+done+'/'+items.length+'">'+
+    '<span>'+langPick('进度','Items')+'</span>'+
+    '<span class="ip-track"><span class="ip-fill" style="width:'+pct+'%"></span></span>'+
+    '<span>'+done+'/'+items.length+'</span></div>';
+}
 function checkListHTML157(o,kds){
   const items=sortedBillItems157(o.items||[]);
   const groups=[
     [langPick('饮料','Drinks'),items.filter(it=>!it.checked_at&&isDrinkItem157(it))],
     [langPick('食物','Food'),items.filter(it=>!it.checked_at&&!isDrinkItem157(it))]];
   const done=items.filter(it=>it.checked_at);
-  return groups.filter(g=>g[1].length).map(g=>
+  return itemProgress172(o)+groups.filter(g=>g[1].length).map(g=>
     '<div class="check-section-label">'+g[0]+'</div>'+
     g[1].map(it=>checkRowHTML157(o,it,kds)).join('')).join('')+
-    (done.length?'<details class="kds-done-fold160"'+
-      (o.status==='done'?' open':'')+'><summary>'+
+    (done.length?'<details class="kds-done-fold160"><summary>'+
       langPick('已完成','Done')+' '+done.length+' · '+
-      (o.status==='done'
-        ? langPick('点菜品可撤销打勾','tap an item to uncheck')
-        : langPick('点开看','tap to view'))+'</summary>'+
+      langPick('点开看','tap to view')+'</summary>'+
       done.map(it=>checkRowHTML157(o,it,kds)).join('')+'</details>':'');
 }
 function mergedBillHTML159(o,tw){
   /* deploy159: ONE list for merchant -- tick + bill in the same
      row (checkbox | name x qty | amount), drinks first, food
      after, checked rows stay in their group (no sinking, so the
-     bill reads in a stable order). NO progress or drink warning
-     bar (hang: too cluttered) -- unticked rows show what is
+     bill reads in a stable order). Only the small deploy172
+     checked/total progress line, no drink warning bar -- unticked
+     rows show what is
      missing, drink block pops up on Complete/Pay only.
      Tickable unless pending/delivered/cancelled. deploy167
      rollback: a done card with everything ticked stays tickable
@@ -9282,7 +9348,8 @@ function mergedBillHTML159(o,tw){
         (t.qty*Math.max(1,Number(it.qty)||1))+'</small>').join('')+
       (it.remark?'<small>'+langPick('备注：','Note: ')+remarkHTML(it.remark)+'</small>':'');
     const addon=tw&&String(it.remark||'').includes('加餐');
-    const inner='<span class="box">'+(it.checked_at?'✓':'')+'</span>'+
+    const inner=(o.status==='pending'?''
+      :'<span class="box">'+(it.checked_at?'✓':'')+'</span>')+
       '<span class="mb-main159"><span class="mb-name159">'+
       (addon?'➕ <b>'+langPick('加餐','Add-on')+'</b> ':'')+
       '<b>'+dishNameHTML(it)+'</b> '+qtyHTML(it)+'</span>'+detail+'</span>'+
@@ -9297,7 +9364,8 @@ function mergedBillHTML159(o,tw){
   const groups=[
     [langPick('饮料','Drinks'),items.filter(it=>isDrinkItem157(it))],
     [langPick('食物','Food'),items.filter(it=>!isDrinkItem157(it))]];
-  return '<div class="merged-bill159">'+groups.filter(g=>g[1].length).map(g=>
+  return '<div class="merged-bill159">'+itemProgress172(o)+
+    groups.filter(g=>g[1].length).map(g=>
     '<div class="check-section-label">'+g[0]+'</div>'+g[1].map(row).join('')
   ).join('')+'</div>';
 }
@@ -10079,7 +10147,7 @@ function orderCardHTML(o,opts){
       : o.status==='confirmed'&&!isPaid(o) ? twBtn('pay',langPick('收款','Collect payment'))
       : o.status==='confirmed' ? twBtn('start',langPick('开始制作','Start cooking'))
       : o.status==='cooking'||o.status==='served' ? twBtn('ready',langPick('可取餐','Ready'),'btn-serve')
-      : o.status==='done' ? twBtn('deliver',langPick('交付','Deliver')+' '+esc(takeawayNo(o)||'')+' · '+langPick('确认已交付','Confirm delivered'),'btn-deliver157')
+      : o.status==='done' ? twBtn('deliver',langPick('交付','Deliver')+' '+takeawayNoHTML171(o)+' · '+langPick('确认已交付','Confirm delivered'),'btn-deliver157')
       : '')
     : {
     pending:'<button class="btn-accept" data-status="cooking" data-id="'+o.id+'">'+langPick('接单','Accept')+'</button>',
@@ -10101,7 +10169,7 @@ function orderCardHTML(o,opts){
             ?' '+groupRoleLabel(o.bill_group_id,o.table_no):'')
         :'')+'</span>'
    : tw ? '<span class="oc-table" style="font-size:30px;font-weight:900">🥡 '+
-        esc(takeawayNo(o)||langPick('外带','TAKEAWAY'))+'</span> <span>'+langPick('外带','Takeaway')+'</span>'
+        (takeawayNoHTML171(o)||langPick('外带','TAKEAWAY'))+'</span> <span>'+langPick('外带','Takeaway')+'</span>'
    : '<span class="oc-table">'+esc(tableLabel(o.table_no))+'</span>';
   return '<div class="order-card '+o.status+(merged?' round-card':'')+
     (o._isAddOn?' add-on':'')+
@@ -10399,7 +10467,7 @@ function takeawayQueueHTML(list,stickyTop){
       'align-items:center;gap:12px;width:100%;text-align:left;background:'+bg+';color:#241a12;'+
       'border:0;border-radius:10px;padding:8px 12px;cursor:pointer;'+
       'box-shadow:inset 4px 0 0 '+bar+'">'+
-      '<span style="font-size:26px;font-weight:900;min-width:84px">'+esc(takeawayNo(o)||'—')+'</span>'+
+      '<span style="font-size:26px;font-weight:900;min-width:84px;white-space:nowrap;flex:none">'+(takeawayNoHTML171(o)||'—')+'</span>'+
       '<span style="font-weight:900;flex:1">'+esc(takeawayStateLabelPure(o))+'</span>'+
       '<span style="font-weight:800">'+money(o.total)+'</span>'+
       (o.status==='done'
@@ -10512,7 +10580,7 @@ function finishedOrderRowHTML(o){
   return '<div class="finished-row'+(open?' open':'')+'" data-finished-row="'+esc(o.id)+'">'+
     '<button type="button" class="finished-head" data-finished-toggle="'+esc(o.id)+'" '+
     'aria-expanded="'+open+'">'+
-    '<span class="fh-table">'+(isTakeawayOrder(o)?'🥡 '+esc(takeawayNo(o)||langPick('外带','Takeaway')):'T'+esc(o.table_no))+'</span>'+
+    '<span class="fh-table">'+(isTakeawayOrder(o)?'🥡 '+(takeawayNoHTML171(o)||langPick('外带','Takeaway')):'T'+esc(o.table_no))+'</span>'+
     '<span class="fh-times"><span>'+langPick('下单','Ordered')+' '+esc(fmtDateTime(o.created_at).slice(0,16))+'</span><span>'+langPick('结束','Ended')+' '+esc(fmtDateTime(orderEndTime157(o)).slice(0,16))+'</span></span>'+
     '<span class="badge '+badge+'">'+state+'</span>'+
     '<span class="fh-total">'+money(o.total)+'</span>'+
@@ -10520,15 +10588,21 @@ function finishedOrderRowHTML(o){
     '<div class="finished-detail" data-finished-detail="'+esc(o.id)+'"'+(open?'':' hidden')+'>'+
     '<div class="oc-time">#'+esc(shortOrderNo(o))+
     (isTakeawayOrder(o)
-      ? ' · 🥡 '+langPick('外带','TAKEAWAY')+(o.pickup_no?' '+esc(takeawayNo(o)):'')+
+      ? ' · 🥡 '+langPick('外带','TAKEAWAY')+(o.pickup_no?' '+takeawayNoHTML171(o):'')+
         (takeawayContactText(o)?' · '+esc(takeawayContactText(o)):'')
       : ' · '+esc(tableLabel(o.table_no)))+
     (o.modified_at?' · <span class="modified-badge">'+langPick('已修改','Modified')+'</span>':'')+'</div>'+
-    '<div style="margin-top:8px">'+sortedBillItems157(o.items||[]).map(it=>
+    /* deploy172: a lone done+paid dine-in round sits in Finished,
+       not on a merchant card; render the tickable merged bill
+       (progress + checkboxes) there so merchant rollback still
+       works after the KDS rollback card is gone. Delivered /
+       cancelled stay static below. */
+    (o.status==='done' ? mergedBillHTML159(o,isTakeawayOrder(o))
+    : '<div style="margin-top:8px">'+sortedBillItems157(o.items||[]).map(it=>
       '<div class="order-line"><span><b>'+dishNameHTML(it)+'</b> × '+it.qty+
       (it.remark?' <span class="r lang-keep">'+esc(it.remark)+'</span>':'')+
       '</span><span>'+itemAmountHTML(it)+'</span></div>'+
-      toppingsHTML(it,o.items)).join('')+'</div>'+
+      toppingsHTML(it,o.items)).join('')+'</div>')+
     ((o.return_items||[]).map(r=>'<div class="order-line" style="color:#c0392b"><span>↩ 退货 '+dishNameHTML(r)+' x'+r.qty+'</span><span>-'+money(r.amount||0)+'</span></div>').join(''))+
     '<div class="sum-row grand"><span>'+langPick('合计','Total')+'</span><span>'+money(o.total)+'</span></div>'+
     '<div class="finished-actions no-print">'+
@@ -10822,7 +10896,7 @@ function openReturnItems(orderId){if(__activeModal && __activeModal.priority>2)r
       'data-return-qty="'+esc(it.id)+'" data-unit-price="'+Number(it.price||0)+'"></div>';}).join('');
   const mask=document.createElement('div'); mask.className='confirm-mask';
   mask.innerHTML='<div class="confirm-box"><h3>Return items 退货 · Table '+
-    esc(takeawayNo(o)||(o.table_no?'Table '+o.table_no:langPick('外带','Takeaway')))+'</h3>'+rows+'<input id="ret-reason" placeholder="Refund reason 退款原因（必填）" style="width:100%;margin:8px 0">'+
+    (takeawayNoHTML171(o)||(o.table_no?'Table '+esc(o.table_no):langPick('外带','Takeaway')))+'</h3>'+rows+'<input id="ret-reason" placeholder="Refund reason 退款原因（必填）" style="width:100%;margin:8px 0">'+
     '<div id="ret-preview" style="font-size:24px;color:#C9A227;font-weight:900">'+money(0)+'</div><div class="confirm-actions"><button type="button" class="ghost-btn" id="ret-cancel">Cancel 取消</button>'+
     '<button type="button" class="confirm-go" id="ret-save">Confirm return 确认退货</button></div></div>';
   const retEntry=openModal(mask,{priority:2});
@@ -10971,22 +11045,20 @@ function kdsTimerClass(ms){ return ms>=10*60000?'late':(ms>=5*60000?'warn':''); 
 function kdsCardHTML(o){
   const cooking=o.status==='cooking'||o.status==='served';
   const awaiting=isTakeawayOrder(o)&&o.status==='confirmed'&&isPaid(o);
-  const justDone=o.status==='done'; /* deploy167 rollback window */
   const ms=kdsElapsedMs(o);
   return '<article class="kds-card '+(cooking?'cooking':'pending')+
     (o._isAddOn?' add-on':'')+(o._flash?' flash':'')+
     '" data-kds-card="'+esc(o.id)+'">' +
     '<div class="kds-card-head"><div class="kds-table kds-table-big">'+
     (isTakeawayOrder(o)
-      ? '<span style="font-size:34px;font-weight:900">🥡 '+esc(takeawayNo(o)||langPick('外带','TAKEAWAY'))+'</span>'+
+      ? '<span style="font-size:34px;font-weight:900">🥡 '+(takeawayNoHTML171(o)||langPick('外带','TAKEAWAY'))+'</span>'+
         '<small>'+langPick('外带','Takeaway')+(takeawayContactText(o)?' · '+esc(takeawayContactText(o)):'')+
         (o.addon_count?' · '+langPick('加餐','Add-on')+'×'+o.addon_count:'')+'</small>'
       : esc(tableLabel(o.table_no))+
         '<small>#'+esc(shortOrderNo(o))+'</small>')+
     '</div>' +
     '<div class="kds-meta"><span class="kds-status">'+
-      (justDone?langPick('已完成 · 可撤销打勾','Done · tap item to uncheck')
-        :awaiting?langPick('已付款待制作','Paid · awaiting kitchen'):cooking?langPick('制作中','Cooking'):langPick('堂食待接单','Dine-in pending'))+'</span>' +
+      (awaiting?langPick('已付款待制作','Paid · awaiting kitchen'):cooking?langPick('制作中','Cooking'):langPick('堂食待接单','Dine-in pending'))+'</span>' +
     (o._roundNo>1?'<br><span class="kds-addon-badge">'+langPick('加菜第'+o._roundNo+'轮','Add-on Round '+o._roundNo)+'</span>'
       :'<br><span class="kds-addon-badge">'+langPick('第一轮','Round 1')+'</span>') +
     '<div class="kds-timer '+kdsTimerClass(ms)+'" data-kds-timer="'+esc(o.created_at)+'">'+
@@ -10997,14 +11069,14 @@ function kdsCardHTML(o){
     '<div class="kds-items">' + checkListHTML157(o,true) + '</div>' +
 
     '<div class="kds-actions no-print">' +
-      (justDone
-        ? '<button class="kds-main" disabled>'+langPick('已完成','Done')+'</button>'
-        : isTakeawayOrder(o)
+      (isTakeawayOrder(o)
         ? (awaiting
           ? '<button class="kds-main" data-tw-action="start" data-id="'+esc(o.id)+'">'+langPick('开始制作','Start')+'</button>'
           : '<button class="kds-main" data-tw-action="ready" data-id="'+esc(o.id)+'">'+langPick('完成可取餐','Ready')+'</button>')
         : cooking
         ? '<button class="kds-main" data-status="done" data-id="'+esc(o.id)+'">'+langPick('完成出餐','Done')+'</button>'
+        : (kitchenMode||staffRole()==='kitchen')
+        ? '<button class="kds-main" disabled>'+langPick('待商家接单','Waiting for merchant to accept')+'</button>'
         : '<button class="kds-main" data-status="cooking" data-id="'+esc(o.id)+'">'+langPick('开始制作','Start')+'</button>') +
       (uncheckedDrinks158(o).length
         ? '<button type="button" class="kds-remind160" data-remind-order="'+esc(o.id)+'">'+
@@ -11016,17 +11088,16 @@ function adminKitchenHTML(){
   annotateTableSessions(adminOrders);
   const active=dedupeOrders(adminOrders).filter(isKitchenOrder)
     .sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
-  /* deploy167 rollback: keep just-done orders on the KDS for
-     15 minutes so a mistaken last tick can be tapped again to
-     uncheck (status returns to cooking). Not part of the queue
-     counts/badge (isKitchenOrder unchanged); merchant card can
-     roll back any done order until delivered/cancelled. */
-  const recentDone=dedupeOrders(adminOrders).filter(o=>{
-    if(o.status!=='done'||!o.done_at) return false;
-    const age=Date.now()-parseDbTime(o.done_at).getTime();
-    return age>=-60000&&age<=15*60000;
-  }).sort((a,b)=>parseDbTime(b.done_at)-parseDbTime(a.done_at));
-  const kdsUnitsHTML=active.concat(recentDone).map(kdsCardHTML).join('');
+  /* deploy172 (hang): done orders leave the KDS immediately --
+     no 15-minute rollback card cluttering the kitchen queue
+     (deploy167 window removed). isKitchenOrder already excludes
+     done, and every completion path sets status='done' locally
+     before drawAdmin (last tick, Complete, takeaway Ready,
+     incl. offline queue), so the card disappears at once.
+     Merchant rollback is unchanged: the merchant card still
+     shows done orders tickable until delivered/cancelled, and
+     the Undo toast still restores a mistaken completion. */
+  const kdsUnitsHTML=active.map(kdsCardHTML).join('');
   /* deploy121: three distinct stages, no duplicate "To cook".
      Pending 待接单 = dine-in not accepted yet; To cook 待制作 =
      paid takeaway awaiting kitchen; Cooking 制作中 = on the stove.
@@ -11056,7 +11127,7 @@ function adminKitchenHTML(){
       '<button class="kds-tool" id="kds-fullscreen">'+langPick('全屏','Fullscreen')+'</button>' +
     '</div></div>' +
     (kitchenMode?'<p class="kds-note" style="color:var(--mut);font-size:12.5px;margin:0 0 10px">Kitchen mode stays on this tab until Exit with Admin PIN or the tab is closed — the Merchant link in this tab will still show this screen. 后厨模式留在本标签页，管理员密码退出或关标签页才解除；同标签打开商家链接仍是后厨屏。</p>':'') +
-    ((active.length||recentDone.length)
+    (active.length
       ? '<div class="kds-grid">'+kdsUnitsHTML+'</div>'
       : '<div class="kds-empty"><b>'+langPick('全部出餐','All clear')+'</b>'+langPick('暂无后厨订单','No kitchen orders')+'<br>'+langPick('新订单到会响铃并闪烁','New orders ring and flash')+'</div>') +
     '</section>';
@@ -11380,7 +11451,7 @@ function reconPanelHTML(st,orders){
     '" value="'+esc(v)+'" placeholder="0.00">'+
     (hint?'<div class="rh">'+hint+'</div>':'')+'</div>';
   /* deploy142: cancelled takeaway/no-table rows showed bare 号桌 */
-  const where=o=>isTakeawayOrder(o)?'Takeaway 外带 '+(esc(takeawayNo(o))||'—')
+  const where=o=>isTakeawayOrder(o)?'Takeaway 外带 '+(takeawayNoHTML171(o)||'—')
     :(o.table_no?'Table '+esc(o.table_no)+'号桌':'No table 无桌号');
   const orderLine=o=>where(o)+' · '+esc(STATUS[o.status]||o.status)+
     ' · '+reconMoney(o.total)+' · '+(isPaid(o)?'Paid 已付':'Unpaid 未付')+
@@ -11652,7 +11723,7 @@ function closingAllOrdersHTML(){
   const shown=filter==='preopen'?pre:filter==='counted'?counted:
     filter==='cancelled'?cancelled:all;
   const where=o=>isTakeawayOrder(o)
-    ?'Takeaway 外带 '+(esc(takeawayNo(o))||'—')
+    ?'Takeaway 外带 '+(takeawayNoHTML171(o)||'—')
     :(o.table_no?'Table '+esc(o.table_no)+'号桌':'No table 无桌号');
   const items=o=>(o.items||[]).map(it=>
     esc((it.name_en||dishEn(it)||it.name||'')+' '+(it.name||''))+
@@ -13180,6 +13251,9 @@ function bindAdminTab(){
       if(action==='cancel'){ o.status='cancelled'; o.paid=false; o.paid_method=''; }
       logOperation('takeaway_transition',{id,action});
       toast('Updated 已更新 · '+takeawayNo(o));
+      /* deploy172: redraw now so a Ready takeaway leaves the KDS
+         immediately instead of waiting for the refresh fetch. */
+      drawAdmin();
       refreshAdmin(false,action==='cancel');
     }catch(e){
       const cur=findAdminOrder(id)||o;
@@ -13221,6 +13295,12 @@ function bindAdminTab(){
     if(orderActionBusy.has(String(id))) return;
     const o=findAdminOrder(id); if(!o) return;
     const prev=o.status;
+    /* deploy171: kitchen cannot start a pending dine-in order;
+       merchant must accept first (server guard in deploy171.sql). */
+    if(next==='cooking'&&prev==='pending'&&!isTakeawayOrder(o)
+       &&(kitchenMode||staffRole()==='kitchen')){
+      toast(langPick('待商家接单后才能开始制作',
+        'Waiting for merchant to accept before cooking')); return; }
     let locked=false;
     try{
       /* deploy168: Complete auto-checks all after one confirm
@@ -13283,7 +13363,10 @@ function bindAdminTab(){
               it.remind_at=null; }}); }});
         o.status=next; drawAdmin();
         toast('Offline — queued 离线已排队，恢复网络自动同步');
-      }else toast('操作失败：'+e.message);
+      }else toast(/ORDER_PENDING_ACCEPT/.test(String(e.message||e))
+        ? langPick('待商家接单后才能开始制作',
+            'Waiting for merchant to accept before cooking')
+        : '操作失败：'+e.message);
     }
     finally{
       if(locked){ orderActionBusy.delete(String(id));
@@ -13835,6 +13918,11 @@ function takeawayNo(o){ if(!o||!o.pickup_no) return '';
   if(!d) return o.pickup_no;
   const biz=new Date(Date.now()+8*3600e3-4*3600e3).toISOString().slice(0,10);
   return d===biz?o.pickup_no:(o.pickup_no+'\u00b7'+d.slice(8,10)+'/'+d.slice(5,7)); }
+/* deploy171: HTML display version -- stale-date suffix small.
+   Plain takeawayNo() stays for toast/CSV/canvas-print/identity. */
+function takeawayNoHTML171(o){ const full=takeawayNo(o); if(!full) return '';
+  const i=full.indexOf('\u00b7'); if(i<0) return esc(full);
+  return esc(full.slice(0,i))+'<small class="tw-date171">'+esc(full.slice(i))+'</small>'; }
 /* deploy162 NOTE (duplicate pickup numbers): pickup_no (A001...)
    repeats every business day BY DESIGN. The server guard is the
    unique index orders_pickup_no_unique_idx on (pickup_date,
@@ -14003,7 +14091,7 @@ function twMyOrdersHTML(currentId){
   const row=x=>'<button type="button" class="ghost-btn" data-tw-my="'+esc(x.id)+
       '" style="display:flex;justify-content:space-between;width:100%;margin-top:8px'+
       (String(x.id)===String(currentId)?';outline:3px solid #178a52':'')+'">'+
-      '<span style="font-size:22px;font-weight:900">'+esc(takeawayNo(x)||'外带单')+'</span>'+
+      '<span style="font-size:22px;font-weight:900">'+(takeawayNoHTML171(x)||'外带单')+'</span>'+
       '<span>'+esc(x.status==='delivered'?'delivered 已交付':x.status||'查看状态')+reviewHistoryHTML165(x.id)+'</span></button>';
   const active=list.filter(x=>x.status!=='delivered'),done=list.filter(x=>x.status==='delivered');
   return '<div class="card" style="margin:12px 0"><b>My orders 我的订单（'+list.length+'）</b>'+
@@ -14190,7 +14278,7 @@ function printTakeawayAddonReceipt(o){
     total:Math.round(items.reduce((s,it)=>s+it.price*it.qty,0)*100)/100});
   const html='<div class="receipt">'+
     '<div class="rc-center" style="font-size:44px;font-weight:900;line-height:1.1">'+
-    esc(takeawayNo(o)||'TAKEAWAY')+'</div>'+
+    (takeawayNoHTML171(o)||'TAKEAWAY')+'</div>'+
     '<div class="rc-table">ADD-ON <span class="rc-zh">加餐补打</span></div>'+
     (takeawayContactText(o)
       ? '<div class="rc-meta rc-center">'+esc(takeawayContactText(o))+'</div>' : '')+
@@ -14318,7 +14406,7 @@ async function twShowStatus(saved,known){
         '<main class="no-cart"><div class="card" style="text-align:center">'+
         '<div style="font-size:20px;font-weight:800">🥡 Takeaway 外带 · Your number 你的取餐号</div>'+
         '<div style="font-size:84px;font-weight:900;line-height:1.05;letter-spacing:2px">'+
-        esc(takeawayNo(order)||('#'+shortOrderNo(order)))+'</div>'+
+        (takeawayNoHTML171(order)||('#'+shortOrderNo(order)))+'</div>'+
         '<div style="font-size:26px;font-weight:900;margin:10px 0;'+
         (order.status==='done'?'background:#178a52;color:#fff;border-radius:14px;padding:12px':'')+'">'+
         (order.status==='done'?'🔔 ':'')+esc(twStatusLabel(order))+'</div>'+
