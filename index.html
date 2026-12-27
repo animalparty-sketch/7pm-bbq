@@ -2111,13 +2111,17 @@ document.addEventListener('DOMContentLoaded',()=>{
 });
 
 let toastT=null;
-function toast(msg){ const t=document.getElementById('toast');
+function toast(msg,keep162){ const t=document.getElementById('toast');
   const hdr=document.querySelector('header.top');
   t.style.setProperty('--toast-top',((hdr?hdr.getBoundingClientRect().bottom:88)+8)+'px');
   let _m=String(msg||'');
   if(/[A-Z]{3,}_[A-Z_]+/.test(_m) && typeof customerErrorText==='function') _m=customerErrorText(new Error(_m));
   _m=_m.replace(/[:：]\s*[A-Z][A-Z_]{2,}\b/g,'').replace(/\b(failed to fetch|networkerror|load failed)\b/gi,'网络不好');
-  t.textContent=langTransformText(_m);
+  /* deploy162: keep162 = message already in the chosen language
+     except proper dish names (drink-block list); the pure-language
+     transform stripped Chinese-only drink names in EN mode (and
+     English names in ZH mode), leaving a bare "x1" warning. */
+  t.textContent=keep162?_m:langTransformText(_m);
   t.classList.add('show'); clearTimeout(toastT);
   toastT=setTimeout(()=>t.classList.remove('show'),Math.min(8000,2600+Math.max(0,_m.length-40)*60)); }
 function priceInputValue(n){ const v=Number(n); return isFinite(v)?v.toFixed(2):''; }
@@ -2274,6 +2278,52 @@ function dishNameHTML(x){
   if(uiLang==='en') return '<span class="lang-keep">'+esc(en||zh)+'</span>';
   if(uiLang==='zh') return '<span class="lang-keep">'+esc(zh||en)+'</span>';
   return '<span class="lang-keep">'+(en&&en!==zh ? esc(en)+'<span class="name-zh">'+esc(zh)+'</span>' : esc(zh||en))+'</span>';
+}
+/* deploy162: ONE name resolver for modify history + drink block.
+   Order/change rows can carry a blank name (English-only or manual
+   rows, pre-name_en history entries). Fall back in order: the row's
+   own name/name_en (+ NAME_EN map), sibling pools (current items,
+   prev_items, history entry items) matched by menu_item_id, then
+   the menu itself by id, then menu by exact name (fills the other
+   language). Callers must still wrap the result in .lang-keep (or
+   toast keep162) or the pure-language walker blanks it again --
+   that walker, not missing data, was the blank-name bug. */
+function itemName162(x,pools,fallbackZh,fallbackEn){
+  const parts=o=>{
+    if(!o) return null;
+    const zh=String(o.name||'').trim();
+    const en=String(o.name_en||NAME_EN[zh]||'').trim();
+    return (zh||en)?{zh,en}:null;
+  };
+  const preferred=o=>{ const q=parts(o); if(!q) return '';
+    return uiLang==='en'?q.en:uiLang==='zh'?q.zh:
+      (q.en&&q.en!==q.zh?q.en+' '+q.zh:(q.zh||q.en)); };
+  const any=o=>{ const q=parts(o); if(!q) return '';
+    return uiLang==='en'?(q.en||q.zh):uiLang==='zh'?(q.zh||q.en):
+      (q.en&&q.en!==q.zh?q.en+' '+q.zh:(q.zh||q.en)); };
+  const mid=x&&(x.menu_item_id||x.id);
+  const norm=v=>String(v||'').trim().toLowerCase();
+  const candidates=[x];
+  for(const pool of (pools||[])){
+    const hit=(pool||[]).find(it=>mid&&it.menu_item_id&&
+      String(it.menu_item_id)===String(mid));
+    if(hit) candidates.push(hit);
+  }
+  try{
+    const menu=(typeof menuCacheAll==='function'?menuCacheAll():[])||[];
+    const byId=menu.find(m=>mid&&String(m.id)===String(mid));
+    if(byId) candidates.push(byId);
+    const byName=menu.find(m=>
+      (x&&x.name&&norm(m.name)===norm(x.name))||
+      (x&&x.name_en&&norm(m.name_en)===norm(x.name_en)));
+    if(byName) candidates.push(byName);
+  }catch(e){}
+  /* preferred language first across ALL sources (a row carrying
+     only name_en must not block the menu's Chinese name in ZH
+     mode), then any language, then the generic fallback. */
+  for(const c of candidates){ const got=preferred(c); if(got) return got; }
+  for(const c of candidates){ const got=any(c); if(got) return got; }
+  return langPick(fallbackZh||'菜品',fallbackEn||'Item');
 }
 /* ---- dish photo 商品图：有图显示照片，没图回退 emoji ---- */
 function safeImageUrl(u){
@@ -6229,6 +6279,24 @@ function maybeReviewPrompt(order,tracked){
   if(document.querySelector('.confirm-mask')){ setTimeout(()=>maybeReviewPrompt(order,tracked),1200); return; }
   showReviewPrompt(order);
 }
+/* deploy162: takeaway rating prompt on Delivered. The old gate
+   also required NO other open takeaway order on this device, so a
+   delivered order never prompted while a second order was still
+   cooking -- and by the time that finished, the customer had left
+   the status page. Delivered + not yet prompted is enough (the
+   prompt is closeable for takeaway). Also called from My Orders
+   (menu page) for today's delivered orders, so going back to the
+   menu does not lose the prompt. */
+function maybeTwReview162(order){
+  if(!order||order.status!=='delivered'||reviewPromptOpen) return;
+  if(reviewPromptedIds().includes(String(order.id))) return;
+  if(document.querySelector('.confirm-mask')){
+    setTimeout(()=>maybeTwReview162(order),1200); return; }
+  setTimeout(()=>{ if(!reviewPromptOpen&&
+      !reviewPromptedIds().includes(String(order.id))&&
+      !document.querySelector('.confirm-mask'))
+    showReviewPrompt(order,{closeable:true}); },300);
+}
 function finishPaidSession(table){
   const key=String(table||'');
   clearInterval(custPoll); custPoll=null;
@@ -8194,7 +8262,10 @@ function confirmPrintedBill(o,orders,printFn){
   return new Promise(resolve=>{
     const mask=document.createElement('div'); mask.className='confirm-mask'; mask.id='merchant-confirm';
     mask.innerHTML='<div class="confirm-box"><h3>Bill printed? 已打印账单？</h3>'+
-      '<div class="confirm-meta">Table '+esc(o.table_no)+' · '+esc(o.table_no)+' 号桌<br><b>'+money(o.total)+'</b></div>'+
+      '<div class="confirm-meta">'+(isTakeawayOrder(o)
+        ? '🥡 Takeaway 外带 · Pickup 取餐号 <b>'+esc(takeawayNo(o)||'')+'</b>'
+        : 'Table '+esc(o.table_no)+' · '+esc(o.table_no)+' 号桌')+
+      '<br><b>'+money(o.total)+'</b></div>'+
       '<div class="confirm-actions" style="flex-direction:column;align-items:stretch">'+
       '<button type="button" class="confirm-back" id="confirm-print-first" style="width:100%;padding:15px">Print first 先打印账单</button>'+
       '<button type="button" class="confirm-go" id="confirm-go" style="width:100%;padding:15px">Already printed, mark paid 已打印，标记已付款</button>'+
@@ -8747,10 +8818,19 @@ function uncheckedDrinks158(o){
 }
 function drinkBlockGuard158(orders,actionZh,actionEn){
   const bad=[];
-  (orders||[]).forEach(o=>uncheckedDrinks158(o).forEach(it=>bad.push(it)));
+  (orders||[]).forEach(o=>uncheckedDrinks158(o)
+    .forEach(it=>bad.push({it,pool:o.items})));
   if(!bad.length) return false;
-  toast(langPick('⚠ 饮料还没上，不能'+actionZh+'：','⚠ Drinks not served yet, cannot '+actionEn+': ')+
-    bad.map(it=>(it.name||it.name_en||'')+' ×'+it.qty).join('、'));
+  /* deploy162: real names via menu fallback, same drink merged,
+     toast keep162 so the language transform cannot strip them. */
+  const merged=new Map();
+  bad.forEach(({it,pool})=>{
+    const name=itemName162(it,[pool],'饮料','Drink');
+    merged.set(name,(merged.get(name)||0)+(Number(it.qty)||0));
+  });
+  toast(langPick('⚠ 饮料还没上，不能'+actionZh+'：',
+      '⚠ Drinks not served yet, cannot '+actionEn+': ')+
+    [...merged.entries()].map(([name,qty])=>name+' ×'+qty).join('、'),true);
   return true;
 }
 function cashPayableHTML158(amount){
@@ -8803,26 +8883,17 @@ function orderEndTime157(o){
 }
 function modifyHistoryHTML157(o){
   /* deploy158: readable lines, deduped split rows, clear names */
-  const nameOf=(id,fallback,fallbackEn,entry)=>{
-    const pick=x=>x&&(x.name||x.name_en)
-      ?(uiLang==='en'?(x.name_en||x.name):(x.name||x.name_en)):null;
-    const direct=pick({name:fallback,name_en:fallbackEn});
-    if(direct) return direct;
-    const pools=[o.items,o.prev_items,entry&&entry.items,entry&&entry.prev_items];
-    for(const pool of pools){
-      const it=(pool||[]).find(x=>String(x.menu_item_id)===String(id));
-      const got=pick(it); if(got) return got;
-    }
-    try{ const d=(typeof menuCacheAll==='function'?menuCacheAll():[])
-      .find(m=>String(m.id)===String(id));
-      if(d) return uiLang==='en'?(d.name_en||d.name):(d.name||d.name_en); }catch(e){}
-    return langPick('菜品','Item');
-  };
+  const nameOf=(id,fallback,fallbackEn,entry)=>
+    itemName162({menu_item_id:id,name:fallback,name_en:fallbackEn},
+      [o.items,o.prev_items,entry&&entry.items,entry&&entry.prev_items]);
   const line=(name,from,to,desc)=>{
     from=Number(from)||0; to=Number(to)||0;
     if(from===to) return '';
     const verb=to===0?langPick('删','Delete'):from===0?langPick('加','Add'):langPick('改','Change');
-    return '<div>'+verb+' <b>'+esc(name)+'</b>'+(desc?' ('+esc(desc)+')':'')+
+    /* deploy162: lang-keep -- without it the pure-language walker
+       blanked Chinese dish names in EN mode (blank modify history) */
+    return '<div>'+verb+' <b class="lang-keep">'+esc(name)+'</b>'+
+      (desc?' (<span class="lang-keep">'+esc(desc)+'</span>)':'')+
       ' ×'+from+'→×'+to+'</div>';
   };
   const descOf=c=>{
@@ -8850,7 +8921,7 @@ function modifyHistoryHTML157(o){
   }else if(o.prev_items&&o.prev_items.length){
     const agg=list=>{ const m=new Map();
       (list||[]).forEach(it=>{ const k=String(it.menu_item_id||it.name||'');
-        const cur=m.get(k)||{name:nameOf(it.menu_item_id,it.name),qty:0};
+        const cur=m.get(k)||{name:nameOf(it.menu_item_id,it.name,it.name_en),qty:0};
         cur.qty+=Number(it.qty)||0; m.set(k,cur); }); return m; };
     const prev=agg(o.prev_items), cur=agg(o.items);
     const lines=[];
@@ -10419,8 +10490,10 @@ function drawMerchantModify(){
     if(!items.length){ toast('Order cannot be empty 订单不能为空'); return; }
     const total=merchantEditTotal(), orderId=merchantEdit.orderId;
     const table=merchantEdit.table_no;
+    const pickup162=merchantEdit.pickup_no, type162=merchantEdit.order_type;
     if(merEntry) merEntry.detach(); else mask.remove();
-    if(!await confirmMerchantAction({table_no:table,total},
+    if(!await confirmMerchantAction(
+      {table_no:table,pickup_no:pickup162,order_type:type162,total},
       'Save modified order?','确认保存修改？','Save','保存',false,'Cancel','取消')){
       if(__activeModal && __activeModal.priority>=3){
         toast('Modify kept — reopen to continue 修改已保留，请重新打开');
@@ -10434,7 +10507,11 @@ function drawMerchantModify(){
         merchantEdit=null; refreshAdmin(false); return;
       }
       merchantEdit=null;
-      toast('Order modified 订单已修改 · Table '+table+' 号桌');
+      /* deploy162: takeaway table_no is null -- toast the pickup
+         number, never "Table null 号桌" */
+      toast(type162==='takeaway'||!table
+        ? 'Order modified 订单已修改 · Takeaway 外带 '+(pickup162||'')
+        : 'Order modified 订单已修改 · Table '+table+' 号桌');
       refreshAdmin(false);
     }catch(e){
       toast('Modify failed 修改失败：'+e.message+
@@ -10456,7 +10533,7 @@ function openReturnItems(orderId){if(__activeModal && __activeModal.priority>2)r
       'data-return-qty="'+esc(it.id)+'" data-unit-price="'+Number(it.price||0)+'"></div>';}).join('');
   const mask=document.createElement('div'); mask.className='confirm-mask';
   mask.innerHTML='<div class="confirm-box"><h3>Return items 退货 · Table '+
-    esc(o.pickup_no||('Table '+o.table_no))+'</h3>'+rows+'<input id="ret-reason" placeholder="Refund reason 退款原因（必填）" style="width:100%;margin:8px 0">'+
+    esc(o.pickup_no||(o.table_no?'Table '+o.table_no:langPick('外带','Takeaway')))+'</h3>'+rows+'<input id="ret-reason" placeholder="Refund reason 退款原因（必填）" style="width:100%;margin:8px 0">'+
     '<div id="ret-preview" style="font-size:24px;color:#C9A227;font-weight:900">'+money(0)+'</div><div class="confirm-actions"><button type="button" class="ghost-btn" id="ret-cancel">Cancel 取消</button>'+
     '<button type="button" class="confirm-go" id="ret-save">Confirm return 确认退货</button></div></div>';
   const retEntry=openModal(mask,{priority:2});
@@ -13375,6 +13452,14 @@ function bindAdminTab(){
    status needs the unguessable token kept on this device. */
 function isTakeawayOrder(o){ return !!o && o.order_type==='takeaway'; }
 function takeawayNo(o){ return (o&&o.pickup_no)||''; }
+/* deploy162 NOTE (duplicate pickup numbers): pickup_no (A001...)
+   repeats every business day BY DESIGN. The server guard is the
+   unique index orders_pickup_no_unique_idx on (pickup_date,
+   pickup_seq) + atomic next_takeaway_pickup_no() allocation (see
+   takeaway-pickup-number.sql; noted in deploy162.sql). Frontend
+   identity is always the order id -- never dedupe, merge or look
+   up orders by pickup_no alone, or yesterday's A003 and today's
+   A003 collapse into one. */
 function takeawayContactText(o){
   return [o&&o.customer_name,o&&o.customer_phone].filter(Boolean).join(' · ');
 }
@@ -13547,6 +13632,15 @@ function twBindMyOrders(){
     const saved=twMyOrders().find(x=>String(x.id)===b.dataset.twMy);
     if(saved){ clearInterval(twPoll); twShowStatus(saved); }
   });
+  /* deploy162: delivered today + not yet prompted -> rating prompt
+     even from the menu/My Orders list, not only the status page */
+  const done162=twMyOrders().find(x=>x.status==='delivered'&&
+    twIsTodayMYT(x.at)&&!reviewPromptedIds().includes(String(x.id)));
+  /* never wipe a cart the customer is building for a new order:
+     showReviewPrompt clears carts, so wait until it is empty */
+  if(typeof cart!=='undefined'&&Object.keys(cart||{}).length) return;
+  if(done162) maybeTwReview162({id:done162.id,status:'delivered',
+    pickup_no:done162.pickup_no||'',table_no:null,items:[]});
 }
 async function renderTakeaway(forceMenu){
   orderingMode='takeaway';
@@ -13886,14 +13980,9 @@ async function twShowStatus(saved,known){
         '</div></main>';
     }
     twBindMyOrders();
-    const twOthersOpen=twMyOrders().some(x=>
-      String(x.id)!==String(order&&order.id) &&
-      !['cancelled','delivered'].includes(x.status));
-    if(order&&order.status==='delivered' && !twOthersOpen && !reviewPromptOpen &&
-       !reviewPromptedIds().includes(String(order.id)))
-      setTimeout(()=>{ if(!reviewPromptOpen &&
-        !reviewPromptedIds().includes(String(order.id)))
-        showReviewPrompt(order,{closeable:true}); },300);
+    /* deploy162: prompt on delivered even if another takeaway
+       order is still open (see maybeTwReview162) */
+    if(order) maybeTwReview162(order);
     const twEdit=async(items)=>{
       try{
         let o;
