@@ -6332,7 +6332,6 @@ function drawDrawer(){
   /* deploy178: reopening the cart during cooldown must show the
      countdown on the submit button immediately, not only after
      a doomed tap. */
-  if(typeof showCooldown164==='function') showCooldown164();
 }
 /* deploy164/170: order cooldown (default 3s per device, server
    RATE_LIMIT_TOO_FAST) looked like "add-on order broken": guest
@@ -6346,23 +6345,7 @@ function orderCooldownLeft164(){
   return Math.max(0,Math.ceil(cool-(Date.now()-last)/1000));
 }
 let cooldownTimer164=null;
-function showCooldown164(){
-  const left=orderCooldownLeft164(); if(left<=0) return false;
-  toast(langPick('刚下过单，请等 '+left+' 秒再加菜，购物车不会丢',
-                 'Just ordered — wait '+left+'s to add more, your cart is kept'),true);
-  clearInterval(cooldownTimer164);
-  const tick=()=>{
-    const btn=document.getElementById('submit-order');
-    const l=orderCooldownLeft164();
-    if(!btn||!cartCount()){ clearInterval(cooldownTimer164); return; }
-    if(l>0){ btn.disabled=true;
-      btn.textContent=langPick('请等 '+l+' 秒再下单','Wait '+l+'s to order'); }
-    else{ clearInterval(cooldownTimer164); btn.disabled=false;
-      btn.textContent=langPick('下单','Order')+' · '+money(cartTotal()); }
-  };
-  tick(); cooldownTimer164=setInterval(tick,500);
-  return true;
-}
+function showCooldown164(){ const left=orderCooldownLeft164(); if(left<=0) return false; toast(langPick('刚下过单，稍等一下再加菜，购物车不会丢','Just ordered — wait a moment to add more, your cart is kept'),true); return true; }
 async function submitOrder(){
   if(submittingOrder) return;
   submittingOrder=true;
@@ -6960,19 +6943,6 @@ async function renderOrderStatus(orderId){
     };
     const addMoreBtn=document.getElementById('add-more');
     if(addMoreBtn && !addMoreBtn.dataset.rescanScan) addMoreBtn.onclick = goMenu;
-    /* deploy179: cooldown countdown where the guest actually is
-       right after ordering -- the Add button on the status page,
-       not only inside the cart drawer they may open too late. */
-    if(addMoreBtn && !addMoreBtn.dataset.rescanScan &&
-       typeof orderCooldownLeft164==='function' && orderCooldownLeft164()>0){
-      const tick179=()=>{ const l=orderCooldownLeft164();
-        if(!document.body.contains(addMoreBtn)){ clearInterval(window.__cool179); return; }
-        if(l>0){ addMoreBtn.disabled=true;
-          addMoreBtn.textContent=langPick('请等 '+l+' 秒再加菜','Wait '+l+'s to add more'); }
-        else{ clearInterval(window.__cool179); addMoreBtn.disabled=false;
-          addMoreBtn.textContent='+ Add 加菜'; } };
-      tick179(); clearInterval(window.__cool179);
-      window.__cool179=setInterval(tick179,500); }
     const newOrderBtn=document.getElementById('new-order');
     if(newOrderBtn) newOrderBtn.onclick = ()=>{
       forgetCustomerOrder(o.table_no,o.id); goMenu();
