@@ -2435,8 +2435,12 @@ function deviceCooldownMinutes(){
   return [0,15,30,60].includes(n) ? n : 30;
 }
 function orderCooldownSeconds(){
-  const n=parseInt(LS.get('qr_order_cooldown_seconds',30));
-  return [0,10,30,60].includes(n) ? n : 30;
+  /* deploy170: hang set order cooldown 30s -> 3s. 3 must be in
+     the allowed list everywhere or it coerces back to 30.
+     Cached 30 on guest phones is overwritten on load by
+     getOrderCooldown() once the server setting is 3. */
+  const n=parseInt(LS.get('qr_order_cooldown_seconds',3));
+  return [0,3,10,30,60].includes(n) ? n : 3;
 }
 function takeawayExpireMinutes(){
   /* deploy136 (Gemini P1-5): default 0 = unlimited. Backend is
@@ -4661,7 +4665,7 @@ const DB = {
       if(!rpc.missing && rpc.data && rpc.data.order_cooldown_seconds!=null){
         const v=rpc.data.order_cooldown_seconds;
         const n=parseInt(v&&typeof v==='object'?v.seconds:v);
-        if([0,10,30,60].includes(n)){
+        if([0,3,10,30,60].includes(n)){
           LS.set('qr_order_cooldown_seconds',n); return n; }
       }
     }catch(e){}
@@ -4669,7 +4673,7 @@ const DB = {
   },
   async saveOrderCooldown(n){
     n=parseInt(n);
-    if(![0,10,30,60].includes(n)) n=30;
+    if(![0,3,10,30,60].includes(n)) n=3;
     if(!LIVE){ LS.set('qr_order_cooldown_seconds',n);
       logOperation('order_cooldown',{seconds:n}); return n; }
     const rpc=await merchantRpc('merchant_save_order_cooldown',
@@ -5855,7 +5859,7 @@ async function renderCustomer(){
   syncCustomerStickyOffsets();
   tableOrdersCache=null; tableOrdersLoaded=false; tableOrdersError=false; tableOrdersSheetOpen=false;
   drawTableOrders(); refreshTableOrders();
-  try{ [menuCache] = await Promise.all([DB.getMenu(),DB.getRemarkSettings(),DB.getTableCount(),DB.getDeviceCooldown().catch(()=>30),DB.getDeviceIdle().catch(()=>15),DB.getOrderCooldown().catch(()=>30),DB.getTakeawayExpire().catch(()=>0),DB.getBusinessCutoff().catch(()=>4),refreshTableSessionStatus(false)]); tableInvalid=tableFromQR && !isValidTableNo(tableNo); }
+  try{ [menuCache] = await Promise.all([DB.getMenu(),DB.getRemarkSettings(),DB.getTableCount(),DB.getDeviceCooldown().catch(()=>30),DB.getDeviceIdle().catch(()=>15),DB.getOrderCooldown().catch(()=>3),DB.getTakeawayExpire().catch(()=>0),DB.getBusinessCutoff().catch(()=>4),refreshTableSessionStatus(false)]); tableInvalid=tableFromQR && !isValidTableNo(tableNo); }
   catch(e){
     document.getElementById('cust-main').innerHTML =
       '<div class="empty">Load failed 加载失败<br>'+esc(customerErrorText(e))+
@@ -6272,7 +6276,7 @@ function drawDrawer(){
     orderingMode==='takeaway' ? twSubmit : submitOrder;
   saveCart();
 }
-/* deploy164: order cooldown (default 30s per device, server
+/* deploy164/170: order cooldown (default 3s per device, server
    RATE_LIMIT_TOO_FAST) looked like "add-on order broken": guest
    ordered drinks, added food seconds later, tap did nothing
    visible. Track last successful submit on this device and
@@ -6405,10 +6409,15 @@ async function submitOrderOnce(){
       closeDrawer(); drawMenu(); drawCartBar();
       toast('Offline — order queued, will send when back online 离线已排队，恢复网络自动发送');
     }else if(msg.includes('RATE_LIMIT_TOO_FAST')){
+      /* deploy170: stale cached 0 while server cooldown >0 would
+         show no countdown at all; server just rejected, so its
+         cooldown is on -- assume hang's 3s until next sync. */
+      if(orderCooldownSeconds()<=0)
+        LS.set('qr_order_cooldown_seconds',3);
       if(orderCooldownLeft164()<=0)
         LS.set('qr_last_submit164_at',
-               Date.now()-(orderCooldownSeconds()-5)*1000);
-      showCooldown164();
+               Date.now()-Math.max(0,orderCooldownSeconds()-5)*1000);
+      if(!showCooldown164()) toast(customerErrorText(e));
     }else toast(customerErrorText(e));
   }
 }
@@ -12113,11 +12122,11 @@ function adminSettingsHTML(){
     '<button class="big-btn" data-biz-start-save data-target="s-business-start">Save business start 保存营业开始</button>' +
     '<div class="field"><label>Order cooldown 下单冷却（同一手机两单最小间隔，服务器强制）</label>' +
     '<select id="s-order-cooldown">' +
-    [0,10,30,60].map(n=>'<option value="'+n+'"'+
+    [0,3,10,30,60].map(n=>'<option value="'+n+'"'+
       (orderCooldownSeconds()===n?' selected':'')+'>'+
       (n===0?'Off 关闭':n+' sec '+n+' 秒')+'</option>').join('') +
     '</select></div>' +
-    '<p style="color:var(--mut);font-size:13px;line-height:1.6">Enforced by the server per device (default 30s); add-on orders inside the interval are rejected as too fast. Idempotent retries are exempt. 服务器按设备强制（默认30秒），间隔内加菜会被拒；断网重试不算。</p>' +
+    '<p style="color:var(--mut);font-size:13px;line-height:1.6">Enforced by the server per device (default 3s); add-on orders inside the interval are rejected as too fast. Idempotent retries are exempt. 服务器按设备强制（默认3秒），间隔内加菜会被拒；断网重试不算。</p>' +
     '<button class="big-btn" id="s-order-cooldown-save">Save order cooldown 保存下单冷却</button>' +
     '<div class="field"><label>Takeaway 外带下单（?app=takeaway）</label>' +
     '<select id="s-takeaway-open">' +
