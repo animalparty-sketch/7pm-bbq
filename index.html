@@ -2259,7 +2259,11 @@ const CAT_META = [
  {cat:'饮品',en:'Drinks',icon:'drinks',color:'#fbf5e6'},
  {cat:'甜品',en:'Desserts',icon:'desserts',color:'#fbf5e6'}];
 const CAT_COLORS = ['#fbf5e6'];
-function catOrderIndex(cat){
+function catNorm173(cat){ const c=String(cat||'').trim();
+  if(/^(甜点|甜品|糖水|desserts?|sweets?)$/i.test(c)) return '甜品';
+  if(/^(饮料|饮品|drinks?|beverages?)$/i.test(c)) return '饮品';
+  return c; }
+function catOrderIndex(cat){ cat=catNorm173(cat);
   const i=CAT_META.findIndex(c=>c.cat===cat||c.en===cat);
   return i<0?CAT_META.length:i;
 }
@@ -2296,7 +2300,7 @@ function dishEn(x){ if(!x) return '';
    ate the rest. When the row carries menu_item_id, recover the
    full name from the menu instead of showing the fragment.
    Legit one-char dishes keep theirs (menu name is the same). */
-const fragName171=v=>[...String(v||'').trim()].length===1;
+const fragName171=v=>{const t=String(v||'').trim();return [...t].length===1||/^[（(][^（）()]{1,2}[）)]$/.test(t);};
 function dishNames171(x){
   if(typeof x==='string') return {zh:x,en:NAME_EN[x]||''};
   let zh=String((x&&x.name)||'').trim();
@@ -5934,7 +5938,7 @@ async function renderCustomer(){
 function categories(){
   const cats = [];
   sortMenuItems(menuCache.filter(m=>m.available)).forEach(m=>{
-    const c=String(m.category||'').trim();
+    const c=catNorm173(m.category);
     if(c && !cats.includes(c)) cats.push(c); });
   return cats;
 }
@@ -6004,7 +6008,7 @@ function drawMenu(){
     '</div>';
   const showCats = curCat==='全部' ? cats : [curCat];
   showCats.forEach(cat=>{
-    const items = sortMenuItems(menuCache.filter(m=>m.available&&String(m.category||'').trim()===cat))
+    const items = sortMenuItems(menuCache.filter(m=>m.available&&catNorm173(m.category)===cat))
       .sort((a,b)=>(a.available?0:1)-(b.available?0:1));
     if(!items.length) return;
     html += '<div class="cat-title">'+catLabelHTML(cat)+'</div>';
@@ -7104,7 +7108,7 @@ async function renderModifyOrder(orderId){
       .filter(v=>String(orderRemark||'').split(/[、；;]/).map(x=>x.trim()).includes(v));
     html+=orderRemarkHTML(selChips,orderRemark,'data-edit-order-chip','data-edit-order-remark')+
       '<div class="sum-row grand"><span>Total 合计</span><span id="modify-total">'+money(total())+'</span></div></div>'+
-      '<button class="big-btn" id="save-modify">Save 保存 · '+money(total())+'</button>'+
+      ((Object.values(edit).some(it=>it.qty>0))?'<button class="big-btn" id="save-modify">Save 保存 · '+money(total())+'</button>':'<button class="big-btn" id="save-modify">'+langPick('整轮已删光：取消这一轮','All deleted: cancel this round')+'</button>')+
       '<button class="ghost-btn" id="cancel-modify">Back 返回</button>';
     main.innerHTML=html;
     { const applyModFilter=()=>{
@@ -7163,7 +7167,7 @@ async function renderModifyOrder(orderId){
           const mt=document.getElementById('modify-total');
           if(mt) mt.textContent=money(total());
           const sb=document.getElementById('save-modify');
-          if(sb) sb.textContent='Save 保存 · '+money(total()); }
+          if(sb) sb.textContent=Object.values(edit).some(x=>x.qty>0)?'Save 保存 · '+money(total()):langPick('整轮已删光：取消这一轮','All deleted: cancel this round'); }
         return; }
       captureQtyFocus(inp);
       setQty(inp.dataset.editQty,inp.value); restoreQtyFocus(); });
@@ -7217,8 +7221,13 @@ async function renderModifyOrder(orderId){
       const items=expandAllocItems(Object.values(edit).filter(it=>it.qty>0));
       items.forEach((it,i)=>it.remark=i===0
         ? (remarkSettings.mode==='off'?'':orderRemark) : '');
-      if(!items.length){ toast(langPick('本轮删光了：请取消订单，不能保存空单',
-        'All items deleted: cancel the order instead of saving an empty one'),true); return; }
+      if(!items.length){
+        if(await confirmDialog(langPick('取消这一轮？','Cancel this round?'),
+          langPick('整轮菜品已全部删掉，不能保存空单。确认取消这一轮？','All items deleted; an empty order cannot be saved. Cancel this round?'),
+          langPick('取消这一轮','Cancel round'),true)){
+          try{ const r173=await DB.customerCancelOrder(orderId); if(r173&&r173.ok){ forgetCustomerOrder(tableNo,orderId); toast(langPick('本轮已取消','Round cancelled')); } else toast(langPick('取消失败，请找店员','Cancel failed; ask staff'),true); renderOrderStatus(orderId); }
+          catch(e){ toast(customerErrorText(e),true); }
+        } return; }
       /* deploy165: a kept row whose dish was deleted from the menu
          (or manual row with no menu id) makes the server reject
          the WHOLE save (INVALID_ITEM) with no dish named. Name it
@@ -7646,6 +7655,22 @@ function printOrderReceipt(o){ return printReceipts([o],'both'); }
    Same code since deploy156; not a 157-165 change.
    Kitchen tickets stay: pending/cooking 打印小票 (both),
    KDS print (merchant), new-order auto-print (setting). */
+function previewBill173(html,printFn){
+  const mask=document.createElement('div'); mask.className='confirm-mask';
+  mask.innerHTML='<div class="confirm-box" style="max-height:90vh;overflow:auto"><h3>'+
+    langPick('账单预览（客户联）','Bill preview (customer copy)')+'</h3>'+
+    '<div style="background:#fff;padding:12px;border:1px solid var(--line)">'+html+'</div>'+
+    '<div class="confirm-actions"><button type="button" class="confirm-back" id="bill-prev-back">'+
+    langPick('返回','Back')+'</button><button type="button" class="confirm-go" id="bill-prev-print">'+
+    langPick('确认打印','Print')+'</button></div></div>';
+  let entry=null; let esc173=null; const done=()=>{ document.removeEventListener('keydown',esc173); if(entry)entry.close(); else mask.remove(); };
+  entry=openModal(mask,{priority:3}); if(!entry) return;
+  esc173=e=>{ if(e.key==='Escape') done(); }; document.addEventListener('keydown',esc173);
+  mask.querySelector('#bill-prev-back').onclick=done;
+  mask.querySelector('#bill-prev-print').onclick=()=>{ done();
+    if(printFn && !printFn()) toast('打印被浏览器拦截，请再点一次'); };
+  mask.addEventListener('click',e=>{ if(e.target===mask) done(); });
+}
 function printCustomerBill166(o){ return printReceipts([o],'customer'); }
 /* deploy155: manual orders printed unconditionally since
    deploy106/107 (before deploy109 opening), ignoring the
@@ -9066,15 +9091,30 @@ function isDrinkItem157(it){
         (it.name_en&&norm(m.name_en)===norm(it.name_en)));
     const cat=String((d&&(d.category_en||d.category))||it.category_en||it.category||'');
     const zh=String((d&&d.category)||it.category||'');
-    if(/drink|beverage|beer|wine/i.test(cat)||/饮|酒|威士忌|汽水|果汁|奶昔|冰沙/.test(zh)) return true;
-    if(d) return false; /* known menu dish, not a drink category */
+    if(/dessert|sweet/i.test(cat)||/甜品|甜点|糖水/.test(zh)) return false;
+    if(/drink|beverage|beer|wine|soda|juice/i.test(cat)||/饮|酒|汽水|果汁|奶昔|冰沙|威士忌/.test(zh)) return true;
+    if(d) return false; /* known menu dish, not a drink category (啤酒鸭 etc.) */
   }catch(e){}
   return /water|tea|coffee|cola|sprite|beer|wine|juice|soda|anchor|somersby|bottle|\b\d+\s*ml\b|水|茶|咖啡|酒|威士忌|汽水|果汁|奶昔|冰沙|可乐|雪碧|饮料|毫升|气泡|酸梅|茉莉|蜂蜜|柚子|水蜜桃|冰糖雪梨|葡萄味|白桃味|强爽|康师傅|老冰棍/i
     .test(String((it.name_en||'')+' '+(it.name||'')));
 }
+function isDessertItem173(it){
+  try{
+    const menu=(typeof menuCacheAll==='function'?menuCacheAll():[])||[];
+    const norm=v=>String(v||'').trim().toLowerCase();
+    const d=menu.find(m=>it.menu_item_id&&String(m.id)===String(it.menu_item_id))||
+      menu.find(m=>(it.name&&norm(m.name)===norm(it.name))||(it.name_en&&norm(m.name_en)===norm(it.name_en)));
+    const cat=String((d&&(d.category_en||d.category))||it.category_en||it.category||'');
+    const zh=String((d&&d.category)||it.category||'');
+    if(/dessert|sweet/i.test(cat)||/甜品|甜点|糖水/.test(zh)) return true;
+    if(d) return false;
+  }catch(e){}
+  return /dessert|ice cream|pudding|jelly|甜品|甜点|糖水|布丁|果冻|冰淇淋/i.test(String((it.name_en||'')+' '+(it.name||'')));
+}
+function itemGroup173(it){ return isDrinkItem157(it)?0:(isDessertItem173(it)?2:1); }
 function sortedBillItems157(items){
   return (items||[]).map((it,i)=>[it,i]).sort((a,b)=>
-    (isDrinkItem157(a[0])?0:1)-(isDrinkItem157(b[0])?0:1)||a[1]-b[1]).map(x=>x[0]);
+    itemGroup173(a[0])-itemGroup173(b[0])||a[1]-b[1]).map(x=>x[0]);
 }
 function uncheckedDrinks158(o){
   return (o&&o.items||[]).filter(it=>!it.checked_at&&isDrinkItem157(it));
@@ -9290,8 +9330,9 @@ function itemProgress172(o){
 function checkListHTML157(o,kds){
   const items=sortedBillItems157(o.items||[]);
   const groups=[
-    [langPick('饮料','Drinks'),items.filter(it=>!it.checked_at&&isDrinkItem157(it))],
-    [langPick('食物','Food'),items.filter(it=>!it.checked_at&&!isDrinkItem157(it))]];
+    [langPick('饮料','Drinks'),items.filter(it=>!it.checked_at&&itemGroup173(it)===0)],
+    [langPick('食物','Food'),items.filter(it=>!it.checked_at&&itemGroup173(it)===1)],
+    [langPick('甜点','Desserts'),items.filter(it=>!it.checked_at&&itemGroup173(it)===2)]];
   const done=items.filter(it=>it.checked_at);
   return itemProgress172(o)+groups.filter(g=>g[1].length).map(g=>
     '<div class="check-section-label">'+g[0]+'</div>'+
@@ -9362,8 +9403,9 @@ function mergedBillHTML159(o,tw){
       : '<div class="'+cls+' static159">'+inner+'</div>';
   };
   const groups=[
-    [langPick('饮料','Drinks'),items.filter(it=>isDrinkItem157(it))],
-    [langPick('食物','Food'),items.filter(it=>!isDrinkItem157(it))]];
+    [langPick('饮料','Drinks'),items.filter(it=>itemGroup173(it)===0)],
+    [langPick('食物','Food'),items.filter(it=>itemGroup173(it)===1)],
+    [langPick('甜点','Desserts'),items.filter(it=>itemGroup173(it)===2)]];
   return '<div class="merged-bill159">'+itemProgress172(o)+
     groups.filter(g=>g[1].length).map(g=>
     '<div class="check-section-label">'+g[0]+'</div>'+g[1].map(row).join('')
@@ -10150,7 +10192,9 @@ function orderCardHTML(o,opts){
       : o.status==='done' ? twBtn('deliver',langPick('交付','Deliver')+' '+takeawayNoHTML171(o)+' · '+langPick('确认已交付','Confirm delivered'),'btn-deliver157')
       : '')
     : {
-    pending:'<button class="btn-accept" data-status="cooking" data-id="'+o.id+'">'+langPick('接单','Accept')+'</button>',
+    pending:((typeof kitchenMode!=='undefined'&&kitchenMode)||staffRole()==='kitchen')
+      ? '<button class="btn-accept" disabled>'+langPick('等待商家接单','Waiting for merchant to accept')+'</button>'
+      : '<button class="btn-accept" data-status="cooking" data-id="'+o.id+'">'+langPick('接单','Accept')+'</button>',
     cooking:'<button class="btn-serve" data-status="done" data-id="'+o.id+'">'+langPick('完成制作','Complete')+'</button>',
     served:'<button class="btn-done" data-status="done" data-id="'+o.id+'">'+langPick('完成制作','Complete')+'</button>',
     done:'', cancelled:''
@@ -10732,8 +10776,9 @@ function drawMerchantModify(){
     money(merchantEditTotal())+'</span></div>'+
     '<div class="confirm-actions">'+
     '<button type="button" class="confirm-back" id="mer-cancel">Cancel 取消</button>'+
-    '<button type="button" class="confirm-go" id="mer-save">Save 保存 · '+
-    money(merchantEditTotal())+'</button></div></div>';
+    '<button type="button" class="confirm-go" id="mer-save">'+
+    (merchantEdit.items.some(it=>it.qty>0)?'Save 保存 · '+money(merchantEditTotal())
+      :langPick('整轮已删光：取消这一轮','All deleted: cancel this round'))+'</button></div></div>';
   let merEntry=null;
   const rerender=()=>drawMerchantModify();
   mask.querySelectorAll('[data-mer-inc]').forEach(b=>b.onclick=()=>{
@@ -10748,7 +10793,7 @@ function drawMerchantModify(){
         const mt=mask.querySelector('#mer-total');
         if(mt) mt.textContent=money(merchantEditTotal());
         const sb=mask.querySelector('#mer-save');
-        if(sb) sb.textContent='Save 保存 · '+money(merchantEditTotal()); }
+        if(sb) sb.textContent=merchantEdit.items.some(x=>x.qty>0)?'Save 保存 · '+money(merchantEditTotal()):langPick('整轮已删光：取消这一轮','All deleted: cancel this round'); }
       return; }
     captureQtyFocus(inp);
     const it=merchantEdit.items[Number(inp.dataset.merQty)];
@@ -10845,8 +10890,16 @@ function drawMerchantModify(){
     const items=expandAllocItems(merchantEdit.items.filter(it=>it.qty>0));
     items.forEach((it,i)=>it.remark=i===0
       ? (remarkSettings.mode==='off'?'':merchantEdit.remark||'') : '');
-    if(!items.length){ toast(langPick('本轮删光了：请取消订单，不能保存空单',
-      'All items deleted: cancel the order instead of saving an empty one'),true); return; }
+    if(!items.length){
+      if(merEntry) merEntry.detach(); else mask.remove();
+      if(await confirmDialog(langPick('取消这一轮？','Cancel this round?'),
+        langPick('整轮菜品已全部删掉，不能保存空单。确认取消这一轮？','All items deleted; an empty order cannot be saved. Cancel this round?'),
+        langPick('取消这一轮','Cancel round'),true)){
+        try{ await DB.setOrderStatus(merchantEdit.orderId,'cancelled');
+          merchantEdit=null; toast(langPick('本轮已取消','Round cancelled')); refreshAdmin(false); }
+        catch(e){ toast(e.message,true); drawMerchantModify(); }
+      } else drawMerchantModify();
+      return; }
     const gone165=adminMenu.length?items.find(it=>!it.menu_item_id||
       !adminMenu.some(m=>String(m.id)===String(it.menu_item_id))):null;
     if(gone165){ toast(langPick('「'+itemName162(gone165)+'」已从菜单删除，请先删掉这一行再保存',
@@ -11649,7 +11702,10 @@ function dashboardHTML(){
       '<div class="rank-row"><span>Open unpaid 进行中未付:&nbsp;<span style="color:var(--mut)">'+st.openUnpaidOrders+' 单</span></span><b>'+money(st.openUnpaidAmount)+'</b></div>' +
       '<div class="dash-note" style="margin-top:9px">'+
       'Counter payment is marked manually on each order card. 柜台付款在订单卡上手动标记。</div></div>',
-    reviews:(()=>{ const rv=dashReviews||{avg:0,count:0,reviews:[]};
+    reviews:(()=>{ const allRv=dashReviews||{avg:0,count:0,reviews:[]};
+      const _rr=dashRangeDates(); const dayRv=(allRv.reviews||[]).filter(r=>{const bd=businessDateStr(parseDbTime(r.created_at)); return bd>=_rr.from&&bd<=_rr.to;});
+      const rv={avg:dayRv.length?dayRv.reduce((a,r)=>a+Number(r.rating||0),0)/dayRv.length:0,
+        count:dayRv.length,reviews:dayRv};
       const stars=n=>'\u2605'.repeat(Math.max(0,Math.min(5,Math.round(n))))+
         '\u2606'.repeat(Math.max(0,5-Math.round(n)));
       return '<div class="card" id="dash-reviews"><h3>Reviews 顾客评价</h3>'+
@@ -12583,7 +12639,7 @@ function bindAdminTab(){
   main.querySelectorAll('[data-print-bill]').forEach(b=>b.onclick=()=>{
     const o=adminOrders.find(x=>String(x.id)===String(b.dataset.printBill))
       || (closingOrders||[]).find(x=>String(x.id)===String(b.dataset.printBill));
-    if(o && !printCustomerBill166(o)) toast('打印被浏览器拦截，请再点一次');
+    if(o) previewBill173(customerReceiptHTML(o),()=>printCustomerBill166(o));
   });
   main.querySelectorAll('[data-unmerge-table]').forEach(b=>b.onclick=async()=>{
     const sec=b.dataset.unmergeTable, gid=b.dataset.unmergeGroup||null;
@@ -12702,8 +12758,8 @@ function bindAdminTab(){
   main.querySelectorAll('[data-table-bill]').forEach(b=>b.onclick=()=>{
     annotateTableSessions(adminOrders);
     const rounds=unitRounds(b.dataset.tableBill);
-    if(rounds.length && !printTableBill(rounds,'customer'))
-      toast('打印被浏览器拦截，请再点一次');
+    if(rounds.length) previewBill173(tableBillReceiptHTML(rounds,'customer'),
+      ()=>printTableBill(rounds,'customer'));
   });
   main.querySelectorAll('[data-table-paid]').forEach(b=>b.onclick=async()=>{
     annotateTableSessions(adminOrders);
