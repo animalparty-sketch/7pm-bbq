@@ -2315,6 +2315,11 @@ function dishNames171(x){
         if(fillEn171&&me.length>1) en=me; }
     }catch(e){}
   }
+  /* deploy177: variant fragment zh with full English name on the
+     row (DADDY MEE DRY + fragment) -- show the full name, never
+     the fragment alone, even when menu lookup has no match. */
+  if(/^[（(][^（）()]{1,2}[）)]$/.test(zh)&&en&&!fragName171(en)) zh=en;
+  if(/^[（(][^（）()]{1,2}[）)]$/.test(en)&&zh&&!fragName171(zh)) en=zh;
   return {zh,en};
 }
 /* English primary + Chinese secondary (HTML, escaped) */
@@ -7217,7 +7222,7 @@ async function renderModifyOrder(orderId){
       it.portions=portionsOf(it).map(()=>src.map(t=>Object.assign({},t)));
       syncPortions(it); draw(); });
     document.getElementById('cancel-modify').onclick=()=>renderOrderStatus(orderId);
-    document.getElementById('save-modify').onclick=async ev=>{
+    document.getElementById('save-modify').onclick=async ev=>{ const btn177=ev.currentTarget; if(btn177.disabled) return; btn177.disabled=true; setTimeout(()=>{btn177.disabled=false;},3000);
       const items=expandAllocItems(Object.values(edit).filter(it=>it.qty>0));
       items.forEach((it,i)=>it.remark=i===0
         ? (remarkSettings.mode==='off'?'':orderRemark) : '');
@@ -7267,7 +7272,7 @@ function rcDishHTML(it){
   const dn176=dishNames171(it);
   let en=dn176.en||'', zh=dn176.zh||'';
   if(!en||fragName171(zh)){ try{ const pool=[].concat((typeof menuCache!=='undefined'&&menuCache)||[],(typeof adminMenu!=='undefined'&&adminMenu)||[]);
-    const hit=pool.find(m=>m&&it.menu_item_id&&String(m.id)===String(it.menu_item_id));
+    const hit=pool.find(m=>m&&it.menu_item_id&&String(m.id)===String(it.menu_item_id))||pool.find(m=>m&&it.name&&m.name===it.name);
     if(hit){ en=en||hit.name_en||''; if(fragName171(zh)) zh=hit.name||zh; } }catch(e){} }
   if(!en) en=NAME_EN[zh]||'';
   return (en&&en!==zh) ? esc(en)+' <span class="rc-zh">'+esc(zh)+'</span>' : esc(zh||en);
@@ -7437,7 +7442,7 @@ function printReceiptParts(parts){
   pageStyle.textContent='@media print{@page{size:'+st.width+'mm auto;margin:2mm}}';
   return printViaFrame(area.innerHTML,st.width);
 }
-const printedBillIds=new Set(); const printCountMem={}; function printCountOf(id){return Math.max(Number(LS.get('qr_print_count_'+id,0))||0,printCountMem[id]||0);} function bumpPrintCount(id){printCountMem[id]=printCountOf(id)+1;LS.set('qr_print_count_'+id,printCountMem[id]);}
+const printedBillIds=new Map(); const billSig177=o=>String(o&&o.id)+':'+Number(o&&o.total||0).toFixed(2)+':'+((o&&o.items)||[]).map(i=>String(i.menu_item_id||i.name)+'x'+i.qty).join(','); const printCountMem={}; function printCountOf(id){return Math.max(Number(LS.get('qr_print_count_'+id,0))||0,printCountMem[id]||0);} function bumpPrintCount(id){printCountMem[id]=printCountOf(id)+1;LS.set('qr_print_count_'+id,printCountMem[id]);}
 function printQueue(){ const v=LS.get('qr_print_queue',[]);
   return Array.isArray(v)?v:[]; }
 function recordPrintJob(label,parts){
@@ -7643,7 +7648,7 @@ function printReceipts(orders,copies){
     const lines=[]; list.forEach(o=>lines.push(...escposOrderLines(o,copies,printCountOf(o.id)>0?printCountOf(o.id)+1:0)));
     ok=printRawBT(lines);
   } else ok=printReceiptParts(parts);
-  if(ok){ list.forEach(o=>{printedBillIds.add(String(o.id));bumpPrintCount(o.id);});
+  if(ok){ list.forEach(o=>{printedBillIds.set(String(o.id),billSig177(o));bumpPrintCount(o.id);});
     recordPrintJob(list.map(o=>(isTakeawayOrder(o)?'Takeaway '+(takeawayNo(o)||''):'Table '+o.table_no)+' #'+shortOrderNo(o)).join(', '),parts); } return ok;
 }
 function printOrderReceipt(o){ return printReceipts([o],'both'); }
@@ -7656,21 +7661,6 @@ function printOrderReceipt(o){ return printReceipts([o],'both'); }
    Same code since deploy156; not a 157-165 change.
    Kitchen tickets stay: pending/cooking 打印小票 (both),
    KDS print (merchant), new-order auto-print (setting). */
-function previewBill173(html,printFn){ return new Promise(resolve174=>{
-  const mask=document.createElement('div'); mask.className='confirm-mask';
-  mask.innerHTML='<div class="confirm-box" style="max-height:90vh;overflow:auto"><h3>'+
-    langPick('账单预览（客户联）','Bill preview (customer copy)')+'</h3>'+
-    '<div style="background:#fff;padding:12px;border:1px solid var(--line)">'+html+'</div>'+
-    '<div class="confirm-actions"><button type="button" class="confirm-back" id="bill-prev-back">'+
-    langPick('返回','Back')+'</button><button type="button" class="confirm-go" id="bill-prev-print">'+
-    langPick('确认打印','Print')+'</button></div></div>';
-  let entry=null; let esc173=null; let settled174=false; const done=v=>{ if(settled174)return; settled174=true; document.removeEventListener('keydown',esc173); if(entry)entry.close(); else mask.remove(); resolve174(!!v); };
-  entry=openModal(mask,{priority:3}); if(!entry){ resolve174(false); return; }
-  esc173=e=>{ if(e.key==='Escape') done(false); }; document.addEventListener('keydown',esc173);
-  mask.querySelector('#bill-prev-back').onclick=()=>done(false);
-  mask.querySelector('#bill-prev-print').onclick=()=>{ let ok174=false; try{ ok174=printFn?printFn():false; }catch(e){ toast('打印失败：'+(e&&e.message||e)); return; } if(!ok174){ toast('打印被浏览器拦截，请再点一次'); return; } done(true); };
-  mask.addEventListener('click',e=>{ if(e.target===mask) done(false); });
-}); }
 function printCustomerBill166(o){ return printReceipts([o],'customer'); }
 /* deploy155: manual orders printed unconditionally since
    deploy106/107 (before deploy109 opening), ignoring the
@@ -7701,7 +7691,7 @@ function printTableBill(orders,copies){
   const ok=receiptSettings().mode==='rawbt'
     ? printRawBT(escposTableBillLines(orders,mode,_pc>0?_pc+1:0))
     : (parts.length ? printReceiptParts(parts) : false);
-  if(ok){ orders.forEach(o=>{printedBillIds.add(String(o.id));bumpPrintCount(o.id);});
+  if(ok){ orders.forEach(o=>{printedBillIds.set(String(o.id),billSig177(o));bumpPrintCount(o.id);});
     recordPrintJob('Table bill 本桌账单 Table '+(orders[0]&&orders[0].table_no),parts); } return ok;
 }
 
@@ -8526,7 +8516,7 @@ function confirmMerchantAction(o,titleEn,titleZh,goEn,goZh,danger,backEn,backZh)
 }
 function confirmPrintedBill(o,orders,printFn,previewHTML174){
   const list=orders||[o];
-  if(list.every(x=>printedBillIds.has(String(x.id))))
+  if(list.every(x=>printedBillIds.get(String(x.id))===billSig177(x)))
     return confirmMerchantAction(o,'Confirm payment received?','确认已收款？','Paid','已付款',false,'Cancel','取消');
   return new Promise(resolve=>{
     const mask=document.createElement('div'); mask.className='confirm-mask'; mask.id='merchant-confirm';
@@ -8553,7 +8543,7 @@ function confirmPrintedBill(o,orders,printFn,previewHTML174){
     mask.querySelector('#confirm-print-first').onclick=async()=>{
       try{
         if(entry) entry.detach();
-        if(printFn && !printFn()) toast('打印被浏览器拦截，请再点一次');
+        if(printFn && !printFn()){ toast('打印被浏览器拦截，请再点一次',true); resolve(false); return; }
         resolve(await confirmMerchantAction(o,'Confirm payment received?','确认已收款？','Paid','已付款',false,'Cancel','取消'));
       }catch(e){ toast('Print failed 打印失败：'+(e&&e.message||e));
         resolve(false);
@@ -9111,13 +9101,13 @@ function isDessertItem173(it){
   }catch(e){}
   return /dessert|ice cream|pudding|jelly|甜品|甜点|糖水|布丁|果冻|冰淇淋/i.test(String((it.name_en||'')+' '+(it.name||'')));
 }
-function itemGroup173(it){ return isDrinkItem157(it)?0:(isDessertItem173(it)?2:1); }
+function itemGroup173(it){ return isDessertItem173(it)?2:(isDrinkItem157(it)?0:1); }
 function sortedBillItems157(items){
   return (items||[]).map((it,i)=>[it,i]).sort((a,b)=>
     itemGroup173(a[0])-itemGroup173(b[0])||a[1]-b[1]).map(x=>x[0]);
 }
 function uncheckedDrinks158(o){
-  return (o&&o.items||[]).filter(it=>!it.checked_at&&isDrinkItem157(it));
+  return (o&&o.items||[]).filter(it=>!it.checked_at&&!isDessertItem173(it)&&isDrinkItem157(it));
 }
 function drinkBlockGuard158(orders,actionZh,actionEn){
   const bad=[];
@@ -9340,7 +9330,11 @@ function checkListHTML157(o,kds){
     (done.length?'<details class="kds-done-fold160"><summary>'+
       langPick('已完成','Done')+' '+done.length+' · '+
       langPick('点开看','tap to view')+'</summary>'+
-      done.map(it=>checkRowHTML157(o,it,kds)).join('')+'</details>':'');
+      done.map(it=>checkRowHTML157(o,it,kds)).join('')+'</details>':'')+
+    /* deploy177: a checked item's remark must stay visible in the
+       kitchen, not vanish into the collapsed Done fold. */
+    done.filter(it=>it.remark).map(it=>'<div class="check-section-label">'+
+      dishNameHTML(it)+' · '+langPick('备注：','Note: ')+remarkHTML(it.remark)+'</div>').join('');
 }
 function mergedBillHTML159(o,tw){
   /* deploy159: ONE list for merchant -- tick + bill in the same
@@ -10895,7 +10889,7 @@ function drawMerchantModify(){
       if(await confirmDialog(langPick('取消这一轮？','Cancel this round?'),
         langPick('整轮菜品已全部删掉，不能保存空单。确认取消这一轮？','All items deleted; an empty order cannot be saved. Cancel this round?'),
         langPick('取消这一轮','Cancel round'),true)){
-        try{ await DB.setOrderStatus(merchantEdit.orderId,'cancelled');
+        try{ const oid177=merchantEdit.orderId; await DB.setOrderStatus(oid177,'cancelled');
           merchantEdit=null; toast(langPick('本轮已取消','Round cancelled')); refreshAdmin(false); }
         catch(e){ toast(e.message,true); drawMerchantModify(); }
       } else drawMerchantModify();
@@ -11703,7 +11697,7 @@ function dashboardHTML(){
       '<div class="dash-note" style="margin-top:9px">'+
       'Counter payment is marked manually on each order card. 柜台付款在订单卡上手动标记。</div></div>',
     reviews:(()=>{ const allRv=dashReviews||{avg:0,count:0,reviews:[]};
-      const _rr=dashRangeDates(); const dayRv=(allRv.reviews||[]).filter(r=>{const bd=businessDateStr(parseDbTime(r.created_at)); return bd>=_rr.from&&bd<=_rr.to;});
+      const _rr=dashRangeDates(); const dayRv=(allRv.reviews||[]).filter(r=>{try{const bd=businessDateStr(parseDbTime(r.created_at)); return bd>=_rr.from&&bd<=_rr.to;}catch(e){return false;}});
       const rv={avg:dayRv.length?dayRv.reduce((a,r)=>a+Number(r.rating||0),0)/dayRv.length:0,
         count:dayRv.length,reviews:dayRv};
       const stars=n=>'\u2605'.repeat(Math.max(0,Math.min(5,Math.round(n))))+
