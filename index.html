@@ -7735,7 +7735,7 @@ function syncBusinessCutoff(force){
     const n=await DB.getBusinessCutoff();
     __cutoffSyncAt=Date.now();
     if(n!==before){
-      closingDate=null; closingOrders=null; closingSnapshot=null;
+      closingDate=null; closingOrders=null; closingSnapshot=null; invalidateDashCaches();
       const sel=document.getElementById('s-business-cutoff');
       const dirty=sel && sel.dataset.dirty==='1';
       if(!dirty && typeof drawAdmin==='function' &&
@@ -8223,7 +8223,7 @@ function lockClosing(clearData){
   closingUnlockedUntil=0;
   if(closingLockTimer){ clearTimeout(closingLockTimer); closingLockTimer=null; }
   if(clearData!==false){
-    closingOrders=null; closingSnapshot=null; closingLoading=false;
+    closingOrders=null; closingSnapshot=null; closingLoading=false; invalidateDashCaches();
   }
 }
 function closingUnlocked(){
@@ -11335,6 +11335,16 @@ let dashOrders=null, dashOrdersKey='', dashLoading=false, dashLoadedAt=0,
     dashClosingRef=null;
 let dashMonthly=null, dashMonthlyKey='';
 let dashPrevOrders=null, dashPrevKey=''; /* deploy186 compare */
+let dashError='', dashErrorKey='', dashQueued=false, dashPrevError='';
+function dashKey187(r){ return dashRange+':'+r.from+':'+r.to; }
+function invalidateDashCaches(){ dashOrders=null; dashOrdersKey='';
+  dashMonthly=null; dashMonthlyKey=''; dashPrevOrders=null; dashPrevKey='';
+  dashPrevError=''; dashError=''; dashErrorKey=''; dashLoadedAt=0;
+  dashClosingRef=null; }
+function validBizDate187(v){ const m=String(v||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if(!m) return false; const d=new Date(Date.UTC(+m[1],+m[2]-1,+m[3]));
+  return d.getUTCFullYear()===+m[1]&&d.getUTCMonth()===+m[2]-1&&
+    d.getUTCDate()===+m[3]; }
 let dashReviews=null;
 function dashWidgetOn(id){
   if(!dashWidgets) dashWidgets=LS.get('qr_dashboard_widgets',{})||{};
@@ -11382,8 +11392,13 @@ function dashRangeDates(){
     m1:[shiftBizDate(shiftBizMonths(end,-1),1),'近1个月 Last month'],
     m3:[shiftBizDate(shiftBizMonths(end,-3),1),'近3个月 Last 3 months']};
   if(dashRange==='custom'){
-    let from=closingRangeFrom||end, to=closingRangeTo||end;
+    let from=validBizDate187(closingRangeFrom)?closingRangeFrom:end;
+    let to=validBizDate187(closingRangeTo)?closingRangeTo:end;
     if(from>to){ const t=from; from=to; to=t; }
+    /* deploy187: cap custom range at 366 business days */
+    const _span=Math.round((new Date(to+'T00:00:00Z')-
+      new Date(from+'T00:00:00Z'))/864e5)+1;
+    if(_span>366) from=shiftBizDate(to,-365);
     return {from,to,label:from+' \u2192 '+to+' \u00b7 自定义 Custom'};
   }
   const pr=presets[dashRange]||presets.today;
@@ -11398,12 +11413,16 @@ function closingRangeOrders(){
   return [];
 }
 async function loadDashboard(force){
-  if(!closingUnlocked() || dashLoading) return;
-  const r=dashRangeDates(), key=dashRange+':'+r.from+':'+r.to;
+  if(!closingUnlocked()) return;
+  /* deploy187: queue switches during load instead of dropping them */
+  if(dashLoading){ dashQueued=true; return; }
+  const r=dashRangeDates(), key=dashKey187(r);
   const fresh=Date.now()-dashLoadedAt<30000;
   if(!force && dashOrders && dashOrdersKey===key && fresh &&
      (r.from!==r.to || r.from!==(closingDate||businessDateStr()) || dashClosingRef===closingOrders)) return;
-  dashLoading=true;
+  /* deploy187: failed key does not auto-retry in render loop */
+  if(!force && dashError && dashErrorKey===key) return;
+  dashLoading=true; dashError=''; dashErrorKey='';
   try{
     if(r.from===r.to&&r.from===(closingDate||businessDateStr())){
       if(!closingOrders) await loadClosing(false);
@@ -11424,11 +11443,19 @@ async function loadDashboard(force){
       const _days=Math.round((new Date(r.to+'T00:00:00Z')-new Date(r.from+'T00:00:00Z'))/864e5)+1;
       const _pf=shiftBizDate(r.from,-_days), _pt=shiftBizDate(r.from,-1);
       const _pk=_pf+':'+_pt;
-      if(dashPrevKey!==_pk){ dashPrevOrders=await DB.listOrdersRange(_pf,_pt).catch(()=>[]); dashPrevKey=_pk; }
+      if(dashPrevKey!==_pk){ try{ dashPrevOrders=await DB.listOrdersRange(_pf,_pt)||[];
+          dashPrevKey=_pk; dashPrevError=''; }
+        catch(e){ dashPrevOrders=null; dashPrevKey='';
+          dashPrevError=String((e&&e.message)||e||'load failed'); } }
     }
-  }catch(e){ if(!dashOrders) dashOrders=[]; }
+  }catch(e){ /* deploy187: error state, never false RM0, no loop */
+    dashError=String((e&&e.message)||e||'load failed'); dashErrorKey=key;
+    if(dashOrdersKey!==key){ dashOrders=null; dashOrdersKey=''; } }
   dashLoading=false;
   if(adminTab==='closing' && closingUnlocked()) drawAdmin();
+  if(dashQueued){ dashQueued=false;
+    const _r2=dashRangeDates();
+    if(dashKey187(_r2)!==key) loadDashboard(true); }
 }
 function dashboardStats(orders,menu){
   const rawOrders=orders||[];
@@ -11923,7 +11950,8 @@ function closingOptional186HTML(orders){
       g[k]=r2(g[k]+Number(o.total||0)); n[k]++; });
     const row=(label,k)=>'<div class="rank-row"><span>'+label+' '+n[k]+'单</span><b>'+
       money(g[k])+' · '+pct(g[k],st.revenue)+'%</b></div>';
-    h+=card('现金 / 刷卡 / 转账',paid.length?row('现金','cash')+row('刷卡','card')+row('转账','transfer'):empty);
+    h+=card('现金 / 刷卡 / 转账',paid.length?row('现金','cash')+row('刷卡','card')+row('转账','transfer')+
+      '<p class="dash-note">注：付款目前统一记现金，刷卡/转账可能为 RM0.00</p>':empty);
   }
   if(closingOptOn('optHourly')){
     const hours=[15,16,17,18,19,20,21,22,23,0,1,2,3];
@@ -11939,7 +11967,7 @@ function closingOptional186HTML(orders){
     paid.forEach(o=>{ const d=businessDateStr(parseDbTime(o.created_at));
       if(d in by) by[d]=r2(by[d]+Number(o.total||0)); });
     const vals=days.map(d=>by[d]);
-    const mx=Math.max(...vals,0), mn=Math.min(...vals,0);
+    const mx=vals.length?Math.max(...vals):0, mn=vals.length?Math.min(...vals):0;
     const maxD=days[vals.indexOf(mx)]||'-', minD=days[vals.indexOf(mn)]||'-';
     h+=card('每天营业额','<p class="dash-note">最高 '+esc(maxD)+' '+money(mx)+
       ' · 最低 '+esc(minD)+' '+money(mn)+'</p>'+
@@ -11973,7 +12001,11 @@ function closingOptional186HTML(orders){
   if(closingOptOn('optCompare')){
     const days=Math.round((new Date(r.to+'T00:00:00Z')-new Date(r.from+'T00:00:00Z'))/864e5)+1;
     const pf=shiftBizDate(r.from,-days), pt=shiftBizDate(r.from,-1);
-    if(dashPrevKey!==pf+':'+pt||!dashPrevOrders)
+    if(dashPrevError&&dashPrevKey!==pf+':'+pt)
+      h+=card('同比上一区间','<div class="dash-empty">加载失败 '+
+        esc(dashPrevError)+' <button type="button" class="mini-btn" '+
+        'data-dash-retry>重试</button></div>');
+    else if(dashPrevKey!==pf+':'+pt||!dashPrevOrders)
       h+=card('同比上一区间','<div class="dash-empty">加载中…</div>');
     else{ const pst=closingStats(countedClosingOrders(dashPrevOrders),pt);
       const diff=r2(st.revenue-pst.revenue);
@@ -11991,6 +12023,10 @@ function adminClosingHTML(){
   if(!closingOrders && !closingLoading) setTimeout(()=>loadClosing(false),0);
   const _r186=dashRangeDates();
   const _rangeOrders186=closingRangeOrders();
+  const _dashKey187=dashKey187(_r186);
+  const _rangeReady187=(dashOrders&&dashOrdersKey===_dashKey187)||
+    (_r186.from===_r186.to&&_r186.from===closingDate&&!!closingOrders);
+  const _rangeError187=dashError&&dashErrorKey===_dashKey187;
   let html='<div class="closing-head"><div>' +
     '<h3 style="margin:0 0 4px">Closing 结账统计</h3>' +
     /* deploy186: top adjustable range, drives ALL Closing data below;
@@ -12007,7 +12043,11 @@ function adminClosingHTML(){
     '<button type="button" class="mini-btn" id="closing-range-apply">查询</button>'+
     '<span class="dash-range-label">'+esc(_r186.label)+
     ' · 全部数据按此区间 All data by this range</span></div>' +
-    (()=>{const st=closingStats(_rangeOrders186,closingDate);const due=st.revenueAll,got=st.revenue,diff=r2(got-due);const col=diff===0?'#2FA84F':(diff<0?'#E5484D':'#C9A227');
+    (()=>{ if(!_rangeReady187) return '<div style="font-size:20px;font-weight:900;margin:8px 0">'+
+      (_rangeError187?'加载失败 Load failed：'+esc(dashError)+
+        ' <button type="button" class="mini-btn" data-dash-retry>重试 Retry</button>'
+        :'加载中… Loading…')+'</div>';
+      const st=closingStats(_rangeOrders186,closingDate);const due=st.revenueAll,got=st.revenue,diff=r2(got-due);const col=diff===0?'#2FA84F':(diff<0?'#E5484D':'#C9A227');
       return '<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:end;margin:8px 0">'
       +'<span>应收 Due <b class="closing-main-num" style="color:#C9A227">'+money(due)+'</b></span>'
       +'<span>实收 Received <b class="closing-main-num" style="color:#C9A227">'+money(got)+'</b></span>'
@@ -12030,7 +12070,7 @@ function adminClosingHTML(){
     '<input type="date" id="csv-to" value="'+esc(_r186.to)+'"></span>' +
     '<button class="mini-btn" id="closing-csv-range">'+langPick('导出 CSV 区间','Export CSV range')+'</button>' +
     '<button class="mini-btn" id="closing-csv-all">'+langPick('导出 CSV 全部','Export CSV all')+'</button>' +
-    '<button class="mini-btn" id="closing-print">Print closing 打印结账单</button>' +
+    '<button class="mini-btn" id="closing-print">Print range closing 打印区间结账单</button>' +
     '<span class="field"><label>Business start 营业开始（之前不计营业额）</label>' +
     '<input type="time" id="closing-business-start" data-biz-start-input value="'+
       businessStartLabel()+'"></span>' +
@@ -12047,10 +12087,15 @@ function adminClosingHTML(){
     return html+'<div class="skel" style="height:150px;margin-top:16px"></div>';
   loadDashWidgets();
   loadDashboard(false);
-  html += closingOptional186HTML(_rangeOrders186);
-  html += closing157HTML(_rangeOrders186,closingRefOrders||[]);
-  html += dashboardHTML();
-  html += closingAllOrdersHTML();
+  if(!_rangeReady187)
+    html += '<div class="dash-empty" style="margin-top:16px">'+
+      (_rangeError187?'加载失败，请重试 Load failed, retry':'加载中… Loading…')+'</div>';
+  else{
+    html += closingOptional186HTML(_rangeOrders186);
+    html += closing157HTML(_rangeOrders186,closingRefOrders||[]);
+    html += dashboardHTML();
+    html += closingAllOrdersHTML();
+  }
   return html;
 }
 function categoryTilesHTML(){
@@ -12811,7 +12856,7 @@ function bindAdminTab(){
         (data.orders||[]).length+'\n同 ID 数据会被备份覆盖。','Restore 恢复',true)) return;
       const r=await DB.restoreBackup(data);
       toast('Restored 已恢复：菜单 '+r.menu+' · 订单 '+r.orders+' · 结账 '+r.closings);
-      closingOrders=null; closingSnapshot=null;
+      closingOrders=null; closingSnapshot=null; invalidateDashCaches();
       refreshAdmin(true);
     }catch(e){ toast('Restore failed 恢复失败：'+e.message); }
   });
@@ -13255,30 +13300,35 @@ function bindAdminTab(){
         window.__closingAllOrdersOpen=true;
         drawAdmin();
       });
+    document.querySelectorAll('[data-dash-retry]').forEach(b=>b.onclick=()=>{
+      dashError=''; dashErrorKey=''; dashPrevError=''; loadDashboard(true); });
     const dateInp=document.getElementById('closing-date');
     if(dateInp) dateInp.onchange=()=>{
-      closingDate=dateInp.value||businessDateStr();
-      closingOrders=null; closingSnapshot=null;
-      dashOrders=null; dashMonthly=null; dashLoadedAt=0;
+      closingDate=validBizDate187(dateInp.value)?dateInp.value:businessDateStr();
+      closingOrders=null; closingSnapshot=null; invalidateDashCaches();
       drawAdmin(); loadClosing(true);
     };
     document.querySelectorAll('[data-dash-range]').forEach(b=>b.onclick=()=>{
       dashRange=b.dataset.dashRange; LS.set('qr_closing_range',dashRange);
-      dashOrders=null; dashLoadedAt=0; drawAdmin(); loadDashboard(true);
+      invalidateDashCaches(); drawAdmin(); loadDashboard(true);
     });
     const rangeApply=document.getElementById('closing-range-apply');
     if(rangeApply) rangeApply.onclick=()=>{
       const f=document.getElementById('closing-from');
       const t=document.getElementById('closing-to');
-      closingRangeFrom=(f&&f.value)||closingDate;
-      closingRangeTo=(t&&t.value)||closingDate;
+      closingRangeFrom=(f&&validBizDate187(f.value))?f.value:closingDate;
+      closingRangeTo=(t&&validBizDate187(t.value))?t.value:closingDate;
       if(closingRangeFrom>closingRangeTo){
         const tmp=closingRangeFrom; closingRangeFrom=closingRangeTo;
         closingRangeTo=tmp; }
+      const _span187=Math.round((new Date(closingRangeTo+'T00:00:00Z')-
+        new Date(closingRangeFrom+'T00:00:00Z'))/864e5)+1;
+      if(_span187>366){ closingRangeFrom=shiftBizDate(closingRangeTo,-365);
+        toast('区间最长366天，已调整 Range capped at 366 days'); }
       dashRange='custom'; LS.set('qr_closing_range',dashRange);
       LS.set('qr_closing_from',closingRangeFrom);
       LS.set('qr_closing_to',closingRangeTo);
-      dashOrders=null; dashLoadedAt=0; drawAdmin(); loadDashboard(true);
+      invalidateDashCaches(); drawAdmin(); loadDashboard(true);
     };
     document.querySelectorAll('[data-closing-opt]').forEach(inp=>{
       inp.onchange=()=>{ const v=LS.get('qr_closing_optional186',{})||{};
@@ -13360,6 +13410,10 @@ function bindAdminTab(){
       toast('CSV exported 已导出 '+(closingOrders||[]).length+' 单');
     };
     const downloadOrdersCSV=async(from,to,label)=>{
+      if((from&&!validBizDate187(from))||(to&&!validBizDate187(to))){
+        toast('日期无效 Invalid date'); return; }
+      if(from&&to&&from>to){
+        const _t=from; from=to; to=_t; label=from+'_to_'+to; }
       try{
         const orders=await DB.listOrdersRange(from,to);
         const csv=closingCSV(orders||[]);
@@ -13388,7 +13442,13 @@ function bindAdminTab(){
     };
     const printBtn=document.getElementById('closing-print');
     if(printBtn) printBtn.onclick=()=>{
-      if(!printClosingReceipt(closingStats(closingOrders||[],closingDate)))
+      const _r=dashRangeDates();
+      if(dashLoading||(dashError&&dashErrorKey===dashKey187(_r))||
+         !(dashOrders&&dashOrdersKey===dashKey187(_r))&&
+         !(_r.from===_r.to&&_r.from===closingDate&&closingOrders)){
+        toast('数据加载中，请稍后再打印 Loading, try again'); return; }
+      const _st=closingStats(closingRangeOrders(),_r.from===_r.to?_r.from:_r.from+' → '+_r.to);
+      if(!printClosingReceipt(_st))
         toast('打印被浏览器拦截，请再点一次');
     };
     const closeBtn=document.getElementById('closing-close');
@@ -13980,7 +14040,7 @@ function bindAdminTab(){
           document.getElementById('s-business-cutoff').value);
         __cutoffSyncAt=0;
         const verified=await syncBusinessCutoff(true);
-        closingDate=null; closingOrders=null; closingSnapshot=null;
+        closingDate=null; closingOrders=null; closingSnapshot=null; invalidateDashCaches();
         if(verified!==n) throw new Error('切点保存后服务器仍为 '+
           String(verified).padStart(2,'0')+':00，请重试');
         toast('Cutoff saved 切点已保存：'+String(n).padStart(2,'0')+':00'); drawAdmin(); }
