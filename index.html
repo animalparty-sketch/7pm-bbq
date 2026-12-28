@@ -4408,41 +4408,86 @@ const DB = {
     return rpc.data;
   },
   async listOrdersForDate(dateStr){
-    const range = businessDayRange(dateStr);
-    if(!LIVE){
-      return LS.get('qr_orders',[]).filter(o=>{
-        const t=new Date(o.created_at).getTime();
-        return t>=range.start && t<range.end;
-      }).sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
-    }
-    const rpc=await merchantRpc('merchant_list_orders',
-      {p_limit:10000,p_from:new Date(range.start).toISOString(),
-       p_to:new Date(range.end).toISOString()});
-    if(rpc.missing) throw rpcMissingError('merchant_list_orders');
-    return rpc.data||[];
+    /* deploy194: reuse listOrdersRange chunking so a single business
+       day over the 10000-row RPC limit splits / fails loudly instead
+       of silently truncating (same business-day range + sort). */
+    return DB.listOrdersRange(dateStr,dateStr);
   },
   /* deploy146: range dates are BUSINESS days (cutoff-to-cutoff, e.g.
      25th = 25 04:00 -> 26 04:00), same as single-day Closing. Was
      calendar mytDayRange, so 00:00-04:00 landed on the wrong day and
      yesterday evening was missing from a range export. */
   async listOrdersRange(fromDate,toDate){
-    if(!fromDate && !toDate){
-      if(!LIVE) return LS.get('qr_orders',[]).slice();
-      const rpc=await merchantRpc('merchant_list_orders',
-        {p_limit:10000,p_from:null,p_to:null});
-      if(rpc.missing) throw rpcMissingError('merchant_list_orders');
-      return rpc.data||[];
+    if(!LIVE){
+      if(!fromDate && !toDate) return LS.get('qr_orders',[]).slice();
+      const s0=businessDayRange(fromDate||toDate).start;
+      const e0=businessDayRange(toDate||fromDate).end;
+      return LS.get('qr_orders',[]).filter(o=>{
+        const t=new Date(o.created_at).getTime();
+        return t>=s0 && t<e0; })
+        .sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
     }
-    const start=businessDayRange(fromDate||toDate).start;
-    const end=businessDayRange(toDate||fromDate).end;
-    if(!LIVE) return LS.get('qr_orders',[]).filter(o=>{
-      const t=new Date(o.created_at).getTime();
-      return t>=start && t<end; });
-    const rpc=await merchantRpc('merchant_list_orders',
-      {p_limit:10000,p_from:new Date(start).toISOString(),
-       p_to:new Date(end).toISOString()});
-    if(rpc.missing) throw rpcMissingError('merchant_list_orders');
-    return rpc.data||[];
+    /* deploy194: never silently truncate at the 10000-row RPC limit
+       (Closing 近3个月 / 导出全部 would under-report with no warning).
+       Fetch in <=31-day windows; a window that still returns a full
+       10000 rows is split in half and refetched, down to 1 day, after
+       which we fail loudly instead of returning partial totals. */
+    const DAY=864e5, LIMIT=10000;
+    const fetchWindow=async(start,end)=>{
+      const rpc=await merchantRpc('merchant_list_orders',
+        {p_limit:LIMIT,p_from:new Date(start).toISOString(),
+         p_to:new Date(end).toISOString()});
+      if(rpc.missing) throw rpcMissingError('merchant_list_orders');
+      const rows=rpc.data||[];
+      if(rows.length<LIMIT) return rows;
+      if(end-start<=DAY) throw new Error(
+        'Too many orders in one day to load safely 订单太多，无法安全加载，请缩小日期区间');
+      const mid=start+Math.floor((end-start)/2);
+      const a=await fetchWindow(start,mid);
+      const b=await fetchWindow(mid,end);
+      return a.concat(b);
+    };
+    let windows=[];
+    if(!fromDate && !toDate){
+      /* All-time: one probe first (today's volume fits in one call);
+         only if it comes back full do we walk backwards in 31-day
+         windows. One empty window does NOT stop the walk (a closure /
+         holiday gap over 31 days would silently drop older orders):
+         require 3 consecutive empty windows (~93 days) before
+         concluding history has ended. Cap extended to 120 windows
+         (~10 years); hitting it fails loudly, never partial. */
+      const probe=await merchantRpc('merchant_list_orders',
+        {p_limit:LIMIT,p_from:null,p_to:null});
+      if(probe.missing) throw rpcMissingError('merchant_list_orders');
+      if((probe.data||[]).length<LIMIT) return probe.data||[];
+      let end=Date.now()+DAY, emptyStreak=0, done=false;
+      for(let i=0;i<120;i++){
+        const start=end-31*DAY;
+        const rows=await fetchWindow(start,end);
+        if(!rows.length){
+          if(++emptyStreak>=3){ done=true; break; }
+        }else{
+          emptyStreak=0;
+          windows.push(rows);
+        }
+        end=start;
+      }
+      if(!done) throw new Error(
+        'Order history longer than 10 years 订单历史超过10年，请按日期区间导出');
+    }else{
+      const start=businessDayRange(fromDate||toDate).start;
+      const end=businessDayRange(toDate||fromDate).end;
+      for(let s=start;s<end;s+=31*DAY)
+        windows.push(await fetchWindow(s,Math.min(end,s+31*DAY)));
+    }
+    const seen=new Set(), out=[];
+    windows.flat().forEach(o=>{
+      const k=String(o&&o.id);
+      if(o&&o.id!=null){ if(seen.has(k)) return; seen.add(k); }
+      out.push(o);
+    });
+    out.sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
+    return out;
   },
   async setPaid(id,paid,expectedPaid){
     paid=!!paid;
@@ -4798,13 +4843,11 @@ const DB = {
       const m=await sb.from('menu_items').select('*').order('sort_order');
       if(m.error) throw m.error;
       menu=m.data||[];
-      const [ro,rc]=await Promise.all([
-        merchantRpc('merchant_list_orders',
-          {p_limit:10000,p_from:null,p_to:null}),
+      const [allOrders,rc]=await Promise.all([
+        DB.listOrdersRange(null,null),
         merchantRpc('merchant_list_closings',{})]);
-      if(ro.missing) throw rpcMissingError('merchant_list_orders');
       if(rc.missing) throw rpcMissingError('merchant_list_closings');
-      orders=(ro.data||[]).slice().reverse();
+      orders=allOrders.slice().reverse();
       closings=rc.data||[];
     }
     const orderItems=[];
