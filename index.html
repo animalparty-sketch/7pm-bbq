@@ -11921,9 +11921,9 @@ function closingAllOrdersHTML(){
 }
 
 /* deploy186: optional Closing sections; recon above is mandatory */
-const CLOSING_OPT186=[['optSummary','订单概览'],['optPayment','付款占比'],
- ['optHourly','每小时营业额'],['optDaily','每天营业额'],
- ['optTop','热销菜前10'],['optCategory','分类占比'],['optCompare','同比上一区间']];
+const CLOSING_OPT186=[['optSummary','订单概览','Order summary'],['optPayment','付款占比','Payment mix'],
+ ['optHourly','每小时营业额','Hourly revenue'],['optDaily','每天营业额','Daily revenue'],
+ ['optTop','热销菜前10','Top 10 dishes'],['optCategory','分类占比','Category mix'],['optCompare','同比上一区间','Vs previous period']];
 function closingOptOn(id){ const v=LS.get('qr_closing_optional186',{})||{};
   return v[id]!==false; }
 function closingOptional186HTML(orders){
@@ -11934,32 +11934,32 @@ function closingOptional186HTML(orders){
   const pct=(a,b)=>b?Math.round(a/b*1000)/10:0;
   const card=(t,body)=>'<section class="closing157-card"><h3>'+t+'</h3>'+body+'</section>';
   const empty='<div class="dash-empty">暂无数据 No data</div>';
-  let h='<div class="dash-panel no-print"><h4>可选显示（对账必显）</h4><div class="dash-toggles">'+
+  let h='<div class="dash-panel no-print"><h4>'+langPick('可选显示（对账必显）','Optional sections (recon always shown)')+'</h4><div class="dash-toggles">'+
     CLOSING_OPT186.map(x=>'<label class="dash-toggle"><span class="switch">'+
     '<input type="checkbox" data-closing-opt="'+x[0]+'"'+(closingOptOn(x[0])?' checked':'')+
-    '><i></i></span><span>'+x[1]+'</span></label>').join('')+'</div></div>';
+    '><i></i></span><span>'+langPick(x[1],x[2])+'</span></label>').join('')+'</div></div>';
   if(closingOptOn('optSummary'))
-    h+=card('订单概览','<div style="display:flex;gap:20px;flex-wrap:wrap;font-size:17px">'+
-      '<span>订单轮数 <b>'+st.nonCancelledOrders+'</b></span><span>桌数 <b>'+st.tablesUsed+
-      '</b></span><span>客单价 <b>'+money(st.avgOrder)+'</b></span><span>每桌平均 <b>'+
+    h+=card(langPick('订单概览','Order summary'),'<div style="display:flex;gap:20px;flex-wrap:wrap;font-size:17px">'+
+      '<span>'+langPick('订单轮数','Rounds')+' <b>'+st.nonCancelledOrders+'</b></span><span>'+langPick('桌数','Tables')+' <b>'+st.tablesUsed+
+      '</b></span><span>'+langPick('客单价','Avg per round')+' <b>'+money(st.avgOrder)+'</b></span><span>'+langPick('每桌平均','Avg per table')+' <b>'+
       money(st.perTableAvg)+'</b></span></div>');
   if(closingOptOn('optPayment')){
     const g={cash:0,card:0,transfer:0},n={cash:0,card:0,transfer:0};
     paid.forEach(o=>{ const m=String(o.paid_method||'').toLowerCase();
       const k=(!m||m==='cash')?'cash':(/transfer|bank|tng|duitnow|qr|e-?wallet/.test(m)?'transfer':'card');
       g[k]=r2(g[k]+Number(o.total||0)); n[k]++; });
-    const row=(label,k)=>'<div class="rank-row"><span>'+label+' '+n[k]+'单</span><b>'+
+    const row=(label,k)=>'<div class="rank-row"><span>'+label+' '+n[k]+langPick('单',' orders')+'</span><b>'+
       money(g[k])+' · '+pct(g[k],st.revenue)+'%</b></div>';
-    h+=card('现金 / 刷卡 / 转账',paid.length?row('现金','cash')+row('刷卡','card')+row('转账','transfer')+
-      '<p class="dash-note">注：付款目前统一记现金，刷卡/转账可能为 RM0.00</p>':empty);
+    h+=card(langPick('现金 / 刷卡 / 转账','Cash / Card / Transfer'),paid.length?row(langPick('现金','Cash'),'cash')+row(langPick('刷卡','Card'),'card')+row(langPick('转账','Transfer'),'transfer')+
+      '<p class="dash-note">'+langPick('注：付款目前统一记现金，刷卡/转账可能为 RM0.00','Note: payments are recorded as cash, card/transfer may be RM0.00')+'</p>':empty);
   }
   if(closingOptOn('optHourly')){
     const hours=[15,16,17,18,19,20,21,22,23,0,1,2,3];
-    h+=card('每小时营业额','<p class="dash-note">最旺 '+
+    h+=card(langPick('每小时营业额','Hourly revenue'),'<p class="dash-note">'+langPick('最旺','Peak')+' '+
       String(st.peak.hour).padStart(2,'0')+':00 · '+money(st.peak.revenue)+'</p>'+
       dashBarRows(hours.map(hr=>({label:String(hr).padStart(2,'0')+':00',
         value:st.byHour[hr].revenue,
-        text:money(st.byHour[hr].revenue)+' · '+st.byHour[hr].orders+'单'}))));
+        text:money(st.byHour[hr].revenue)+' · '+st.byHour[hr].orders+langPick('单',' orders')}))));
   }
   if(closingOptOn('optDaily')){
     const days=[]; for(let d=r.from;d<=r.to;d=shiftBizDate(d,1)) days.push(d);
@@ -11969,12 +11969,12 @@ function closingOptional186HTML(orders){
     const vals=days.map(d=>by[d]);
     const mx=vals.length?Math.max(...vals):0, mn=vals.length?Math.min(...vals):0;
     const maxD=days[vals.indexOf(mx)]||'-', minD=days[vals.indexOf(mn)]||'-';
-    h+=card('每天营业额','<p class="dash-note">最高 '+esc(maxD)+' '+money(mx)+
-      ' · 最低 '+esc(minD)+' '+money(mn)+'</p>'+
+    h+=card(langPick('每天营业额','Daily revenue'),'<p class="dash-note">'+langPick('最高','Highest')+' '+esc(maxD)+' '+money(mx)+
+      ' · '+langPick('最低','Lowest')+' '+esc(minD)+' '+money(mn)+'</p>'+
       dashBarRows(days.map(d=>({label:d.slice(5),value:by[d],text:money(by[d])}))));
   }
   if(closingOptOn('optTop'))
-    h+=card('热销菜前10',st.topDishes.length?st.topDishes.map((d,i)=>
+    h+=card(langPick('热销菜前10','Top 10 dishes'),st.topDishes.length?st.topDishes.map((d,i)=>
       '<div class="rank-row"><span>'+(i+1)+'. <b>'+dishNameHTML(d)+'</b> × '+d.qty+
       '</span><b>'+money(d.revenue)+'</b></div>').join(''):empty);
   if(closingOptOn('optCategory')){
@@ -11995,24 +11995,24 @@ function closingOptional186HTML(orders){
       (o.return_items||[]).forEach(it=>{ const k=catOf(it);
         g[k]=r2(g[k]-Number(it.amount||0)); }); });
     const tot=Object.values(g).reduce((a,b)=>a+b,0);
-    h+=card('分类占比',tot>0?dashBarRows(Object.entries(g).map(([k,v])=>
-      ({label:k,value:Math.max(0,v),text:money(v)+' · '+pct(v,tot)+'%'}))):empty);
+    h+=card(langPick('分类占比','Category mix'),tot>0?dashBarRows(Object.entries(g).map(([k,v])=>
+      ({label:langPick(k,{'啤酒':'Beer','烧烤':'BBQ','饮料':'Drinks','面类小吃':'Noodles & snacks','其他':'Other'}[k]||k),value:Math.max(0,v),text:money(v)+' · '+pct(v,tot)+'%'}))):empty);
   }
   if(closingOptOn('optCompare')){
     const days=Math.round((new Date(r.to+'T00:00:00Z')-new Date(r.from+'T00:00:00Z'))/864e5)+1;
     const pf=shiftBizDate(r.from,-days), pt=shiftBizDate(r.from,-1);
     if(dashPrevError&&dashPrevKey!==pf+':'+pt)
-      h+=card('同比上一区间','<div class="dash-empty">加载失败 '+
+      h+=card(langPick('同比上一区间','Vs previous period'),'<div class="dash-empty">'+langPick('加载失败','Load failed')+' '+
         esc(dashPrevError)+' <button type="button" class="mini-btn" '+
-        'data-dash-retry>重试</button></div>');
+        'data-dash-retry>'+langPick('重试','Retry')+'</button></div>');
     else if(dashPrevKey!==pf+':'+pt||!dashPrevOrders)
-      h+=card('同比上一区间','<div class="dash-empty">加载中…</div>');
+      h+=card(langPick('同比上一区间','Vs previous period'),'<div class="dash-empty">'+langPick('加载中…','Loading…')+'</div>');
     else{ const pst=closingStats(countedClosingOrders(dashPrevOrders),pt);
       const diff=r2(st.revenue-pst.revenue);
       const pc=pst.revenue?Math.round(diff/pst.revenue*1000)/10:(st.revenue?100:0);
-      h+=card('同比上一区间','<div style="font-size:17px">本区间实收 <b>'+money(st.revenue)+
-        '</b> · 上一区间 '+esc(pf)+' → '+esc(pt)+' <b>'+money(pst.revenue)+
-        '</b><br>差 <b style="color:'+(diff>=0?'#2FA84F':'#E5484D')+'">'+
+      h+=card(langPick('同比上一区间','Vs previous period'),'<div style="font-size:17px">'+langPick('本区间实收','This period received')+' <b>'+money(st.revenue)+
+        '</b> · '+langPick('上一区间','Previous period')+' '+esc(pf)+' → '+esc(pt)+' <b>'+money(pst.revenue)+
+        '</b><br>'+langPick('差','Diff')+' <b style="color:'+(diff>=0?'#2FA84F':'#E5484D')+'">'+
         (diff>=0?'+':'')+money(diff)+' ('+(pc>=0?'+':'')+pc+'%)</b></div>'); }
   }
   return h;
@@ -12033,14 +12033,14 @@ function adminClosingHTML(){
        Close day snapshot stays single-day closingDate */
     '<div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0">'+
     '<span class="dash-range" role="group" aria-label="Range 范围">'+
-    [['today','今日'],['d3','近3日'],['d7','近7日'],['m1','近1个月'],['m3','近3个月']]
+    [['today',langPick('今日','Today')],['d3',langPick('近3日','Last 3 days')],['d7',langPick('近7日','Last 7 days')],['m1',langPick('近1个月','Last month')],['m3',langPick('近3个月','Last 3 months')]]
       .map(x=>'<button type="button" data-dash-range="'+x[0]+'"'+
         (dashRange===x[0]?' class="on"':'')+'>'+x[1]+'</button>').join('')+
     '</span><span class="field"><label>From 起（营业日）</label>'+
     '<input type="date" id="closing-from" value="'+esc(_r186.from)+'"></span>'+
     '<span class="field"><label>To 止（营业日）</label>'+
     '<input type="date" id="closing-to" value="'+esc(_r186.to)+'"></span>'+
-    '<button type="button" class="mini-btn" id="closing-range-apply">查询</button>'+
+    '<button type="button" class="mini-btn" id="closing-range-apply">'+langPick('查询','Apply')+'</button>'+
     '<span class="dash-range-label">'+esc(_r186.label)+
     ' · 全部数据按此区间 All data by this range</span></div>' +
     (()=>{ if(!_rangeReady187) return '<div style="font-size:20px;font-weight:900;margin:8px 0">'+
