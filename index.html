@@ -11660,7 +11660,12 @@ function reconPanelHTML(st,orders){
     '<div class="recon-breakdown" id="recon-breakdown">'+
     esc(reconBreakdownText(st,d))+'</div>'+
     '<div class="recon-diff '+(Math.abs(diff)<0.005?'ok':diff>0?'over':'bad')+'" id="recon-diff">'+
-    reconDiffText(diff)+'</div>'+'<button type="button" class="big-btn no-print" id="recon-print" style="margin-top:12px">Print recon result 打印对账结果</button></div>';
+    reconDiffText(diff)+'</div>'+
+    '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px">'+
+    '<button type="button" class="big-btn no-print" id="recon-export">'+
+    langPick('导出对账结果','Export recon result')+'</button>'+
+    '<button type="button" class="big-btn no-print" id="recon-print">'+
+    langPick('打印对账结果','Print recon result')+'</button></div></div>';
 }
 function reconReceiptHTML(st,orders){
   const d=reconData(), diff=reconDiff(st,d),
@@ -11706,6 +11711,77 @@ function printReconReceipt(){
   const orders=closingRangeOrders();
   return printReceiptHTML(reconReceiptHTML(
     dashboardStats(orders,adminMenu),orders));
+}
+/* deploy189: export recon result by the ONE top Closing range.
+   Header calibre: due=revenueAll, received=revenue(paid),
+   diff=received-due; recon diff is the counted-cash identity
+   (cash-float+expense+transfer-paid). Both exported, labelled. */
+function exportReconResult189(){
+  const r=dashRangeDates();
+  const orders=closingRangeOrders();
+  const st=closingStats(orders,r.from===r.to?r.from:r.from+' -> '+r.to);
+  const d=reconData();
+  const due=r2(st.revenueAll), got=r2(st.revenue), diff=r2(got-due);
+  const cashNet=r2(reconNum(d.cash)-reconNum(d.float)+reconNum(d.expense));
+  const actual=r2(cashNet+reconNum(d.transfer));
+  const rDiff=reconDiff(st,d);
+  const counted=countedClosingOrders(orders);
+  const unpaid=counted.filter(o=>o.status!=='cancelled'&&!isPaid(o))
+    .slice().sort((a,b)=>parseDbTime(a.created_at)-parseDbTime(b.created_at));
+  const cancelled=(orders||[]).filter(o=>o.status==='cancelled')
+    .slice().sort((a,b)=>parseDbTime(a.created_at)-parseDbTime(b.created_at));
+  const sumAmt=arr=>r2(arr.reduce((n,o)=>n+Number(o.total||0),0));
+  const where=o=>isTakeawayOrder(o)?'Takeaway '+(takeawayNo(o)||'')
+    :(o.table_no?'Table '+o.table_no:'No table');
+  const cell=v=>{ let t=String(v==null?'':v);
+    if(!/^-?\d+(\.\d+)?$/.test(t.trim()) && /^\s*[=+\-@\t\r]/.test(t)) t="'"+t;
+    return '"'+t.replace(/"/g,'""')+'"'; };
+  const row=a=>a.map(cell).join(',');
+  const lines=[
+    row(['7PM BBQ Reconciliation 对账结果']),
+    row(['Range 区间',r.label,'From 起',r.from,'To 止',r.to]),
+    row(['Exported at 导出时间',fmtMYT(new Date().toISOString())+' (MYT)']),
+    row(['Due 应收 (RM)',due.toFixed(2)]),
+    row(['Received 实收/已付 (RM)',got.toFixed(2),'Paid orders 已付单',st.paidOrders]),
+    row(['Diff 差额 实收-应收 (RM)',diff.toFixed(2)]),
+    row(['Cash recorded 现金记录 (RM)',r2(st.cashAmount||0).toFixed(2),
+      'Card/Transfer recorded 刷卡/转账记录 (RM)',r2(st.cardAmount||0).toFixed(2)]),
+    row(['Cash counted 现金实点 (RM)',reconNum(d.cash).toFixed(2)]),
+    row(['Float 备用金 (RM)',reconNum(d.float).toFixed(2)]),
+    row(['Cash expense 现金支出 (RM)',reconNum(d.expense).toFixed(2)]),
+    row(['Cash net 现金净额 (RM)',cashNet.toFixed(2)]),
+    row(['Transfer net 转账净到账 (RM)',reconNum(d.transfer).toFixed(2)]),
+    row(['Actual counted 实点合计 (RM)',actual.toFixed(2)]),
+    row(['Recon diff 对账差额 实点-已付 (RM)',rDiff.toFixed(2),
+      'Result 结果',Math.abs(rDiff)<0.005?'Balanced 对平':(rDiff<0?'Short 少收':'Over 多收')]),
+    row(['Refund recorded 退款记录 (RM)',reconNum(d.refund).toFixed(2),
+      'Refunds in orders 订单退款 (RM)',r2(st.refundAmount||0).toFixed(2)]),
+    row(['Note 差额原因',String(d.note||'')]),
+    row([]),
+    row(['Unpaid list 未付清单',unpaid.length+' orders 单',
+      'Amount 金额 (RM)',sumAmt(unpaid).toFixed(2)]),
+    row(['Order No. 单号','Where 桌号/外带','Status 状态','Total (RM) 合计','DateTime (MYT) 时间'])
+  ];
+  unpaid.forEach(o=>lines.push(row([shortOrderNo(o),where(o),
+    STATUS[o.status]||o.status,Number(o.total||0).toFixed(2),
+    fmtMYT(o.created_at)])));
+  lines.push(row([]));
+  lines.push(row(['Cancelled list 取消清单',cancelled.length+' orders 单',
+    'Amount 金额 (RM)',sumAmt(cancelled).toFixed(2)]));
+  lines.push(row(['Order No. 单号','Where 桌号/外带','Status 状态',
+    'Total (RM) 合计','DateTime (MYT) 时间','Pre-open 开业前测试']));
+  cancelled.forEach(o=>lines.push(row([shortOrderNo(o),where(o),
+    STATUS[o.status]||o.status,Number(o.total||0).toFixed(2),
+    fmtMYT(o.created_at),isPreOpenOrder(o)?'Yes 是':'No 否'])));
+  const csv='\ufeff'+lines.join('\r\n');
+  window.__lastReconCSV=csv;
+  const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);
+  a.download='7pm-bbq-recon-'+r.from+'_to_'+r.to+'.csv';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+  toast(langPick('对账结果已导出 ','Recon exported ')+r.from+' → '+r.to);
 }
 function dashboardHTML(){
   const _r=dashRangeDates();
@@ -11818,10 +11894,13 @@ function dashboardHTML(){
         label:m.month,value:m.revenue,
         text:money(m.revenue)+' · '+m.orders+'单'})))
         : '<div class="dash-empty">No data 暂无数据</div>')+'</div>'};
+  /* deploy189: recon panel is mandatory in adminClosingHTML;
+     clear any stuck recon-template widget filtering */
+  if(reconOn()){ dashWidgets._template='';
+    DASH_WIDGETS.forEach(w=>dashWidgets[w[0]]=true);
+    LS.set('qr_dashboard_widgets',dashWidgets); }
   let html='<div class="dash-bar no-print">'+
     '<span class="dash-range-label">'+esc(r.label)+'</span>'+
-    '<button type="button" class="mini-btn" id="dash-recon">'+
-    (reconOn()?'Exit recon 退出对账模板':'⚖ Recon template 对账模板')+'</button>'+
     '<button type="button" class="mini-btn dash-custom" id="dash-customize">'+
     'Customize 显示设置</button></div>';
   if(dashCustomizeOpen){
@@ -11836,7 +11915,6 @@ function dashboardHTML(){
         '<button type="button" data-dash-move="1" data-dash-id="'+w[0]+'"'+(wi===arr.length-1?' disabled':'')+' aria-label="Move down 下移">▼</button></span></label>').join('')+
       '</div></div>';
   }
-  if(reconOn()) html+=reconPanelHTML(st,orders);
   if(st.doneUnpaidOrders)
     html+='<div class="table-lock-banner" role="alert" style="margin:12px 0"><b>'+
       'Done unpaid orders remain 完成未付订单：'+st.doneUnpaidOrders+' · '+
@@ -12060,15 +12138,11 @@ function adminClosingHTML(){
       ' · Start 营业开始 '+businessStartLabel(effectiveBusinessStartMinutes())+
       (closingSnapshot?' &nbsp;<span class="closed-badge">Closed 已结账</span>':'')+
     '</div></div>' +
+    /* deploy189: ONE top range only; no duplicate lower dates.
+       Export/print below all use that top range. Close day stays
+       single-day closingDate (today). */
     '<div class="closing-actions no-print">' +
-    '<span class="field"><label>Business date 营业日（开始日）</label>' +
-    '<input type="date" id="closing-date" value="'+esc(closingDate)+'"></span>' +
-    '<button class="mini-btn" id="closing-csv">'+langPick('导出 CSV','Export CSV')+'</button>' +
-    '<span class="field"><label>From business day 起（营业日）</label>' +
-    '<input type="date" id="csv-from" value="'+esc(_r186.from)+'"></span>' +
-    '<span class="field"><label>To business day 止（营业日）</label>' +
-    '<input type="date" id="csv-to" value="'+esc(_r186.to)+'"></span>' +
-    '<button class="mini-btn" id="closing-csv-range">'+langPick('导出 CSV 区间','Export CSV range')+'</button>' +
+    '<button class="mini-btn" id="closing-csv-range">'+langPick('导出 CSV（按区间）','Export CSV (range)')+'</button>' +
     '<button class="mini-btn" id="closing-csv-all">'+langPick('导出 CSV 全部','Export CSV all')+'</button>' +
     '<button class="mini-btn" id="closing-print">Print range closing 打印区间结账单</button>' +
     '<span class="field"><label>Business start 营业开始（之前不计营业额）</label>' +
@@ -12091,6 +12165,9 @@ function adminClosingHTML(){
     html += '<div class="dash-empty" style="margin-top:16px">'+
       (_rangeError187?'加载失败，请重试 Load failed, retry':'加载中… Loading…')+'</div>';
   else{
+    /* deploy189: recon panel mandatory, first, always visible */
+    html += reconPanelHTML(dashboardStats(_rangeOrders186,adminMenu),
+      _rangeOrders186);
     html += closingOptional186HTML(_rangeOrders186);
     html += closing157HTML(_rangeOrders186,closingRefOrders||[]);
     html += dashboardHTML();
@@ -13302,12 +13379,6 @@ function bindAdminTab(){
       });
     document.querySelectorAll('[data-dash-retry]').forEach(b=>b.onclick=()=>{
       dashError=''; dashErrorKey=''; dashPrevError=''; loadDashboard(true); });
-    const dateInp=document.getElementById('closing-date');
-    if(dateInp) dateInp.onchange=()=>{
-      closingDate=validBizDate187(dateInp.value)?dateInp.value:businessDateStr();
-      closingOrders=null; closingSnapshot=null; invalidateDashCaches();
-      drawAdmin(); loadClosing(true);
-    };
     document.querySelectorAll('[data-dash-range]').forEach(b=>b.onclick=()=>{
       dashRange=b.dataset.dashRange; LS.set('qr_closing_range',dashRange);
       invalidateDashCaches(); drawAdmin(); loadDashboard(true);
@@ -13340,23 +13411,6 @@ function bindAdminTab(){
     if(dashCustomBtn) dashCustomBtn.onclick=()=>{
       dashCustomizeOpen=!dashCustomizeOpen; drawAdmin();
     };
-    const reconBtn=document.getElementById('dash-recon');
-    if(reconBtn) reconBtn.onclick=async()=>{
-      if(!dashWidgets) dashWidgets=LS.get('qr_dashboard_widgets',{})||{};
-      const prevWidgets=JSON.parse(JSON.stringify(dashWidgets));
-      if(reconOn()){ dashWidgets._template='';
-        DASH_WIDGETS.forEach(w=>dashWidgets[w[0]]=true); }
-      else{ dashWidgets._template='recon';
-        DASH_WIDGETS.forEach(w=>dashWidgets[w[0]]=RECON_WIDGETS.includes(w[0]));
-        dashWidgets._order=RECON_WIDGETS.concat(
-          DASH_WIDGETS.map(w=>w[0]).filter(id=>!RECON_WIDGETS.includes(id))); }
-      drawAdmin(); await saveDashWidgets(prevWidgets);
-      const panel=document.getElementById('recon-panel');
-      if(panel){ syncAdminHeaderH();
-        const y=panel.getBoundingClientRect().top+window.scrollY-
-          ((document.querySelector('header.top')||{}).offsetHeight||100)-8;
-        window.scrollTo({top:Math.max(0,y),behavior:'smooth'}); }
-    };
     ['cash','float','transfer','expense','refund','note'].forEach(k=>{
       const el=document.getElementById('recon-'+k);
       if(el) el.oninput=()=>{
@@ -13375,6 +13429,8 @@ function bindAdminTab(){
     if(reconPrintBtn) reconPrintBtn.onclick=()=>{
       if(!printReconReceipt()) toast('打印被浏览器拦截，请再点一次');
     };
+    const reconExportBtn=document.getElementById('recon-export');
+    if(reconExportBtn) reconExportBtn.onclick=()=>exportReconResult189();
     document.querySelectorAll('[data-dash-move]').forEach(b=>b.onclick=async e=>{
       e.preventDefault();
       if(!dashWidgets) dashWidgets=LS.get('qr_dashboard_widgets',{})||{};
@@ -13397,18 +13453,6 @@ function bindAdminTab(){
           loadDashboard(true);
       };
     });
-    const csvBtn=document.getElementById('closing-csv');
-    if(csvBtn) csvBtn.onclick=()=>{
-      const csv=closingCSV(closingOrders||[]);
-      window.__lastClosingCSV=csv;
-      const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});
-      const a=document.createElement('a');
-      a.href=URL.createObjectURL(blob);
-      a.download='7pm-bbq-closing-'+closingDate+'.csv';
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(()=>URL.revokeObjectURL(a.href),2000);
-      toast('CSV exported 已导出 '+(closingOrders||[]).length+' 单');
-    };
     const downloadOrdersCSV=async(from,to,label)=>{
       if((from&&!validBizDate187(from))||(to&&!validBizDate187(to))){
         toast('日期无效 Invalid date'); return; }
@@ -13429,9 +13473,8 @@ function bindAdminTab(){
     };
     const csvRangeBtn=document.getElementById('closing-csv-range');
     if(csvRangeBtn) csvRangeBtn.onclick=()=>{
-      const from=document.getElementById('csv-from').value||closingDate;
-      const to=document.getElementById('csv-to').value||closingDate;
-      downloadOrdersCSV(from,to,from+'_to_'+to);
+      const r=dashRangeDates(); /* deploy189: top range only */
+      downloadOrdersCSV(r.from,r.to,r.from+'_to_'+r.to);
     };
     const csvAllBtn=document.getElementById('closing-csv-all');
     if(csvAllBtn) csvAllBtn.onclick=()=>downloadOrdersCSV(null,null,'all');
