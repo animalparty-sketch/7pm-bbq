@@ -12125,10 +12125,11 @@ function adminClosingHTML(){
       ' · Start 营业开始 '+businessStartLabel(effectiveBusinessStartMinutes())+
       (closingSnapshot?' &nbsp;<span class="closed-badge">Closed 已结账</span>':'')+
     '</div></div></div>';
-  /* deploy191: export/backup/business-start/close-day/lock actions
-     sit BELOW the mandatory recon section. ONE top range only;
-     export/print use that range. Close day stays single-day. */
-  const _actions191=
+  /* deploy193: export/backup/business-start/close-day/lock actions
+     sit under the range selector, ABOVE the mandatory recon
+     section. ONE top range only; export/print use that range.
+     Close day stays single-day. */
+  const _actions193=
     '<div class="closing-actions no-print">' +
     '<button class="mini-btn" id="closing-csv-range">'+langPick('导出订单（按上面区间）','Export orders (range above)')+'</button>' +
     '<button class="mini-btn" id="closing-csv-all">'+langPick('导出 CSV 全部','Export CSV all')+'</button>' +
@@ -12145,19 +12146,19 @@ function adminClosingHTML(){
     '<span class="closing-lock-note">Closing PIN unlocked 结账已解锁 · Auto-lock 自动锁定: ' +
     closingTimeoutLabel()+'</span><br>Close day downloads a local backup 今日结账时自动下载本地备份 '+
     '7pm-bbq-backup-'+esc(closingDate)+'.json (menu, orders, closing, settings; no passwords 菜单订单结账设置，不含密码)。</p>';
+  html += _actions193;
   if(closingLoading && !closingOrders)
-    return html+'<div class="skel" style="height:150px;margin-top:16px"></div>'+_actions191;
+    return html+'<div class="skel" style="height:150px;margin-top:16px"></div>';
   loadDashWidgets();
   loadDashboard(false);
   if(!_rangeReady187)
     html += '<div class="dash-empty" style="margin-top:16px">'+
-      (_rangeError187?'加载失败，请重试 Load failed, retry':'加载中… Loading…')+'</div>'+_actions191;
+      (_rangeError187?'加载失败，请重试 Load failed, retry':'加载中… Loading…')+'</div>';
   else{
-    /* deploy191: recon mandatory, directly under range selector;
-       actions below recon, optional sections after */
+    /* deploy193: actions already appended above; recon mandatory
+       below them, optional sections after recon */
     html += reconPanelHTML(dashboardStats(_rangeOrders186,adminMenu),
       _rangeOrders186);
-    html += _actions191;
     html += closingOptional186HTML(_rangeOrders186);
     html += closing157HTML(_rangeOrders186,closingRefOrders||[]);
     html += closingAllOrdersHTML();
