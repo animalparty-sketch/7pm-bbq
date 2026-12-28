@@ -11805,7 +11805,7 @@ function closingAllOrdersHTML(){
     ' 前，不计营业额）· Cancelled 已取消 '+cancelled.length+'单</div></div>'+
     '<span style="display:flex;gap:8px;flex-wrap:wrap">'
     +'<button type="button" class="mini-btn" id="closing-orders-export">'
-    +'Export 导出订单 CSV（按区间）</button>'
+    +langPick('导出订单（按上面区间）','Export orders (range above)')+'</button>'
     +'<button type="button" class="mini-btn" id="closing-all-orders-toggle">'+
     (open?'Hide orders 隐藏订单':'Show all orders 显示全部订单')+
     '</button></span></div>';
@@ -11873,10 +11873,17 @@ function closingOptional186HTML(orders){
   const pct=(a,b)=>b?Math.round(a/b*1000)/10:0;
   const card=(t,body)=>'<section class="closing157-card"><h3>'+t+'</h3>'+body+'</section>';
   const empty='<div class="dash-empty">暂无数据 No data</div>';
-  let h='<div class="dash-panel no-print"><h4>'+langPick('可选显示（对账必显）','Optional sections (recon always shown)')+'</h4><div class="dash-toggles">'+
+  /* deploy192: optional toggles folded, collapsed by default;
+     recon stays mandatory outside. Open state survives re-render
+     so toggling a switch does not snap the panel shut. */
+  let h='<details class="dash-panel no-print"'+(window.__closingOptOpen?' open':'')+
+    ' ontoggle="window.__closingOptOpen=this.open">'+
+    '<summary style="cursor:pointer;font-size:16px;font-weight:700">'+
+    langPick('可选显示（对账必显）','Optional sections (recon always shown)')+
+    '</summary><div class="dash-toggles" style="margin-top:10px">'+
     CLOSING_OPT186.map(x=>'<label class="dash-toggle"><span class="switch">'+
     '<input type="checkbox" data-closing-opt="'+x[0]+'"'+(closingOptOn(x[0])?' checked':'')+
-    '><i></i></span><span>'+langPick(x[1],x[2])+'</span></label>').join('')+'</div></div>';
+    '><i></i></span><span>'+langPick(x[1],x[2])+'</span></label>').join('')+'</div></details>';
   if(closingOptOn('optSummary'))
     h+=card(langPick('订单概览','Order summary'),'<div style="display:flex;gap:20px;flex-wrap:wrap;font-size:17px">'+
       '<span>'+langPick('订单轮数','Rounds')+' <b>'+st.nonCancelledOrders+'</b></span><span>'+langPick('桌数','Tables')+' <b>'+st.tablesUsed+
@@ -12123,9 +12130,9 @@ function adminClosingHTML(){
      export/print use that range. Close day stays single-day. */
   const _actions191=
     '<div class="closing-actions no-print">' +
-    '<button class="mini-btn" id="closing-csv-range">'+langPick('导出 CSV（按区间）','Export CSV (range)')+'</button>' +
+    '<button class="mini-btn" id="closing-csv-range">'+langPick('导出订单（按上面区间）','Export orders (range above)')+'</button>' +
     '<button class="mini-btn" id="closing-csv-all">'+langPick('导出 CSV 全部','Export CSV all')+'</button>' +
-    '<button class="mini-btn" id="closing-print">Print range closing 打印区间结账单</button>' +
+    '<button class="mini-btn" id="closing-print">'+langPick('打印结账单（按上面区间）','Print closing (range above)')+'</button>' +
     '<span class="field"><label>Business start 营业开始（之前不计营业额）</label>' +
     '<input type="time" id="closing-business-start" data-biz-start-input value="'+
       businessStartLabel()+'"></span>' +
