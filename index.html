@@ -1720,7 +1720,7 @@ padding:10px 16px!important;font-size:16px;white-space:nowrap}
 .btn-deliver157{min-width:min(100%,280px)}
 .btn-deliver157{background:#178a52!important;color:#fff!important;font-size:22px!important;font-weight:950!important;min-height:64px!important;padding:16px 22px!important;border-radius:16px!important;box-shadow:0 4px 14px rgba(23,138,82,.35)}
 .deliver-overdue{background:#b42318;color:#fff;border-radius:999px;padding:6px 14px;font-weight:950}
-.closing157-card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px;margin:20px 0;line-height:1.65}
+.closing157-card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px;margin:20px 0;line-height:1.65;content-visibility:auto;contain-intrinsic-size:auto 320px}
 .closing157-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:18px}
 .finished-head{padding:16px!important;gap:14px!important}.fh-times{display:flex;flex-direction:column;gap:4px;line-height:1.45}
 .modify-history{margin:12px 0;padding:12px 14px;background:#fff8e6;border-radius:12px;line-height:1.65}
@@ -11908,6 +11908,49 @@ function closingOptOn(id){ const v=LS.get('qr_closing_optional186',{})||{};
   if(old){ const w=LS.get('qr_dashboard_widgets',{})||{};
     if(w[old]!==undefined) return w[old]!==false; }
   return true; }
+function closingOptSwitches195HTML(){
+  return CLOSING_OPT186.map(x=>'<label class="dash-toggle"><span class="switch">'+
+    '<input type="checkbox" data-closing-opt="'+x[0]+'"'+(closingOptOn(x[0])?' checked':'')+
+    '><i></i></span><span>'+langPick(x[1],x[2])+'</span></label>').join('');
+}
+/* deploy195: toggle updates ONLY the optional container, debounced
+   so rapid taps coalesce into one recompute. Recon, actions and
+   the all-orders list are not redrawn; scroll position is kept.
+   Whole-page drawAdmin only as fallback if container is gone. */
+let _closingOptTimer195=null, _closingOptNeedLoad195=false;
+function bindClosingOpt195(root){
+  (root||document).querySelectorAll('[data-closing-opt]').forEach(inp=>{
+    inp.onchange=()=>{ const v=LS.get('qr_closing_optional186',{})||{};
+      v[inp.dataset.closingOpt]=inp.checked;
+      LS.set('qr_closing_optional186',v);
+      if((inp.dataset.closingOpt==='optCompare'||
+          inp.dataset.closingOpt==='optReviews')&&inp.checked)
+        _closingOptNeedLoad195=true;
+      clearTimeout(_closingOptTimer195);
+      _closingOptTimer195=setTimeout(()=>{
+        const wrap=document.getElementById('closing-optional-wrap');
+        if(!wrap || adminTab!=='closing'){ drawAdmin(); }
+        else{
+          const orders=closingRangeOrders();
+          wrap.innerHTML=closingOptional186HTML(orders)+
+            closing157HTML(orders,closingRefOrders||[]);
+          bindClosingOpt195(wrap);
+          wrap.querySelectorAll('[data-dash-retry]').forEach(b=>
+            b.onclick=()=>{ dashError=''; dashErrorKey='';
+              dashPrevError=''; loadDashboard(true); });
+        }
+        if(_closingOptNeedLoad195){ _closingOptNeedLoad195=false;
+          loadDashboard(true); }
+      },150);
+    };
+  });
+  const det=(root||document).querySelector('#closing-opt-details');
+  if(det) det.ontoggle=()=>{ window.__closingOptOpen=det.open;
+    if(det.open){ const box=det.querySelector('.dash-toggles');
+      if(box && !box.children.length){
+        box.innerHTML=closingOptSwitches195HTML();
+        bindClosingOpt195(det); } } };
+}
 function closingOptional186HTML(orders){
   const r=dashRangeDates();
   const st=dashboardStats(orders,adminMenu);
@@ -11919,14 +11962,13 @@ function closingOptional186HTML(orders){
   /* deploy192: optional toggles folded, collapsed by default;
      recon stays mandatory outside. Open state survives re-render
      so toggling a switch does not snap the panel shut. */
-  let h='<details class="dash-panel no-print"'+(window.__closingOptOpen?' open':'')+
-    ' ontoggle="window.__closingOptOpen=this.open">'+
+  let h='<details id="closing-opt-details" class="dash-panel no-print"'+
+    (window.__closingOptOpen?' open':'')+'>'+
     '<summary style="cursor:pointer;font-size:16px;font-weight:700">'+
     langPick('可选显示（对账必显）','Optional sections (recon always shown)')+
     '</summary><div class="dash-toggles" style="margin-top:10px">'+
-    CLOSING_OPT186.map(x=>'<label class="dash-toggle"><span class="switch">'+
-    '<input type="checkbox" data-closing-opt="'+x[0]+'"'+(closingOptOn(x[0])?' checked':'')+
-    '><i></i></span><span>'+langPick(x[1],x[2])+'</span></label>').join('')+'</div></details>';
+    (window.__closingOptOpen?closingOptSwitches195HTML():'')+
+    '</div></details>';
   if(closingOptOn('optSummary'))
     h+=card(langPick('订单概览','Order summary'),'<div style="display:flex;gap:20px;flex-wrap:wrap;font-size:17px">'+
       '<span>'+langPick('订单轮数','Rounds')+' <b>'+st.nonCancelledOrders+'</b></span><span>'+langPick('桌数','Tables')+' <b>'+st.tablesUsed+
@@ -12202,8 +12244,9 @@ function adminClosingHTML(){
        below them, optional sections after recon */
     html += reconPanelHTML(dashboardStats(_rangeOrders186,adminMenu),
       _rangeOrders186);
-    html += closingOptional186HTML(_rangeOrders186);
-    html += closing157HTML(_rangeOrders186,closingRefOrders||[]);
+    html += '<div id="closing-optional-wrap">'+
+      closingOptional186HTML(_rangeOrders186)+
+      closing157HTML(_rangeOrders186,closingRefOrders||[])+'</div>';
     html += closingAllOrdersHTML();
   }
   return html;
@@ -13434,14 +13477,7 @@ function bindAdminTab(){
       LS.set('qr_closing_to',closingRangeTo);
       invalidateDashCaches(); drawAdmin(); loadDashboard(true);
     };
-    document.querySelectorAll('[data-closing-opt]').forEach(inp=>{
-      inp.onchange=()=>{ const v=LS.get('qr_closing_optional186',{})||{};
-        v[inp.dataset.closingOpt]=inp.checked;
-        LS.set('qr_closing_optional186',v); drawAdmin();
-        if((inp.dataset.closingOpt==='optCompare'||
-            inp.dataset.closingOpt==='optReviews')&&inp.checked)
-          loadDashboard(true); };
-    });
+    bindClosingOpt195(document); /* deploy195 partial update */
     ['cash','float','transfer','expense','refund','note'].forEach(k=>{
       const el=document.getElementById('recon-'+k);
       if(el) el.oninput=()=>{
