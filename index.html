@@ -11606,13 +11606,23 @@ function reconPanelHTML(st,orders){
       reconMoney(o.total)+' · '+esc(fmtDateTime(o.created_at))+
       (isPreOpenOrder(o)?' · 开业前测试 Pre-open':'')).join('<br>')
       :'无取消单 No cancelled orders')+'</details>';
+  /* deploy191: ONE mandatory recon section — top big numbers
+     (due/received/diff) merged into this panel, no duplicate
+     EXPECTED PAID card. due=revenueAll, received=revenue(paid). */
+  const _due191=st.revenueAll,_got191=st.revenue,_diff191=r2(_got191-_due191);
+  const _col191=_diff191===0?'#2FA84F':(_diff191<0?'#E5484D':'#C9A227');
   return '<div class="dash-panel recon-panel" id="recon-panel">'+
-    '<h4>Reconciliation 快速对账</h4>'+
+    '<h4>Reconciliation 对账</h4>'+
+    '<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:end;margin:8px 0">'
+    +'<span>应收 Due <b class="closing-main-num" style="color:#C9A227">'+money(_due191)+'</b></span>'
+    +'<span>实收 Received <b class="closing-main-num" style="color:#C9A227">'+money(_got191)+'</b></span>'
+    +'<span>差额 Diff <b class="closing-main-num" style="color:'+_col191+'">'+money(_diff191)+'</b></span></div>'
+    +'<div style="color:var(--mut);font-size:13px">现金 Cash '+money(st.cashAmount||0)+' · 刷卡/转账 Card/Transfer '+money(st.cardAmount||0)+'</div>'
+    +'<div style="color:var(--mut);font-size:13px">取消 Cancelled '+(st.cancelledAll!=null?st.cancelledAll:st.cancelled)+'单 '+money(st.cancelledAmountAll!=null?st.cancelledAmountAll:st.cancelledAmount)+'</div>'+
     '<p class="hint">Difference 差额 = (Cash counted 现金实点 − Float 备用金 '+
     '+ Cash expense 现金支出) + Transfer net 转账净到账 − Paid 已付（已扣退款，不重复扣）'+
     ' · Saved here 本机保存, to cloud on Close day 关账存云端</p>'+
     '<div class="recon-grid">'+
-    cell('EXPECTED PAID 应收已付',money(st.paidAmount),orderCountText(st.paidOrders))+
     cell('UNPAID DONE 完成未付',money(st.doneUnpaidAmount),orderCountText(st.doneUnpaidOrders))+
     cell('OPEN 进行中',reconMoney(sumAmt(active)),orderCountText(active.length))+
     /* deploy142: was 单桌 51 8 (slash stripped, units missing) */
@@ -12096,26 +12106,22 @@ function adminClosingHTML(){
     '<button type="button" class="mini-btn" id="closing-range-apply">'+langPick('查询','Apply')+'</button>'+
     '<span class="dash-range-label">'+esc(_r186.label)+
     ' · 全部数据按此区间 All data by this range</span></div>' +
-    (()=>{ if(!_rangeReady187) return '<div style="font-size:20px;font-weight:900;margin:8px 0">'+
+    /* deploy191: big numbers moved into recon panel below;
+       here only loading/error while range not ready */
+    (_rangeReady187?'':'<div style="font-size:20px;font-weight:900;margin:8px 0">'+
       (_rangeError187?'加载失败 Load failed：'+esc(dashError)+
         ' <button type="button" class="mini-btn" data-dash-retry>重试 Retry</button>'
-        :'加载中… Loading…')+'</div>';
-      const st=closingStats(_rangeOrders186,closingDate);const due=st.revenueAll,got=st.revenue,diff=r2(got-due);const col=diff===0?'#2FA84F':(diff<0?'#E5484D':'#C9A227');
-      return '<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:end;margin:8px 0">'
-      +'<span>应收 Due <b class="closing-main-num" style="color:#C9A227">'+money(due)+'</b></span>'
-      +'<span>实收 Received <b class="closing-main-num" style="color:#C9A227">'+money(got)+'</b></span>'
-      +'<span>差额 Diff <b class="closing-main-num" style="color:'+col+'">'+money(diff)+'</b></span></div>'
-      +'<div style="color:var(--mut);font-size:13px">现金 Cash '+money(st.cashAmount||0)+' · 刷卡/转账 Card/Transfer '+money(st.cardAmount||0)+'</div>'
-      +'<div style="color:var(--mut);font-size:13px">取消 Cancelled '+(st.cancelledAll!=null?st.cancelledAll:st.cancelled)+'单 '+money(st.cancelledAmountAll!=null?st.cancelledAmountAll:st.cancelledAmount)+'</div>'})() +
+        :'加载中… Loading…')+'</div>') +
     '<div style="color:var(--mut);font-size:13px">Business day (MYT) 营业日 · '+
       esc(closingDate)+' · '+esc(businessRangeLabel(closingDate))+
       ' · Cutoff 切点 '+String(businessCutoffHour()).padStart(2,'0')+':00'+
       ' · Start 营业开始 '+businessStartLabel(effectiveBusinessStartMinutes())+
       (closingSnapshot?' &nbsp;<span class="closed-badge">Closed 已结账</span>':'')+
-    '</div></div>' +
-    /* deploy189: ONE top range only; no duplicate lower dates.
-       Export/print below all use that top range. Close day stays
-       single-day closingDate (today). */
+    '</div></div></div>';
+  /* deploy191: export/backup/business-start/close-day/lock actions
+     sit BELOW the mandatory recon section. ONE top range only;
+     export/print use that range. Close day stays single-day. */
+  const _actions191=
     '<div class="closing-actions no-print">' +
     '<button class="mini-btn" id="closing-csv-range">'+langPick('导出 CSV（按区间）','Export CSV (range)')+'</button>' +
     '<button class="mini-btn" id="closing-csv-all">'+langPick('导出 CSV 全部','Export CSV all')+'</button>' +
@@ -12131,18 +12137,20 @@ function adminClosingHTML(){
     '</div><p style="color:var(--mut);font-size:12.5px;margin:10px 0 0">' +
     '<span class="closing-lock-note">Closing PIN unlocked 结账已解锁 · Auto-lock 自动锁定: ' +
     closingTimeoutLabel()+'</span><br>Close day downloads a local backup 今日结账时自动下载本地备份 '+
-    '7pm-bbq-backup-'+esc(closingDate)+'.json (menu, orders, closing, settings; no passwords 菜单订单结账设置，不含密码)。</p></div>';
+    '7pm-bbq-backup-'+esc(closingDate)+'.json (menu, orders, closing, settings; no passwords 菜单订单结账设置，不含密码)。</p>';
   if(closingLoading && !closingOrders)
-    return html+'<div class="skel" style="height:150px;margin-top:16px"></div>';
+    return html+'<div class="skel" style="height:150px;margin-top:16px"></div>'+_actions191;
   loadDashWidgets();
   loadDashboard(false);
   if(!_rangeReady187)
     html += '<div class="dash-empty" style="margin-top:16px">'+
-      (_rangeError187?'加载失败，请重试 Load failed, retry':'加载中… Loading…')+'</div>';
+      (_rangeError187?'加载失败，请重试 Load failed, retry':'加载中… Loading…')+'</div>'+_actions191;
   else{
-    /* deploy189: recon panel mandatory, first, always visible */
+    /* deploy191: recon mandatory, directly under range selector;
+       actions below recon, optional sections after */
     html += reconPanelHTML(dashboardStats(_rangeOrders186,adminMenu),
       _rangeOrders186);
+    html += _actions191;
     html += closingOptional186HTML(_rangeOrders186);
     html += closing157HTML(_rangeOrders186,closingRefOrders||[]);
     html += closingAllOrdersHTML();
