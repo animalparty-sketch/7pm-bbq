@@ -1347,7 +1347,7 @@ table.menu-tbl td:nth-child(3){white-space:nowrap}
 .receipt .rc-row>span:first-child{min-width:0;overflow-wrap:anywhere}
 .receipt .rc-row>span:last-child{flex:0 0 auto;text-align:right}
 .receipt .rc-item{font-size:15px;font-weight:700}.receipt .rc-remark{font-weight:900;padding-left:14px}.receipt .rc-note{font-size:11px;font-weight:600;padding-left:14px;overflow-wrap:anywhere}
-.receipt .rc-total{font-size:17px;font-weight:900}.receipt .rc-zh{font-size:.78em;font-weight:600}
+.receipt .rc-total{font-size:17px;font-weight:900}.receipt .rc-zh{font-size:.78em;font-weight:600}.receipt .rc-en{font-size:.78em;font-weight:600}.receipt .rc-table .rc-en{font-size:18px}.receipt .rc-meta .rc-en{font-size:1em}
 .receipt .rc-thanks{text-align:center;font-weight:700;margin-top:4px}
 /* ---------- receipt printing (58/80mm thermal) ---------- */
 #print-area{display:none}
@@ -1368,7 +1368,7 @@ flex:0 0 auto!important;padding-left:18px!important;padding-right:18px!important
  .receipt .rc-shop{font-size:19px;font-weight:900;letter-spacing:1px}
  .receipt .rc-copy{display:inline-block;border:2px solid #000;border-radius:4px;
   padding:1px 10px;font-weight:900;font-size:14px;margin:4px 0}
- .receipt .rc-table{font-size:34px;font-weight:900;text-align:center;line-height:1.15;margin:2px 0}
+ .receipt .rc-table{font-size:30px;font-weight:900;text-align:center;line-height:1.15;margin:2px 0;white-space:nowrap}
  .receipt .rc-meta{font-size:12px}
  .receipt .rc-hr{border-top:1.5px dashed #000;margin:6px 0}
  .receipt .rc-row{display:table;width:100%}
@@ -1378,8 +1378,8 @@ flex:0 0 auto!important;padding-left:18px!important;padding-right:18px!important
  .receipt .rc-cut{text-align:center;font-size:12px;letter-spacing:2px;margin:2px 0}
  .receipt .rc-thanks{text-align:center;font-size:14px;font-weight:700;margin-top:4px}
  .receipt .rc-round{font-size:15px;font-weight:900;margin-top:6px}
- .receipt .rc-zh{font-size:.72em;font-weight:600}
- .receipt .rc-table .rc-zh{font-size:18px}
+ .receipt .rc-zh{font-size:.72em;font-weight:600}.receipt .rc-en{font-size:.72em;font-weight:600}.receipt .rc-meta .rc-en{font-size:1em}
+ .receipt .rc-table .rc-zh,.receipt .rc-table .rc-en{font-size:16px}
 }
 
 @media(max-width:560px){
@@ -7337,7 +7337,7 @@ function merchantReceiptHTML(o,groupLabel){
           ? '<div class="rc-meta rc-center" style="font-size:14px;font-weight:700">'+
             esc(takeawayContactText(o))+'</div>' : '') +
         (o.customer_remark?'<div class="rc-remark">Note 备注: '+esc(o.customer_remark)+'</div>':'')
-      : '<div class="rc-table">Table '+esc(o.table_no)+' <span class="rc-zh">'+esc(o.table_no)+'号桌</span></div>') +
+      : '<div class="rc-table">'+esc(o.table_no)+'号桌 <span class="rc-en">Table '+esc(o.table_no)+'</span></div>') +
     '<div class="rc-meta rc-center">Order No. <span class="rc-zh">单号</span> '+esc(shortOrderNo(o))+' · '+esc(fmtDateTime(o.created_at))+'</div>' +
     (o._isAddOn?'<div class="rc-center rc-round">ADD-ON <span class="rc-zh">加菜</span>'+
       (o._tableUnpaidTotal!=null?' · Table unpaid <span class="rc-zh">本桌未付</span> '+money(o._tableUnpaidTotal):'')+'</div>':'') +
@@ -7368,9 +7368,8 @@ function customerReceiptHTML(o){
           ? '<div class="rc-meta rc-center" style="font-size:14px;font-weight:700">'+
             esc(takeawayContactText(o))+'</div>' : '')
       : '') +
-    '<div class="rc-row rc-meta"><span>'+(isTakeawayOrder(o)?'Takeaway 外带':'Table '+esc(o.table_no)+' <span class="rc-zh">'+esc(o.table_no)+'号桌</span>')+'</span>' +
-    '<span>Order No. <span class="rc-zh">单号</span> '+esc(shortOrderNo(o))+'</span></div>' +
-    '<div class="rc-meta">'+esc(fmtDateTime(o.created_at))+'</div>' +
+    '<div class="rc-meta" style="white-space:nowrap">'+(isTakeawayOrder(o)?'Takeaway 外带':esc(o.table_no)+'号桌&nbsp;<span class="rc-en">Table&nbsp;'+esc(o.table_no)+'</span>')+'</div>' +
+    '<div class="rc-meta">Order No. <span class="rc-zh">单号</span> '+esc(shortOrderNo(o))+' · '+esc(fmtDateTime(o.created_at))+'</div>' +
     '<div class="rc-hr"></div>' +
     sortedBillItems157(o.items||[]).map(it=>'<div class="rc-row"><span>'+rcDishHTML(it)+' × '+it.qty+'</span><span>'+money(it.price*it.qty)+'</span></div>' +
       
@@ -7432,7 +7431,7 @@ function tableBillReceiptHTML(orders,copy){
     (copy==='merchant'?' · MERCHANT COPY <span class="rc-zh">商家联</span>'
       :copy==='customer'?' · CUSTOMER COPY <span class="rc-zh">客户联</span>':'')+
     '</span></div>' +
-    '<div class="rc-table">Table '+esc(table)+' <span class="rc-zh">'+esc(table)+'号桌</span></div>' +
+    '<div class="rc-table">'+esc(table)+'号桌 <span class="rc-en">Table '+esc(table)+'</span></div>' +
     '<div class="rc-hr"></div>' +
     bill.items.map(it=>'<div class="rc-row"><span>'+rcDishHTML(it)+' × '+it.qty+'</span>'+
       '<span>'+money(it.price*it.qty)+'</span></div>' +
@@ -7489,7 +7488,7 @@ function printViaFrame(html,widthMm){
     const d=f.contentWindow.document;
     d.open();
     d.write('<!doctype html><html><head><meta charset="utf-8"><style>'+
-      '@page{size:'+widthMm+'mm auto;margin:2mm}*{box-sizing:border-box}body{font-family:monospace;width:'+(widthMm-4)+'mm;margin:0 auto;color:#000;font-size:13px;line-height:1.45}.receipt{padding:2mm 1mm 4mm;page-break-after:always;break-after:page}.receipt:last-child{page-break-after:auto;break-after:auto}.rc-center{text-align:center}.rc-shop{font-size:19px;font-weight:900;letter-spacing:1px}.rc-copy{display:inline-block;border:2px solid #000;border-radius:4px;padding:1px 10px;font-weight:900;font-size:14px;margin:4px 0}.rc-table{font-size:34px;font-weight:900;text-align:center;line-height:1.15;margin:2px 0}.rc-meta{font-size:12px}.rc-hr{border-top:1.5px dashed #000;margin:6px 0}.rc-row{display:table;width:100%}.rc-row>span{display:table-cell}.rc-row>span:last-child{text-align:right;padding-left:12px;white-space:nowrap}.rc-row>span:first-child{min-width:0;overflow-wrap:anywhere}.rc-item{font-size:16px;font-weight:700}.rc-remark{font-size:15px;font-weight:900;padding-left:14px}.rc-note{font-size:11px;font-weight:600;padding-left:14px;overflow-wrap:anywhere}.rc-total{font-size:19px;font-weight:900}.rc-cut{text-align:center;font-size:12px;letter-spacing:2px;margin:2px 0}.rc-thanks{text-align:center;font-size:14px;font-weight:700;margin-top:4px}.rc-round{font-size:15px;font-weight:900;margin-top:6px}.rc-zh{font-size:.72em;font-weight:600}.rc-table .rc-zh{font-size:18px}.tw-date171{font-size:min(.45em,15px);font-weight:700;opacity:.55;letter-spacing:0;margin-left:2px;white-space:nowrap}</style></head><body>'+
+      '@page{size:'+widthMm+'mm auto;margin:2mm}*{box-sizing:border-box}body{font-family:monospace;width:'+(widthMm-4)+'mm;margin:0 auto;color:#000;font-size:13px;line-height:1.45}.receipt{padding:2mm 1mm 4mm;page-break-after:always;break-after:page}.receipt:last-child{page-break-after:auto;break-after:auto}.rc-center{text-align:center}.rc-shop{font-size:19px;font-weight:900;letter-spacing:1px}.rc-copy{display:inline-block;border:2px solid #000;border-radius:4px;padding:1px 10px;font-weight:900;font-size:14px;margin:4px 0}.rc-table{font-size:30px;font-weight:900;text-align:center;line-height:1.15;margin:2px 0;white-space:nowrap}.rc-meta{font-size:12px}.rc-hr{border-top:1.5px dashed #000;margin:6px 0}.rc-row{display:table;width:100%}.rc-row>span{display:table-cell}.rc-row>span:last-child{text-align:right;padding-left:12px;white-space:nowrap}.rc-row>span:first-child{min-width:0;overflow-wrap:anywhere}.rc-item{font-size:16px;font-weight:700}.rc-remark{font-size:15px;font-weight:900;padding-left:14px}.rc-note{font-size:11px;font-weight:600;padding-left:14px;overflow-wrap:anywhere}.rc-total{font-size:19px;font-weight:900}.rc-cut{text-align:center;font-size:12px;letter-spacing:2px;margin:2px 0}.rc-thanks{text-align:center;font-size:14px;font-weight:700;margin-top:4px}.rc-round{font-size:15px;font-weight:900;margin-top:6px}.rc-zh{font-size:.72em;font-weight:600}.rc-en{font-size:.72em;font-weight:600}.rc-meta .rc-en{font-size:1em}.rc-table .rc-zh,.rc-table .rc-en{font-size:16px}.tw-date171{font-size:min(.45em,15px);font-weight:700;opacity:.55;letter-spacing:0;margin-left:2px;white-space:nowrap}</style></head><body>'+
       html+'</body></html>');
     d.close();
     setTimeout(()=>{ try{ f.contentWindow.focus(); f.contentWindow.print();
@@ -7561,7 +7560,7 @@ function escposOrderLines(o,copies,reprintNo){
       push(takeawayStateLabel(o)+' · '+(isPaid(o)?'PAID 已付款':'UNPAID 未付款'),24,true,'center');
       if(takeawayContactText(o)) push(takeawayContactText(o),24,true,'center');
       if(o.customer_remark) push('Note 备注: '+o.customer_remark,26,true);
-    } else push('Table '+o.table_no+' '+o.table_no+'号桌',46,true,'center');
+    } else push(o.table_no+'号桌 Table '+o.table_no,46,true,'center');
     push('Order No. 单号 '+shortOrderNo(o),22,false,'center');
     push(fmtDateTime(o.created_at),22,false,'center');
     if(o._isAddOn) push('ADD-ON 加菜',28,true,'center');
@@ -7584,7 +7583,7 @@ function escposOrderLines(o,copies,reprintNo){
     push('CUSTOMER COPY · 客户联',28,true,'center','',true);
     if(isTakeawayOrder(o)){ push(takeawayNo(o)||'TAKEAWAY',56,true,'center');
       push('TAKEAWAY 外带',34,true,'center'); }
-    push((isTakeawayOrder(o)?'Takeaway 外带':'Table '+o.table_no+' '+o.table_no+'号桌'),24,false,'left','单号 '+shortOrderNo(o));
+    push((isTakeawayOrder(o)?'Takeaway 外带':o.table_no+'号桌 Table '+o.table_no),24,false,'left','单号 '+shortOrderNo(o));
     push(fmtDateTime(o.created_at),22,false);
     hr();
     sortedBillItems157(o.items||[]).forEach(it=>{
@@ -7625,7 +7624,7 @@ function escposTableBillLines(orders,mode,reprintNo){
     if(_st.phone) push('Tel 电话 '+_st.phone,22,false,'center');
     push('TABLE BILL 本桌账单 · '+(copy==='merchant'?'MERCHANT 商家联':'CUSTOMER 客户联'),24,true,'center');
     const _tbls=[...new Set(rounds.map(o=>String(o.table_no)))].sort((a,b)=>Number(a)-Number(b)).join('+');
-    push('Table '+_tbls+' '+_tbls+'号桌',40,true,'center');
+    push(_tbls+'号桌 Table '+_tbls,40,true,'center');
     hr();
     /* no round sections, same dish not merged (see tableBillItems197);
        small Add-on 加餐 marker 20 regular; remark 20 vs 28 dish */
@@ -14154,7 +14153,7 @@ function bindAdminTab(){
       for(let i=0;i<count;i++){
         const t=start+i;
         makeCard(base+'?table='+t,'SCAN TO ORDER 扫码点餐',
-          'Table '+t+' · '+t+'号桌');
+          t+'号桌 · Table '+t);
       }
     };
     document.getElementById('qr-gen').onclick=gen;
