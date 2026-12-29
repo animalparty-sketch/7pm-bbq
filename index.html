@@ -1346,7 +1346,7 @@ table.menu-tbl td:nth-child(3){white-space:nowrap}
 .receipt .rc-row{display:table;width:100%}.rc-row>span{display:table-cell}.rc-row>span:last-child{text-align:right;padding-left:12px;white-space:nowrap}
 .receipt .rc-row>span:first-child{min-width:0;overflow-wrap:anywhere}
 .receipt .rc-row>span:last-child{flex:0 0 auto;text-align:right}
-.receipt .rc-item{font-size:15px;font-weight:700}.receipt .rc-remark{font-weight:900;padding-left:14px}
+.receipt .rc-item{font-size:15px;font-weight:700}.receipt .rc-remark{font-weight:900;padding-left:14px}.receipt .rc-note{font-size:11px;font-weight:600;padding-left:14px;overflow-wrap:anywhere}
 .receipt .rc-total{font-size:17px;font-weight:900}.receipt .rc-zh{font-size:.78em;font-weight:600}
 .receipt .rc-thanks{text-align:center;font-weight:700;margin-top:4px}
 /* ---------- receipt printing (58/80mm thermal) ---------- */
@@ -7378,11 +7378,11 @@ function customerReceiptHTML(o){
         ? '<div class="rc-remark">Plain <span class="rc-zh">原味</span></div>' : '') +
       normalizeToppings(it.toppings).filter(t=>t.qty>0).map(t=>
         '<div class="rc-remark">+ '+rcDishHTML(t)+' × '+(t.qty*Math.max(1,Number(it.qty)||1))+' · incl. 已含 '+money(t.price)+' each</div>').join('') +
-      (it.remark?'<div class="rc-remark">Note <span class="rc-zh">备注</span>: '+remarkHTML(it.remark)+'</div>':'')).join('') +
+      (it.remark?'<div class="rc-note">Note <span class="rc-zh">备注</span>: '+remarkHTML(it.remark)+'</div>':'')).join('') +
     '<div class="rc-hr"></div>' +
     (o.return_items||[]).map(r=>'<div class="rc-row"><span>↩ RETURN 退货 '+dishNameHTML(r)+' x'+r.qty+'</span><span>-'+money(r.amount||0)+'</span></div>').join('') +
     '<div class="rc-row rc-total"><span>TOTAL <span class="rc-zh">合计</span></span><span>'+money(o.total)+'</span></div>' +
-    (roundAdj(o.total)!==0?'<div class="rc-row"><span>Rounding 现金凑整</span><span>'+(roundAdj(o.total)>0?'+':'')+money(roundAdj(o.total))+'</span></div><div class="rc-row rc-total"><span>CASH 现金应付</span><span>'+money(cashRound(o.total))+'</span></div>':'') +
+    (roundAdj(o.total)!==0?'<div class="rc-row"><span>Rounding 现金凑整</span><span>'+(roundAdj(o.total)>0?'+'+money(roundAdj(o.total)):'-'+money(-roundAdj(o.total)))+'</span></div><div class="rc-row rc-total"><span>CASH 现金应付</span><span>'+money(cashRound(o.total))+'</span></div>':'') +
     '<div class="rc-hr"></div>' +
     '<div class="rc-center rc-meta">'+(isPaid(o)
       ? 'Paid <span class="rc-zh">已付款</span>'
@@ -7390,14 +7390,32 @@ function customerReceiptHTML(o){
     '<div class="rc-thanks">Thank you! <span class="rc-zh">谢谢光临，欢迎再来！</span></div>' +
     '</div>';
 }
+/* deploy197 bill format (hang 2026-12-29): NO round sections on the
+   final bill -- no Round/Add-on headings, no per-round subtotals.
+   Same dish across rounds is NOT merged either: every original
+   item line stays as its own line (chicken x1, x2, x1). Only the
+   final TABLE TOTAL + rounding + CASH PAYABLE close the bill.
+   Items from all rounds are pooled then sorted drinks-first
+   (settled receipt order), stable within each group. */
+function tableBillItems197(rounds){
+  const items=[], returns=[];
+  (rounds||[]).forEach(o=>{
+    (o.items||[]).forEach(it=>items.push(it));
+    (o.return_items||[]).forEach(r=>returns.push(r));
+  });
+  return {items:sortedBillItems157(items),returns};
+}
 function tableBillReceiptHTML(orders,copy){
   const rounds=(orders||[]).filter(o=>o&&o.status!=='cancelled')
     .slice().sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
   if(!rounds.length) return '';
-  const st=receiptSettings(), table=rounds[0].table_no;
+  const st=receiptSettings(), table=[...new Set(rounds.map(o=>String(o.table_no)))].sort((a,b)=>Number(a)-Number(b)).join('+'); /* deploy197: group bill lists every table */
   const total=rounds.reduce((sum,o)=>sum+Number(o.total||0),0);
   const unpaid=rounds.filter(o=>!isPaid(o))
     .reduce((sum,o)=>sum+Number(o.total||0),0);
+  const paidAmt=rounds.filter(o=>isPaid(o))
+    .reduce((sum,o)=>sum+Number(o.total||0),0);
+  const bill=tableBillItems197(rounds);
   return '<div class="receipt">' +
     '<div class="rc-center"><div class="rc-shop">'+esc(CFG.shopName)+'</div>' +
     (st.address?'<div class="rc-meta">'+esc(st.address)+'</div>':'') +
@@ -7408,24 +7426,20 @@ function tableBillReceiptHTML(orders,copy){
     '</span></div>' +
     '<div class="rc-table">Table '+esc(table)+' <span class="rc-zh">'+esc(table)+'号桌</span></div>' +
     '<div class="rc-hr"></div>' +
-    rounds.map((o,i)=>
-      '<div class="rc-round">'+(i===0?'Round 1 <span class="rc-zh">第一轮</span>'
-        :'Add-on Round '+(i+1)+' <span class="rc-zh">加菜第'+(i+1)+'轮</span>')+
-      ' · '+esc(shortOrderNo(o))+'</div>' +
-      sortedBillItems157(o.items||[]).map(it=>'<div class="rc-row"><span>'+rcDishHTML(it)+' × '+it.qty+'</span>'+
-        '<span>'+money(it.price*it.qty)+'</span></div>' +
-        (isPlainSplitLine(it,o.items)
-          ? '<div class="rc-remark">Plain <span class="rc-zh">原味</span></div>' : '') +
-        normalizeToppings(it.toppings).filter(t=>t.qty>0).map(t=>
-          '<div class="rc-remark">+ '+rcDishHTML(t)+' × '+(t.qty*Math.max(1,Number(it.qty)||1))+' · incl. 已含 '+money(t.price)+' each</div>').join('') +
-        (it.remark?'<div class="rc-remark">Note <span class="rc-zh">备注</span>: '+remarkHTML(it.remark)+'</div>':'')).join('') +
-      '<div class="rc-row rc-meta"><span>Round total <span class="rc-zh">本轮合计</span></span>'+
-      '<span>'+money(o.total)+(isPaid(o)?' · Paid 已付款':'')+'</span></div>'
-    ).join('') +
+    bill.items.map(it=>'<div class="rc-row"><span>'+rcDishHTML(it)+' × '+it.qty+'</span>'+
+      '<span>'+money(it.price*it.qty)+'</span></div>' +
+      (isPlainSplitLine(it,bill.items)
+        ? '<div class="rc-remark">Plain <span class="rc-zh">原味</span></div>' : '') +
+      normalizeToppings(it.toppings).filter(t=>t.qty>0).map(t=>
+        '<div class="rc-remark">+ '+rcDishHTML(t)+' × '+(t.qty*Math.max(1,Number(it.qty)||1))+' · incl. 已含 '+money(t.price)+' each</div>').join('') +
+      (it.remark?'<div class="rc-note">Note <span class="rc-zh">备注</span>: '+remarkHTML(it.remark)+'</div>':'')).join('') +
+    bill.returns.map(r=> '<div class="rc-row"><span>↩ RETURN 退货 '+dishNameHTML(r)+' x'+r.qty+'</span><span>-'+money(r.amount||0)+'</span></div>').join('') +
     '<div class="rc-hr"></div>' +
     '<div class="rc-row rc-total"><span>TABLE TOTAL <span class="rc-zh">本桌合计</span></span>'+
     '<span>'+money(total)+'</span></div>' +
-    (roundAdj(unpaid)!==0?'<div class="rc-row"><span>Rounding 现金凑整</span><span>'+(roundAdj(unpaid)>0?'+':'')+money(roundAdj(unpaid))+'</span></div>':'') +
+    (paidAmt>0.004&&unpaid>0.004
+      ? '<div class="rc-row"><span>Already paid <span class="rc-zh">已付款</span></span><span>-'+money(paidAmt)+'</span></div>' : '') +
+    (roundAdj(unpaid)!==0?'<div class="rc-row"><span>Rounding 现金凑整</span><span>'+(roundAdj(unpaid)>0?'+'+money(roundAdj(unpaid)):'-'+money(-roundAdj(unpaid)))+'</span></div>':'') +
     '<div class="rc-row rc-total"><span>CASH PAYABLE <span class="rc-zh">现金应付</span></span><span>'+money(cashRound(unpaid))+'</span></div>' +
     '<div class="rc-center rc-meta">'+(unpaid<=0.004
       ? 'Paid <span class="rc-zh">已付款</span>'
@@ -7465,7 +7479,7 @@ function printViaFrame(html,widthMm){
     const d=f.contentWindow.document;
     d.open();
     d.write('<!doctype html><html><head><meta charset="utf-8"><style>'+
-      '@page{size:'+widthMm+'mm auto;margin:2mm}*{box-sizing:border-box}body{font-family:monospace;width:'+(widthMm-4)+'mm;margin:0 auto;color:#000;font-size:13px;line-height:1.45}.receipt{padding:2mm 1mm 4mm;page-break-after:always;break-after:page}.receipt:last-child{page-break-after:auto;break-after:auto}.rc-center{text-align:center}.rc-shop{font-size:19px;font-weight:900;letter-spacing:1px}.rc-copy{display:inline-block;border:2px solid #000;border-radius:4px;padding:1px 10px;font-weight:900;font-size:14px;margin:4px 0}.rc-table{font-size:34px;font-weight:900;text-align:center;line-height:1.15;margin:2px 0}.rc-meta{font-size:12px}.rc-hr{border-top:1.5px dashed #000;margin:6px 0}.rc-row{display:table;width:100%}.rc-row>span{display:table-cell}.rc-row>span:last-child{text-align:right;padding-left:12px;white-space:nowrap}.rc-row>span:first-child{min-width:0;overflow-wrap:anywhere}.rc-item{font-size:16px;font-weight:700}.rc-remark{font-size:15px;font-weight:900;padding-left:14px}.rc-total{font-size:19px;font-weight:900}.rc-cut{text-align:center;font-size:12px;letter-spacing:2px;margin:2px 0}.rc-thanks{text-align:center;font-size:14px;font-weight:700;margin-top:4px}.rc-round{font-size:15px;font-weight:900;margin-top:6px}.rc-zh{font-size:.72em;font-weight:600}.rc-table .rc-zh{font-size:18px}.tw-date171{font-size:min(.45em,15px);font-weight:700;opacity:.55;letter-spacing:0;margin-left:2px;white-space:nowrap}</style></head><body>'+
+      '@page{size:'+widthMm+'mm auto;margin:2mm}*{box-sizing:border-box}body{font-family:monospace;width:'+(widthMm-4)+'mm;margin:0 auto;color:#000;font-size:13px;line-height:1.45}.receipt{padding:2mm 1mm 4mm;page-break-after:always;break-after:page}.receipt:last-child{page-break-after:auto;break-after:auto}.rc-center{text-align:center}.rc-shop{font-size:19px;font-weight:900;letter-spacing:1px}.rc-copy{display:inline-block;border:2px solid #000;border-radius:4px;padding:1px 10px;font-weight:900;font-size:14px;margin:4px 0}.rc-table{font-size:34px;font-weight:900;text-align:center;line-height:1.15;margin:2px 0}.rc-meta{font-size:12px}.rc-hr{border-top:1.5px dashed #000;margin:6px 0}.rc-row{display:table;width:100%}.rc-row>span{display:table-cell}.rc-row>span:last-child{text-align:right;padding-left:12px;white-space:nowrap}.rc-row>span:first-child{min-width:0;overflow-wrap:anywhere}.rc-item{font-size:16px;font-weight:700}.rc-remark{font-size:15px;font-weight:900;padding-left:14px}.rc-note{font-size:11px;font-weight:600;padding-left:14px;overflow-wrap:anywhere}.rc-total{font-size:19px;font-weight:900}.rc-cut{text-align:center;font-size:12px;letter-spacing:2px;margin:2px 0}.rc-thanks{text-align:center;font-size:14px;font-weight:700;margin-top:4px}.rc-round{font-size:15px;font-weight:900;margin-top:6px}.rc-zh{font-size:.72em;font-weight:600}.rc-table .rc-zh{font-size:18px}.tw-date171{font-size:min(.45em,15px);font-weight:700;opacity:.55;letter-spacing:0;margin-left:2px;white-space:nowrap}</style></head><body>'+
       html+'</body></html>');
     d.close();
     setTimeout(()=>{ try{ f.contentWindow.focus(); f.contentWindow.print();
@@ -7568,12 +7582,12 @@ function escposOrderLines(o,copies,reprintNo){
       if(isPlainSplitLine(it,o.items)) push('  Plain 原味',24,true);
       normalizeToppings(it.toppings).filter(t=>t.qty>0).forEach(t=>
         push('  + '+rcDishText(t)+' x '+(t.qty*Math.max(1,Number(it.qty)||1)),24,false,'left','incl. 已含 '+money(t.price)+' each'));
-      if(it.remark) push('  Note 备注: '+it.remark,24,true);
+      if(it.remark) push('  Note 备注: '+it.remark,20,false); /* customer bill remark smaller; kitchen stays 26 bold */
     });
     hr();
     (o.return_items||[]).forEach(r=>push('RETURN 退货 '+(r.name||'')+' x'+r.qty,24,false,'left','-'+money(r.amount||0)));
     push('TOTAL 合计',38,true,'left',money(o.total));
-    if(roundAdj(o.total)!==0){ push('Rounding 现金凑整',24,false,'left',(roundAdj(o.total)>0?'+':'')+money(roundAdj(o.total)));
+    if(roundAdj(o.total)!==0){ push('Rounding 现金凑整',24,false,'left',(roundAdj(o.total)>0?'+'+money(roundAdj(o.total)):'-'+money(-roundAdj(o.total))));
       push('CASH 现金应付',38,true,'left',money(cashRound(o.total))); }
     hr();
     push(isPaid(o)?'Paid 已付款':'Unpaid 未付款 · Pay at counter 柜台付款',24,false,'center');
@@ -7590,25 +7604,33 @@ function escposTableBillLines(orders,mode,reprintNo){
   const hr=()=>push('- - - - - - - - - - - - - - - -',20,false,'center');
   const total=rounds.reduce((a,o)=>a+Number(o.total||0),0);
   const unpaid=rounds.filter(o=>!isPaid(o)).reduce((a,o)=>a+Number(o.total||0),0);
+  const paidAmt=rounds.filter(o=>isPaid(o)).reduce((a,o)=>a+Number(o.total||0),0);
+  const bill=tableBillItems197(rounds);
   const copies=mode==='merchant'?['merchant']:mode==='customer'?['customer']:['merchant','customer'];
   copies.forEach(copy=>{
     if(reprintNo>0) push('REPRINT 补打 #'+reprintNo,28,true,'center');
     push(CFG.shopName,36,true,'center');
+    const _st=receiptSettings();
+    if(_st.address) push(_st.address,22,false,'center');
+    if(_st.phone) push('Tel 电话 '+_st.phone,22,false,'center');
     push('TABLE BILL 本桌账单 · '+(copy==='merchant'?'MERCHANT 商家联':'CUSTOMER 客户联'),24,true,'center');
-    push('Table '+rounds[0].table_no+' '+rounds[0].table_no+'号桌',40,true,'center');
+    const _tbls=[...new Set(rounds.map(o=>String(o.table_no)))].sort((a,b)=>Number(a)-Number(b)).join('+');
+    push('Table '+_tbls+' '+_tbls+'号桌',40,true,'center');
     hr();
-    rounds.forEach((o,i)=>{
-      push((i===0?'Round 1 第一轮':'Add-on Round '+(i+1)+' 加菜第'+(i+1)+'轮')+' · '+shortOrderNo(o),26,true);
-      sortedBillItems157(o.items||[]).forEach(it=>{
-        push(rcDishText(it)+' x '+it.qty,28,false,'left',money(it.price*it.qty));
-        normalizeToppings(it.toppings).filter(t=>t.qty>0).forEach(t=>push('  + '+rcDishText(t)+' x '+(t.qty*Math.max(1,Number(it.qty)||1)),24,false));
-        if(it.remark) push('  Note 备注: '+it.remark,24,true);
-      });
-      push('Round total 本轮合计',22,false,'left',money(o.total)+(isPaid(o)?' Paid':'' ));
+    /* no round sections, same dish not merged (see tableBillItems197);
+       remark smaller than dish line: 20 regular vs 28 dish */
+    bill.items.forEach(it=>{
+      push(rcDishText(it)+' x '+it.qty,28,false,'left',money(it.price*it.qty));
+      if(isPlainSplitLine(it,bill.items)) push('  Plain 原味',24,true);
+      normalizeToppings(it.toppings).filter(t=>t.qty>0).forEach(t=>push('  + '+rcDishText(t)+' x '+(t.qty*Math.max(1,Number(it.qty)||1)),24,false,'left','incl. 已含 '+money(t.price)+' each'));
+      if(it.remark) push('  Note 备注: '+it.remark,20,false);
     });
+    bill.returns.forEach(r=>push('RETURN 退货 '+((r.name_en&&r.name&&r.name_en!==r.name)?r.name_en+' '+r.name:(r.name||r.name_en||''))+' x'+r.qty,24,false,'left','-'+money(r.amount||0)));
     hr();
     push('TABLE TOTAL 本桌合计',38,true,'left',money(total));
-    if(roundAdj(unpaid)!==0) push('Rounding 现金凑整',24,false,'left',(roundAdj(unpaid)>0?'+':'')+money(roundAdj(unpaid)));
+    if(paidAmt>0.004&&unpaid>0.004)
+      push('Already paid 已付款',24,false,'left','-'+money(paidAmt));
+    if(roundAdj(unpaid)!==0) push('Rounding 现金凑整',24,false,'left',(roundAdj(unpaid)>0?'+'+money(roundAdj(unpaid)):'-'+money(-roundAdj(unpaid))));
     push('CASH PAYABLE 现金应付',38,true,'left',money(cashRound(unpaid)));
     push(unpaid<=0.004?'Paid 已付款':'Pay at counter 柜台付款',24,false,'center');
     push('Thank you! 谢谢光临，欢迎再来！',24,true,'center');
@@ -7674,27 +7696,104 @@ function printRawBT(lines){
     return true;
   }catch(e){ toast('Print failed 打印失败，请检查 RawBT 和打印机'); return false; }
 }
+/* deploy197: same-table multi-round bill must print as ONE merged
+   customer bill. Root cause of 分单: printTableBill (merged) was
+   only wired to the table-card bottom button; every other entry
+   (done-card 打印账单, finished-row reprint, closing reprint,
+   打印小票 customer copy, new-order auto-print, mark-paid
+   print-first) called printReceipts([oneRound],'customer'/'both'),
+   so each round printed its own slip with its own TOTAL.
+   Fix at the shared layer: kitchen/merchant copies stay per
+   round (kitchen cooks per round), the customer copy resolves
+   the whole sitting (same table session, or whole bill group)
+   and prints one table bill. A new sitting after all rounds
+   done+paid, a released-table new party, takeaway and cancelled
+   rounds never merge in (annotateTableSessions session split). */
+function billRoundsForOrder197(o){
+  if(!o || String(o.id||'').startsWith('test-') || isTakeawayOrder(o) || o.status==='cancelled' || !o.table_no)
+    return o?[o]:[];
+  const inPool=list=>(list||[]).some(x=>String(x.id)===String(o.id));
+  const pool=inPool(adminOrders)?adminOrders
+    :inPool(typeof closingOrders!=='undefined'?closingOrders:null)
+      ?closingOrders:null;
+  /* manual-order auto-print fires before the new round lands in
+     adminOrders: resolve it against the current table sitting */
+  const pool2=pool||(['pending','confirmed','cooking'].includes(o.status)
+    ?(adminOrders||[]).concat(o):null);
+  if(!pool2) return [o];
+  annotateTableSessions(pool2);
+  const me=pool2.find(x=>String(x.id)===String(o.id))||o;
+  const session=pool2.filter(x=>x&&!isTakeawayOrder(x)&&
+    x.status!=='cancelled'&&String(x.table_no)===String(me.table_no)&&
+    me._tableSessionId&&x._tableSessionId===me._tableSessionId);
+  const gid=me.bill_group_id||
+    (session.find(x=>x.bill_group_id)||{}).bill_group_id||'';
+  let rounds;
+  if(gid){
+    const group=pool2.filter(x=>x&&!isTakeawayOrder(x)&&
+      x.status!=='cancelled'&&x.bill_group_id===gid);
+    /* ungrouped rounds of this sitting predate the merge sweep;
+       a released-table new party is a different session (deploy140)
+       so it is never swept in here. */
+    rounds=dedupeOrders(group.concat(session.filter(x=>!x.bill_group_id)));
+  }else rounds=session.length?session:[me];
+  return rounds.slice().sort((a,b)=>
+    new Date(a.created_at)-new Date(b.created_at));
+}
 function printReceipts(orders,copies){
-  const list=(Array.isArray(orders)?orders:[orders]).filter(Boolean);
+  const list=dedupeOrders(Array.isArray(orders)?orders:[orders]);
   if(!list.length) return false;
-  const parts=[];
-  list.forEach(o=>{
+  const parts=[], lines=[];
+  /* kitchen / merchant copy: per round, unchanged */
+  if(copies!=='customer') list.forEach(o=>{
     const _pc=printCountOf(o.id);
     if(_pc>0) parts.push('<div class="rc-center" style="font-weight:900;font-size:18px">REPRINT 补打 #'+(_pc+1)+'</div>');
-    if(copies!=='customer'){
-      if(receiptSettings().splitPrint)
-        parts.push(...merchantSplitReceiptHTMLs(o));
-      else parts.push(merchantReceiptHTML(o));
-    }
-    if(copies!=='merchant') parts.push(customerReceiptHTML(o));
+    if(receiptSettings().splitPrint)
+      parts.push(...merchantSplitReceiptHTMLs(o));
+    else parts.push(merchantReceiptHTML(o));
+    lines.push(...escposOrderLines(o,'merchant',_pc>0?_pc+1:0));
   });
-  let ok;
-  if(receiptSettings().mode==='rawbt'){
-    const lines=[]; list.forEach(o=>lines.push(...escposOrderLines(o,copies,printCountOf(o.id)>0?printCountOf(o.id)+1:0)));
-    ok=printRawBT(lines);
-  } else ok=printReceiptParts(parts);
-  if(ok){ list.forEach(o=>{printedBillIds.set(String(o.id),billSig177(o));bumpPrintCount(o.id);});
-    recordPrintJob(list.map(o=>(isTakeawayOrder(o)?'Takeaway '+(takeawayNo(o)||''):'Table '+o.table_no)+' #'+shortOrderNo(o)).join(', '),parts); } return ok;
+  /* customer copy: ONE merged bill per sitting */
+  const customerRounds=[];
+  if(copies!=='merchant'){
+    const seenSittings=new Set();
+    list.forEach(o=>{
+      const rounds=billRoundsForOrder197(o);
+      const key=rounds.map(x=>String(x.id)).sort().join(',');
+      if(seenSittings.has(key)) return;
+      seenSittings.add(key);
+      rounds.forEach(x=>{ if(!customerRounds.some(y=>String(y.id)===String(x.id)))
+        customerRounds.push(x); });
+      const _pc=Math.min(...rounds.map(x=>printCountOf(x.id))); /* deploy197: new round in merged bill = not a reprint */
+      if(rounds.length>1){
+        if(_pc>0) parts.push('<div class="rc-center" style="font-weight:900;font-size:18px">REPRINT 补打 #'+(_pc+1)+'</div>');
+        parts.push(tableBillReceiptHTML(rounds,'customer'));
+        lines.push(...escposTableBillLines(rounds,'customer',_pc>0?_pc+1:0));
+      }else{
+        if(_pc>0) parts.push('<div class="rc-center" style="font-weight:900;font-size:18px">REPRINT 补打 #'+(_pc+1)+'</div>');
+        parts.push(customerReceiptHTML(rounds[0]||o));
+        lines.push(...escposOrderLines(rounds[0]||o,'customer',_pc>0?_pc+1:0));
+      }
+    });
+  }
+  const ok=receiptSettings().mode==='rawbt'
+    ? printRawBT(lines) : printReceiptParts(parts);
+  if(ok){
+    /* a kitchen-only print must not mark the bill as printed
+       (mark-paid would skip the bill prompt) */
+    if(copies!=='merchant') customerRounds.forEach(o=>
+      printedBillIds.set(String(o.id),billSig177(o)));
+    /* count every round that actually printed (kitchen list +
+       merged customer rounds), else min-count stays 0 on the
+       unrequested round and a repeat merged bill never gets its
+       REPRINT 补打 header (Copilot review 2026-12-29). A brand
+       new round still has count 0, so its first merged bill is
+       not marked reprint. */
+    dedupeOrders(list.concat(customerRounds))
+      .forEach(o=>bumpPrintCount(o.id));
+    recordPrintJob(dedupeOrders(list.concat(customerRounds)).map(o=>(isTakeawayOrder(o)?'Takeaway '+(takeawayNo(o)||''):'Table '+o.table_no)+' #'+shortOrderNo(o)).join(', '),parts);
+  }
+  return ok;
 }
 function printOrderReceipt(o){ return printReceipts([o],'both'); }
 /* deploy166: a BILL is customer copy only. The done-order
@@ -7725,7 +7824,8 @@ function printTableBill(orders,copies){
      it used to add a MERCHANT COPY of the whole table bill. */
   const mode=copies || 'customer';
   const parts=[];
-  const _pc=Math.max(0,...orders.map(o=>printCountOf(o.id)));
+  const _live197=(orders||[]).filter(o=>o&&o.status!=='cancelled');
+  const _pc=_live197.length?Math.min(..._live197.map(o=>printCountOf(o.id))):0; /* deploy197: new round = not reprint; cancelled never printed, must not pin min to 0 */
   if(_pc>0) parts.push('<div class="rc-center" style="font-weight:900;font-size:18px">REPRINT 补打 #'+(_pc+1)+'</div>');
   if(mode!=='customer'){
     const h=tableBillReceiptHTML(orders,'merchant'); if(h) parts.push(h);
@@ -13257,7 +13357,13 @@ function bindAdminTab(){
           {table_no:[...new Set(group.map(x=>x.table_no))].join('+'),total:gTotal},
           gUnpaid,()=>printTableBill(group,'customer'),tableBillReceiptHTML(group,'customer'))) return;
       }else if(paid){
-        if(!await confirmPrintedBill(o,[o],()=>printCustomerBill166(o),customerReceiptHTML(o))) return;
+        /* deploy197: print-first prints the whole sitting merged,
+           not just this round (分单 fix); payment scope unchanged. */
+        const _rounds197=billRoundsForOrder197(o);
+        if(!await confirmPrintedBill(o,_rounds197.filter(x=>!isPaid(x)).length?_rounds197.filter(x=>!isPaid(x)):[o],
+          ()=>printCustomerBill166(o),
+          _rounds197.length>1?tableBillReceiptHTML(_rounds197,'customer')
+            :customerReceiptHTML(o))) return;
       }
       if(orderActionBusy.has(String(id))){ toast('处理中，请稍等 Processing…'); return; }
       const cur=findAdminOrder(id);
