@@ -7391,16 +7391,24 @@ function customerReceiptHTML(o){
     '</div>';
 }
 /* deploy197 bill format (hang 2026-12-29): NO round sections on the
-   final bill -- no Round/Add-on headings, no per-round subtotals.
+   final bill -- no Round headings, no per-round subtotals.
    Same dish across rounds is NOT merged either: every original
    item line stays as its own line (chicken x1, x2, x1). Only the
    final TABLE TOTAL + rounding + CASH PAYABLE close the bill.
    Items from all rounds are pooled then sorted drinks-first
-   (settled receipt order), stable within each group. */
+   (settled receipt order), stable within each group.
+   hang 14:15: keep a SMALL "Add-on 加餐" marker so add-on dishes
+   are still recognisable -- first round of each table unmarked,
+   every item from a later round of the same table marked.
+   Marker rides on a shallow copy, originals never mutated. */
 function tableBillItems197(rounds){
-  const items=[], returns=[];
+  const items=[], returns=[], seenTable={};
   (rounds||[]).forEach(o=>{
-    (o.items||[]).forEach(it=>items.push(it));
+    const key=String(o.table_no);
+    const addOn=!!seenTable[key];
+    if((o.items||[]).length) seenTable[key]=true; /* empty round must not flip the marker */
+    (o.items||[]).forEach(it=>items.push(
+      Object.assign({},it,{_billAddOn197:addOn})));
     (o.return_items||[]).forEach(r=>returns.push(r));
   });
   return {items:sortedBillItems157(items),returns};
@@ -7428,6 +7436,8 @@ function tableBillReceiptHTML(orders,copy){
     '<div class="rc-hr"></div>' +
     bill.items.map(it=>'<div class="rc-row"><span>'+rcDishHTML(it)+' × '+it.qty+'</span>'+
       '<span>'+money(it.price*it.qty)+'</span></div>' +
+      (it._billAddOn197
+        ? '<div class="rc-note">Add-on <span class="rc-zh">加餐</span></div>' : '') +
       (isPlainSplitLine(it,bill.items)
         ? '<div class="rc-remark">Plain <span class="rc-zh">原味</span></div>' : '') +
       normalizeToppings(it.toppings).filter(t=>t.qty>0).map(t=>
@@ -7501,7 +7511,7 @@ function printReceiptParts(parts){
   pageStyle.textContent='@media print{@page{size:'+st.width+'mm auto;margin:2mm}}';
   return printViaFrame(area.innerHTML,st.width);
 }
-const printedBillIds=new Map(); const billSig177=o=>String(o&&o.id)+':'+Number(o&&o.total||0).toFixed(2)+':'+((o&&o.items)||[]).map(i=>String(i.menu_item_id||i.name)+'x'+i.qty).join(','); const printCountMem={}; function printCountOf(id){return Math.max(Number(LS.get('qr_print_count_'+id,0))||0,printCountMem[id]||0);} function bumpPrintCount(id){printCountMem[id]=printCountOf(id)+1;LS.set('qr_print_count_'+id,printCountMem[id]);}
+const printedBillIds=new Map(); const billSig177=o=>String(o&&o.id)+':'+Number(o&&o.total||0).toFixed(2)+':'+((o&&o.items)||[]).map(i=>String(i.menu_item_id||i.name)+'x'+i.qty).join(','); const printCountMem={}; function printCountOf(id){return Math.max(Number(LS.get('qr_print_count_'+id,0))||0,printCountMem[id]||0);} function bumpPrintCount(id){printCountMem[id]=printCountOf(id)+1;LS.set('qr_print_count_'+id,printCountMem[id]);} const billPrintCountMem={}; function billPrintCountOf(id){return Math.max(Number(LS.get('qr_bill_print_count_'+id,0))||0,billPrintCountMem[id]||0);} function bumpBillPrintCount(id){billPrintCountMem[id]=billPrintCountOf(id)+1;LS.set('qr_bill_print_count_'+id,billPrintCountMem[id]);} /* deploy197: bill reprint count separate from ticket count, else first bill after per-round tickets is mislabeled REPRINT 补打 #2 */
 function printQueue(){ const v=LS.get('qr_print_queue',[]);
   return Array.isArray(v)?v:[]; }
 function recordPrintJob(label,parts){
@@ -7618,9 +7628,10 @@ function escposTableBillLines(orders,mode,reprintNo){
     push('Table '+_tbls+' '+_tbls+'号桌',40,true,'center');
     hr();
     /* no round sections, same dish not merged (see tableBillItems197);
-       remark smaller than dish line: 20 regular vs 28 dish */
+       small Add-on 加餐 marker 20 regular; remark 20 vs 28 dish */
     bill.items.forEach(it=>{
       push(rcDishText(it)+' x '+it.qty,28,false,'left',money(it.price*it.qty));
+      if(it._billAddOn197) push('  Add-on 加餐',20,false);
       if(isPlainSplitLine(it,bill.items)) push('  Plain 原味',24,true);
       normalizeToppings(it.toppings).filter(t=>t.qty>0).forEach(t=>push('  + '+rcDishText(t)+' x '+(t.qty*Math.max(1,Number(it.qty)||1)),24,false,'left','incl. 已含 '+money(t.price)+' each'));
       if(it.remark) push('  Note 备注: '+it.remark,20,false);
@@ -7696,19 +7707,20 @@ function printRawBT(lines){
     return true;
   }catch(e){ toast('Print failed 打印失败，请检查 RawBT 和打印机'); return false; }
 }
-/* deploy197: same-table multi-round bill must print as ONE merged
-   customer bill. Root cause of 分单: printTableBill (merged) was
-   only wired to the table-card bottom button; every other entry
-   (done-card 打印账单, finished-row reprint, closing reprint,
-   打印小票 customer copy, new-order auto-print, mark-paid
-   print-first) called printReceipts([oneRound],'customer'/'both'),
-   so each round printed its own slip with its own TOTAL.
-   Fix at the shared layer: kitchen/merchant copies stay per
-   round (kitchen cooks per round), the customer copy resolves
-   the whole sitting (same table session, or whole bill group)
-   and prints one table bill. A new sitting after all rounds
-   done+paid, a released-table new party, takeaway and cancelled
-   rounds never merge in (annotateTableSessions session split). */
+/* deploy197: same-table multi-round BILL must print as ONE merged
+   customer bill, but a TICKET stays single-round.
+   hang 2026-12-29 14:17: 点小票改回单张本轮，不要其他轮;
+   结账单合并保留加餐. So the two entries are different jobs:
+   - 打印小票 / new-order auto-print / manual-order auto-print
+     (opts.ticket): kitchen + customer copies of THIS round only,
+     no other rounds swept in.
+   - 打印账单 / finished+closing reprint / mark-paid print-first /
+     本桌账单: customer copy resolves the whole sitting (same
+     table session, or whole bill group) and prints one merged
+     table bill with the small Add-on 加餐 markers.
+   A new sitting after all rounds done+paid, a released-table
+   new party, takeaway and cancelled rounds never merge into a
+   bill (annotateTableSessions session split). */
 function billRoundsForOrder197(o){
   if(!o || String(o.id||'').startsWith('test-') || isTakeawayOrder(o) || o.status==='cancelled' || !o.table_no)
     return o?[o]:[];
@@ -7740,7 +7752,7 @@ function billRoundsForOrder197(o){
   return rounds.slice().sort((a,b)=>
     new Date(a.created_at)-new Date(b.created_at));
 }
-function printReceipts(orders,copies){
+function printReceipts(orders,copies,opts){
   const list=dedupeOrders(Array.isArray(orders)?orders:[orders]);
   if(!list.length) return false;
   const parts=[], lines=[];
@@ -7753,18 +7765,19 @@ function printReceipts(orders,copies){
     else parts.push(merchantReceiptHTML(o));
     lines.push(...escposOrderLines(o,'merchant',_pc>0?_pc+1:0));
   });
-  /* customer copy: ONE merged bill per sitting */
+  /* customer copy: ticket = this round only; bill = ONE merged
+     bill per sitting */
   const customerRounds=[];
   if(copies!=='merchant'){
     const seenSittings=new Set();
     list.forEach(o=>{
-      const rounds=billRoundsForOrder197(o);
+      const rounds=(opts&&opts.ticket)?[o]:billRoundsForOrder197(o);
       const key=rounds.map(x=>String(x.id)).sort().join(',');
       if(seenSittings.has(key)) return;
       seenSittings.add(key);
       rounds.forEach(x=>{ if(!customerRounds.some(y=>String(y.id)===String(x.id)))
         customerRounds.push(x); });
-      const _pc=Math.min(...rounds.map(x=>printCountOf(x.id))); /* deploy197: new round in merged bill = not a reprint */
+      const _pc=Math.min(...rounds.map(x=>(opts&&opts.ticket)?printCountOf(x.id):billPrintCountOf(x.id))); /* deploy197: bill reprint counts bills only; new round = not a reprint */
       if(rounds.length>1){
         if(_pc>0) parts.push('<div class="rc-center" style="font-weight:900;font-size:18px">REPRINT 补打 #'+(_pc+1)+'</div>');
         parts.push(tableBillReceiptHTML(rounds,'customer'));
@@ -7779,23 +7792,26 @@ function printReceipts(orders,copies){
   const ok=receiptSettings().mode==='rawbt'
     ? printRawBT(lines) : printReceiptParts(parts);
   if(ok){
-    /* a kitchen-only print must not mark the bill as printed
-       (mark-paid would skip the bill prompt) */
-    if(copies!=='merchant') customerRounds.forEach(o=>
-      printedBillIds.set(String(o.id),billSig177(o)));
-    /* count every round that actually printed (kitchen list +
-       merged customer rounds), else min-count stays 0 on the
-       unrequested round and a repeat merged bill never gets its
-       REPRINT 补打 header (Copilot review 2026-12-29). A brand
-       new round still has count 0, so its first merged bill is
-       not marked reprint. */
-    dedupeOrders(list.concat(customerRounds))
-      .forEach(o=>bumpPrintCount(o.id));
+    /* Only a BILL print marks the bill as printed. A kitchen-only
+       print or a single-round ticket (打印小票) must not: mark-paid
+       would skip the merged-bill prompt even though the whole
+       sitting bill never came out (Gemini review 2026-12-29). */
+    if(copies!=='merchant'&&!(opts&&opts.ticket))
+      customerRounds.forEach(o=>
+        printedBillIds.set(String(o.id),billSig177(o)));
+    /* Ticket/kitchen count: requested rounds only. Bill count:
+       every round in the merged bill, else min-count stays 0 on
+       the unrequested round and a repeat bill never gets its
+       REPRINT 补打 header. Separate counters so per-round tickets
+       never make the first bill a reprint (Copilot 2026-12-29). */
+    list.forEach(o=>bumpPrintCount(o.id));
+    if(copies!=='merchant'&&!(opts&&opts.ticket))
+      customerRounds.forEach(o=>bumpBillPrintCount(o.id));
     recordPrintJob(dedupeOrders(list.concat(customerRounds)).map(o=>(isTakeawayOrder(o)?'Takeaway '+(takeawayNo(o)||''):'Table '+o.table_no)+' #'+shortOrderNo(o)).join(', '),parts);
   }
   return ok;
 }
-function printOrderReceipt(o){ return printReceipts([o],'both'); }
+function printOrderReceipt(o){ return printReceipts([o],'both',{ticket:true}); } /* 打印小票: single round only */
 /* deploy166: a BILL is customer copy only. The done-order
    打印账单 button shared data-print with the pending/cooking
    打印小票 button, whose handler always printed 'both'
@@ -7816,7 +7832,8 @@ function printCustomerBill166(o){ return printReceipts([o],'customer'); }
 function maybeAutoPrintManual(order){
   if(!receiptSettings().autoPrint) return false;
   return printReceipts(order,
-    receiptSettings().autoPrintCopies==='merchant'?'merchant':'both');
+    receiptSettings().autoPrintCopies==='merchant'?'merchant':'both',
+    {ticket:true}); /* manual-order auto-print is a ticket: this round only */
 }
 function printTableBill(orders,copies){
   /* deploy166: table/group bill = customer copy only.
@@ -7825,7 +7842,7 @@ function printTableBill(orders,copies){
   const mode=copies || 'customer';
   const parts=[];
   const _live197=(orders||[]).filter(o=>o&&o.status!=='cancelled');
-  const _pc=_live197.length?Math.min(..._live197.map(o=>printCountOf(o.id))):0; /* deploy197: new round = not reprint; cancelled never printed, must not pin min to 0 */
+  const _pc=_live197.length?Math.min(..._live197.map(o=>billPrintCountOf(o.id))):0; /* deploy197: new round = not reprint; cancelled never printed, must not pin min to 0 */
   if(_pc>0) parts.push('<div class="rc-center" style="font-weight:900;font-size:18px">REPRINT 补打 #'+(_pc+1)+'</div>');
   if(mode!=='customer'){
     const h=tableBillReceiptHTML(orders,'merchant'); if(h) parts.push(h);
@@ -7836,7 +7853,7 @@ function printTableBill(orders,copies){
   const ok=receiptSettings().mode==='rawbt'
     ? printRawBT(escposTableBillLines(orders,mode,_pc>0?_pc+1:0))
     : (parts.length ? printReceiptParts(parts) : false);
-  if(ok){ orders.forEach(o=>{printedBillIds.set(String(o.id),billSig177(o));bumpPrintCount(o.id);});
+  if(ok){ orders.forEach(o=>{printedBillIds.set(String(o.id),billSig177(o));bumpBillPrintCount(o.id);});
     recordPrintJob('Table bill 本桌账单 Table '+(orders[0]&&orders[0].table_no),parts); } return ok;
 }
 
@@ -8037,14 +8054,19 @@ function closingStats(orders,dateStr){
   const dishMap={};
   let itemsSold=0;
   const norm=v=>String(v||'').trim().toLowerCase().replace(/\s+/g,' ');
-  const dishKey=it=>'nm:'+(norm(it.name_en||dishEn(it))||norm(it.name));
+  /* id-keyed when present: same English name variants (bottle vs
+     bucket) stay separate; renamed dish keeps one total. */
+  /* no-id rows key by Chinese name first: it carries the variant
+     suffix ([1BOTTLE]/[1BUCKET]) the English name often lacks */
+  const dishKey=it=>it.menu_item_id?'id:'+it.menu_item_id
+    :'nm:'+(norm(it.name)||norm(it.name_en||dishEn(it)));
   paidList.forEach(o=>{
     (o.items||[]).forEach(it=>{
       const qty=Number(it.qty||0), amt=r2(Number(it.price||0)*qty);
       itemsSold+=qty;
       const key=dishKey(it);
       if(!dishMap[key]) dishMap[key]={name:it.name||'',name_en:it.name_en||dishEn(it),
-        qty:0,revenue:0};
+        menu_item_id:it.menu_item_id||null,qty:0,revenue:0};
       dishMap[key].qty+=qty; dishMap[key].revenue=r2(dishMap[key].revenue+amt);
     });
     /* returns come off the same dish so hot-list money nets to revenue */
@@ -8052,13 +8074,30 @@ function closingStats(orders,dateStr){
       const key=dishKey(r), qty=Number(r.qty||0);
       itemsSold-=qty;
       if(!dishMap[key]) dishMap[key]={name:r.name||'',name_en:r.name_en||dishEn(r),
-        qty:0,revenue:0};
+        menu_item_id:r.menu_item_id||null,qty:0,revenue:0};
       dishMap[key].qty-=qty;
       dishMap[key].revenue=r2(dishMap[key].revenue-Number(r.amount||0));
     });
   });
-  const topDishes=Object.values(dishMap).filter(d=>d.qty>0||d.revenue>0)
-    .sort((a,b)=>b.qty-a.qty||b.revenue-a.revenue).slice(0,10);
+  /* deploy197: keep EVERY sold dish unsliced for the Closing
+     all-on-sale list; topDishes stays the top-10 slice used by
+     the recon print. Slicing here hid rank 11+ and also made
+     dashboardStats treat them as 0 sold. */
+  /* merge no-id rows (incl. return rows missing menu_item_id)
+     into the unique id row of the same dish, so returns net and
+     topDishes never splits one dish into id + no-id rows */
+  const dishRows=Object.values(dishMap);
+  const idRows=dishRows.filter(d=>d.menu_item_id);
+  dishRows.filter(d=>!d.menu_item_id).forEach(d=>{
+    let cand=idRows.filter(x=>norm(x.name)&&norm(x.name)===norm(d.name));
+    if(cand.length!==1)
+      cand=idRows.filter(x=>norm(x.name_en)&&norm(x.name_en)===norm(d.name_en));
+    if(cand.length===1){ cand[0].qty+=d.qty;
+      cand[0].revenue=r2(cand[0].revenue+d.revenue); d._merged197=true; }
+  });
+  const allDishes=dishRows.filter(d=>!d._merged197&&(d.qty>0||d.revenue>0))
+    .sort((a,b)=>b.qty-a.qty||b.revenue-a.revenue);
+  const topDishes=allDishes.slice(0,10);
   const byHour=Array.from({length:24},(_,h)=>({hour:h,orders:0,revenue:0}));
   paidList.forEach(o=>{ const b=byHour[mytHour(o.created_at)];
     b.orders++; b.revenue=r2(b.revenue+Number(o.total||0)); });
@@ -8119,7 +8158,7 @@ function closingStats(orders,dateStr){
     active:active.length,pending:list.filter(o=>o.status==='pending').length,
     cooking:list.filter(o=>['confirmed','cooking','served'].includes(o.status)).length,
     revenue,revenueAll,avgOrder:paidList.length?r2(revenue/paidList.length):0,
-    itemsSold,topDishes,byHour,byTable,
+    itemsSold,topDishes,allDishes,byHour,byTable,
     paidOrders:paidList.length,paidAmount:revenue,
     cashOrders:cashList.length,cashAmount:sum(cashList),
     cardOrders:cardList.length,cardAmount:sum(cardList),
@@ -8999,7 +9038,7 @@ let refreshAdminTimer=null;function refreshAdminDebounced(){clearTimeout(refresh
           window.__autoPrinting=true;
           const toPrint=fresh.slice();
           setTimeout(()=>{ try{
-            const ok=printReceipts(toPrint,receiptSettings().autoPrintCopies==='merchant'?'merchant':'both');
+            const ok=printReceipts(toPrint,receiptSettings().autoPrintCopies==='merchant'?'merchant':'both',{ticket:true}); /* auto-print ticket: each new round alone */
             if(!ok) toast('自动打印被浏览器拦截，请点订单上的「打印小票」');
           }catch(e){ toast('自动打印失败，请点订单上的「打印小票」'); }
           finally{ window.__autoPrinting=false; } },50);
@@ -11611,14 +11650,49 @@ function dashboardStats(orders,menu){
   });
   const modified=(orders||[]).filter(o=>o.modified_at).length;
   const pct=n=>st.totalOrders?Math.round(n/st.totalOrders*1000)/10:0;
-  const soldMap={};
-  st.topDishes.forEach(d=>{ soldMap[(d.name_en||d.name||'').toLowerCase()]=d; });
-  const worst=(menu||[]).map(m=>{
-    const d=soldMap[String(m.name_en||dishEn(m)||m.name||'').toLowerCase()] ||
-      soldMap[String(m.name||'').toLowerCase()];
-    return {name:m.name,name_en:m.name_en||dishEn(m),
-      qty:d?d.qty:0,revenue:d?d.revenue:0};
-  }).sort((a,b)=>a.qty-b.qty||a.revenue-b.revenue).slice(0,8);
+  /* deploy197: Closing hot list = ALL dishes currently on sale
+     (available), not top 10. Match sales by menu_item_id first
+     (renamed dish keeps its sales); name fallback only for
+     historical rows whose id is absent or no longer on the menu,
+     so a same-name different dish cannot steal sales. Zero-sale
+     on-sale dishes stay in the list, sorted last. Sold-out but
+     still listed (available, stock 0) stays, flagged sold_out;
+     delisted (available=false) never shows. */
+  const normDish=v=>String(v||'').trim().toLowerCase().replace(/\s+/g,' ');
+  const menuIds=new Set((menu||[]).map(m=>String(m.id)));
+  const soldById={}, soldByName={};
+  (st.allDishes||st.topDishes||[]).forEach(d=>{
+    if(d.menu_item_id) soldById[String(d.menu_item_id)]=d;
+    if(!d.menu_item_id||!menuIds.has(String(d.menu_item_id))){
+      [d.name_en,d.name].forEach(n=>{ const k=normDish(n);
+        if(k){ (soldByName[k]=soldByName[k]||[]).push(d); } });
+    }
+  });
+  /* ambiguous name (two on-sale variants share it): name fallback
+     would double-count, so only id matches count for those */
+  const nameUse={};
+  (menu||[]).filter(m=>!!m.available).forEach(m=>{
+    [...new Set([normDish(m.name_en||dishEn(m)),normDish(m.name)])].forEach(k=>{
+      if(k) nameUse[k]=(nameUse[k]||0)+1; }); });
+  const soldFor=m=>{ const seen=new Set(), out={qty:0,revenue:0};
+    const enK=normDish(m.name_en||dishEn(m)), zhK=normDish(m.name);
+    [soldById[String(m.id)]]
+     .concat(nameUse[enK]===1?(soldByName[enK]||[]):[])
+     .concat(nameUse[zhK]===1?(soldByName[zhK]||[]):[]).forEach(d=>{
+      if(d&&!seen.has(d)){ seen.add(d); out.qty+=d.qty;
+        out.revenue=r2(out.revenue+d.revenue); } });
+    return seen.size?out:null; };
+  const onSaleDishes=(menu||[]).map((m,i)=>({m,i}))
+    .filter(x=>!!x.m.available)
+    .map(x=>{ const d=soldFor(x.m);
+      return {id:x.m.id,name:x.m.name,name_en:x.m.name_en||dishEn(x.m),
+        qty:d?d.qty:0,revenue:d?d.revenue:0,
+        sold_out:isSoldOut(x.m),_menuOrder:x.i}; })
+    .sort((a,b)=>b.qty-a.qty||b.revenue-a.revenue||
+      a._menuOrder-b._menuOrder);
+  const worst=onSaleDishes.slice()
+    .sort((a,b)=>a.qty-b.qty||a.revenue-b.revenue||
+      a._menuOrder-b._menuOrder).slice(0,8);
   const soldOut=(menu||[]).filter(m=>isSoldOut(m));
   const lowStock=(menu||[]).filter(m=>{ const s=stockOf(m);
     return s!==null && s>0 && s<=lowStockThreshold(); });
@@ -11644,7 +11718,7 @@ function dashboardStats(orders,menu){
     turnoverPerTable:tableCount?Math.round(seatings/tableCount*100)/100:0,
     avgDurationMin:durCount?Math.round(durTotal/durCount):0,
     modified,cancelRate:pct(st.cancelled),modifyRate:pct(modified),
-    worst,soldOut,lowStock,peak,monthly});
+    worst,onSaleDishes,soldOut,lowStock,peak,monthly});
 }
 function dashBarRows(rows){
   const max=Math.max(1,...rows.map(r=>r.value));
@@ -11991,7 +12065,7 @@ function closingAllOrdersHTML(){
    its unique cards moved here. Old 显示设置 prefs migrate via map. */
 const CLOSING_OPT186=[['optSummary','订单概览','Order summary'],['optPayment','付款占比','Payment mix'],
  ['optHourly','每小时营业额','Hourly revenue'],['optDaily','每天营业额','Daily revenue'],
- ['optTop','热销菜前10','Top 10 dishes'],['optCategory','分类占比','Category mix'],
+ ['optTop','热销菜（全部在售）','All dishes on sale'],['optCategory','分类占比','Category mix'],
  ['optCompare','同比上一区间','Vs previous period'],['optTrend','营业走势','Revenue trend'],
  ['optCancelModify','取消/改单率','Cancel / modify rate'],['optTurnover','翻台','Table turnover'],
  ['optDuration','平均用餐时长','Avg dining time'],['optSoldout','当前售罄','Sold out now'],
@@ -12044,12 +12118,50 @@ function bindClosingOpt195(root){
       },150);
     };
   });
+  const allDet=(root||document).querySelector('#closing-all-dishes-details');
+  if(allDet) allDet.ontoggle=()=>{
+    window.__closingAllDishesOpen=allDet.open;
+    const sum=allDet.querySelector('summary');
+    if(sum) sum.textContent=allDet.open?sum.dataset.hide:sum.dataset.show;
+  };
   const det=(root||document).querySelector('#closing-opt-details');
   if(det) det.ontoggle=()=>{ window.__closingOptOpen=det.open;
     if(det.open){ const box=det.querySelector('.dash-toggles');
       if(box && !box.children.length){
         box.innerHTML=closingOptSwitches195HTML();
         bindClosingOpt195(det); } } };
+}
+/* deploy197: all on-sale dishes, ranked by paid qty in range;
+   first 10 shown, the rest behind a tap-to-expand (hang
+   2026-12-29: 10个后隐藏，点开显示全部). Zero-sale dishes are
+   included at the bottom of the expanded list. Open state
+   survives Closing re-renders via window.__closingAllDishesOpen. */
+function closingAllDishes197HTML(st){
+  const list=(st&&st.onSaleDishes)||[];
+  if(!list.length)
+    return '<div class="dash-empty">'+
+      langPick('暂无在售菜品','No dishes on sale')+'</div>';
+  const row=(d,i)=>'<div class="rank-row"'+
+    ((d.qty>0||d.revenue>0)?'':' style="opacity:.62"')+'><span>'+(i+1)+'. <b>'+
+    dishNameHTML(d)+'</b> × '+d.qty+
+    (d.sold_out?' · '+langPick('售罄','Sold out'):'')+
+    '</span><b>'+money(d.revenue)+'</b></div>';
+  let h='<p class="dash-note">'+langPick(
+      '按上面区间已付销量排序，0 销量排在最后',
+      'Ranked by paid qty in the range above; zero sales last')+'</p>'+
+    list.slice(0,10).map(row).join('');
+  if(list.length>10){
+    const open=!!window.__closingAllDishesOpen;
+    const show=langPick('显示全部在售菜品（还有 '+(list.length-10)+' 道）',
+      'Show all dishes on sale ('+(list.length-10)+' more)');
+    const hide=langPick('收起，只看前 10','Show top 10 only');
+    h+='<details id="closing-all-dishes-details"'+(open?' open':'')+'>'+
+      '<summary data-show="'+esc(show)+'" data-hide="'+esc(hide)+'" '+
+      'style="cursor:pointer;padding:10px 0;font-weight:800;color:var(--brass,#9a7a3f)">'+
+      esc(open?hide:show)+'</summary>'+
+      list.slice(10).map((d,i)=>row(d,i+10)).join('')+'</details>';
+  }
+  return h;
 }
 function closingOptional186HTML(orders){
   const r=dashRangeDates();
@@ -12140,9 +12252,9 @@ function closingOptional186HTML(orders){
       dashBarRows(days.map(d=>({label:d.slice(5),value:by[d],text:money(by[d])}))));
   }
   if(closingOptOn('optTop'))
-    h+=card(langPick('热销菜前10','Top 10 dishes'),st.topDishes.length?st.topDishes.map((d,i)=>
-      '<div class="rank-row"><span>'+(i+1)+'. <b>'+dishNameHTML(d)+'</b> × '+d.qty+
-      '</span><b>'+money(d.revenue)+'</b></div>').join(''):empty);
+    h+=card(langPick('热销菜（全部在售 '+(st.onSaleDishes||[]).length+' 道）',
+      'All dishes on sale ('+(st.onSaleDishes||[]).length+')'),
+      closingAllDishes197HTML(st));
   if(closingOptOn('optCategory')){
     const menu=(typeof menuCacheAll==='function'?menuCacheAll():[])||[];
     const norm=v=>String(v||'').trim().toLowerCase();
