@@ -2701,13 +2701,13 @@ async function syncOfflineQueue(){
       }else if(entry.kind==='complete168'){
         await DB.completeOrder168({id:entry.id,
           order_type:entry.order_type,paid:entry.paid,
-          paid_method:entry.paid?'cash':'',status:'cooking',
+          paid_method:entry.paid?normPaidMethod198(entry.paid_method):'',status:'cooking',
           items:(entry.itemIds||[]).map(itemId=>
             ({id:itemId,checked_at:null}))}); done++;
       }else if(entry.kind==='status'){
         await DB.setOrderStatus(entry.id,entry.status); done++;
       }else if(entry.kind==='paid'){
-        await DB.setPaid(entry.id,entry.paid); done++;
+        await DB.setPaid(entry.id,entry.paid,undefined,entry.paid_method); done++;
       }else done++;
     }catch(e){
       if(/SOLD_OUT|TABLE_IN_USE|SESSION_ENDED|DEVICE_BLOCKED|Order flow|Complete first|ORDER_CLOSED|ORDER_PENDING|ORDER_NOT_COOKING|ORDER_UNPAID|ORDER_NOT_FOUND|ITEM_NOT_FOUND/.test(
@@ -3741,10 +3741,11 @@ const DB = {
      or null when the RPC is not deployed yet (caller falls back
      to per-round loop WITH rollback). Throws on real failure;
      the RPC itself is all-or-nothing. */
-  async payBillGroup(groupId,ids){
+  async payBillGroup(groupId,ids,paidMethod){
     if(!LIVE) return null;
     const r=await merchantRpc('merchant_pay_bill_group',
-      {p_bill_group_id:groupId,p_order_ids:ids});
+      {p_bill_group_id:groupId,p_order_ids:ids,
+       p_paid_method:normPaidMethod198(paidMethod)});
     if(r.missing) return null;
     const paid=(r.data&&r.data.paid_ids)||[];
     invalidateOpenOrdersCache();
@@ -4136,7 +4137,7 @@ const DB = {
     if(rpc.data!==true) throw flowError();
     invalidateOpenOrdersCache();
   },
-  async takeawayTransition(id,action){
+  async takeawayTransition(id,action,paidMethod){
     const flowError=()=>new Error('Takeaway flow: Confirm → Pay → Cooking → Ready → Delivered 顺序：确认→付款→制作→完成→交付');
     if(!LIVE){
       const orders=LS.get('qr_orders',[]);
@@ -4151,7 +4152,7 @@ const DB = {
         (action==='cancel'&&['pending','confirmed'].includes(o.status));
       if(!ok) throw flowError();
       if(action==='confirm') o.status='confirmed';
-      if(action==='pay'){ o.paid=true; o.paid_method='cash'; }
+      if(action==='pay'){ o.paid=true; o.paid_method=normPaidMethod198(paidMethod); }
       if(action==='start'){ o.status='cooking'; o.accepted_at=new Date().toISOString(); }
       if(action==='ready'){ o.status='done';
         o.done_at=new Date().toISOString(); }
@@ -4172,7 +4173,8 @@ const DB = {
       return o;
     }
     const rpc=await merchantRpc('merchant_takeaway_transition',
-      {p_order_id:id,p_action:action});
+      {p_order_id:id,p_action:action,
+       p_paid_method:action==='pay'?normPaidMethod198(paidMethod):null});
     if(rpc.missing) throw new Error('Takeaway flow update not installed 外带流程 SQL 未执行');
     if(rpc.data!==true) throw flowError();
     if(action==='cancel') invalidateMenuCache();
@@ -4489,7 +4491,7 @@ const DB = {
     out.sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
     return out;
   },
-  async setPaid(id,paid,expectedPaid){
+  async setPaid(id,paid,expectedPaid,paidMethod){
     paid=!!paid;
     const flowError=()=>new Error('Complete first, then Paid 先完成制作，再付款');
     if(!LIVE){
@@ -4497,12 +4499,13 @@ const DB = {
       const o=orders.find(x=>String(x.id)===String(id));
       if(!o || o.status!=='done' ||
          (expectedPaid!==undefined && isPaid(o)!==!!expectedPaid)) throw flowError();
-      o.paid=paid; o.paid_method=paid?'cash':'';
+      o.paid=paid; o.paid_method=paid?normPaidMethod198(paidMethod):'';
       o.updated_at=new Date().toISOString(); LS.set('qr_orders',orders);
       return;
     }
     const rpc=await merchantRpc('merchant_set_paid',
-      {p_order_id:id,p_paid:paid,p_expected_paid:expectedPaid===undefined?null:!!expectedPaid});
+      {p_order_id:id,p_paid:paid,p_expected_paid:expectedPaid===undefined?null:!!expectedPaid,
+       p_paid_method:paid?normPaidMethod198(paidMethod):null});
     if(rpc.missing) throw rpcMissingError('merchant_set_paid');
     if(rpc.data!==true) throw flowError();
     invalidateOpenOrdersCache();
@@ -4512,7 +4515,7 @@ const DB = {
   async undoOrderAction(id,action){
     const undoError=()=>new Error('Cannot undo — order changed 无法撤销，订单已变化');
     if(action.kind==='paid'){
-      await DB.setPaid(id,action.restorePaid,action.expectedPaid);
+      await DB.setPaid(id,action.restorePaid,action.expectedPaid,action.restoreMethod);
       return;
     }
     const pairs={'cooking>pending':1,'done>cooking':1,'done>served':1,
@@ -7859,6 +7862,9 @@ function printTableBill(orders,copies){
 
 /* ================= Closing 结账统计（马来西亚时间 MYT, UTC+8） ================= */
 function isPaid(o){ return !!o && (o.paid===true || !!o.paid_method); } function cashRound(t){ const c=Math.round(t*100),r=c%10; return (c+(r===0||r===5?0:r<5?-r:10-r))/100; } function roundAdj(t){ return Math.round((cashRound(t)-t)*100)/100; }
+/* deploy198: QR stored as existing duitnow value; cash default */
+function normPaidMethod198(m){ m=String(m||'').toLowerCase(); return (m==='duitnow'||m==='tng'||m==='qr')?'duitnow':'cash'; }
+function paidMethodLabel198(o){ if(!isPaid(o)) return ''; return normPaidMethod198(o.paid_method)==='duitnow'?'QR':langPick('现金','Cash'); }
 function paidLabel(o){ return o && isPaid(o)
   ? 'Paid 已付款' : 'Unpaid 未付款'; }
 function mytDateStr(d){
@@ -8702,10 +8708,42 @@ function confirmMerchantAction(o,titleEn,titleZh,goEn,goZh,danger,backEn,backZh)
     mask.querySelector('#confirm-back').focus();
   });
 }
+function confirmPaymentMethod198(o,titleEn,titleZh,printed){
+  return new Promise(resolve=>{
+    const mask=document.createElement('div');
+    mask.className='confirm-mask'; mask.id='merchant-confirm';
+    mask.setAttribute('role','alertdialog'); mask.setAttribute('aria-modal','true');
+    const total=Number(o.total||0);
+    mask.innerHTML='<div class="confirm-box"><h3>'+esc(titleEn)+' '+esc(titleZh)+'</h3>'+
+      '<div class="confirm-meta">'+(isTakeawayOrder(o)
+        ? '🥡 Takeaway 外带 · Pickup 取餐号 <b>'+takeawayNoHTML171(o)+'</b>'
+        : 'Table '+esc(o.table_no)+' · '+esc(o.table_no)+' 号桌')+
+      '<br><b>'+money(total)+'</b></div>'+
+      '<div class="confirm-actions" style="flex-direction:column;align-items:stretch">'+
+      '<button type="button" id="confirm-pay-cash" style="width:100%;padding:15px;background:#1e7d46;color:#fff;border:0;border-radius:12px;font-weight:900">'+
+      (printed?'Already printed, cash 已打印，现金收款 ':'Cash 现金收款 ')+money(cashRound(total))+'</button>'+
+      '<button type="button" id="confirm-pay-qr" style="width:100%;padding:15px;background:#1565c0;color:#fff;border:0;border-radius:12px;font-weight:900">'+
+      (printed?'Already printed, QR 已打印，QR 收款 ':'QR 收款 ')+money(total)+'</button>'+
+      '<button type="button" class="confirm-back" id="confirm-back" style="width:100%;padding:15px">Cancel 取消</button></div></div>';
+    let entry=null;
+    const done=v=>{ if(entry) entry.close(v); else resolve(v); };
+    const onKey=e=>{ if(e.key==='Escape') done(false); };
+    document.addEventListener('keydown',onKey);
+    entry=openModal(mask,{priority:3,resolve,
+      cleanup:()=>document.removeEventListener('keydown',onKey)});
+    if(!entry){ document.removeEventListener('keydown',onKey);
+      resolve(false); return; }
+    mask.addEventListener('click',e=>{ if(e.target===mask) done(false); });
+    mask.querySelector('#confirm-back').onclick=()=>done(false);
+    mask.querySelector('#confirm-pay-cash').onclick=()=>done('cash');
+    mask.querySelector('#confirm-pay-qr').onclick=()=>done('duitnow');
+    mask.querySelector('#confirm-back').focus();
+  });
+}
 function confirmPrintedBill(o,orders,printFn,previewHTML174){
   const list=orders||[o];
   if(list.every(x=>printedBillIds.get(String(x.id))===billSig177(x)))
-    return confirmMerchantAction(o,'Confirm payment received?','确认已收款？','Paid','已付款',false,'Cancel','取消');
+    return confirmPaymentMethod198(o,'Confirm payment received?','确认已收款？',false);
   return new Promise(resolve=>{
     const mask=document.createElement('div'); mask.className='confirm-mask'; mask.id='merchant-confirm';
     mask.innerHTML='<div class="confirm-box"><h3>Bill printed? 已打印账单？</h3>'+
@@ -8715,7 +8753,8 @@ function confirmPrintedBill(o,orders,printFn,previewHTML174){
       '<br><b>'+money(o.total)+'</b></div>'+
       '<div class="confirm-actions" style="flex-direction:column;align-items:stretch">'+
       '<button type="button" class="confirm-back" id="confirm-print-first" style="width:100%;padding:15px">Print first 先打印账单</button>'+
-      '<button type="button" class="confirm-go" id="confirm-go" style="width:100%;padding:15px">Already printed, mark paid 已打印，标记已付款</button>'+
+      '<button type="button" id="confirm-pay-cash" style="width:100%;padding:15px;background:#1e7d46;color:#fff;border:0;border-radius:12px;font-weight:900">Already printed, cash 已打印，现金收款 '+money(cashRound(Number(o.total||0)))+'</button>'+
+      '<button type="button" id="confirm-pay-qr" style="width:100%;padding:15px;background:#1565c0;color:#fff;border:0;border-radius:12px;font-weight:900">Already printed, QR 已打印，QR 收款 '+money(Number(o.total||0))+'</button>'+
       '<button type="button" class="confirm-back" id="confirm-back" style="width:100%;padding:15px">Cancel 取消</button></div></div>';
     let entry=null;
     const done=v=>{ if(entry) entry.close(v); else resolve(v); };
@@ -8727,19 +8766,19 @@ function confirmPrintedBill(o,orders,printFn,previewHTML174){
       resolve(false); return; }
     mask.addEventListener('click',e=>{if(e.target===mask)done(false);});
     mask.querySelector('#confirm-back').onclick=()=>done(false);
-    mask.querySelector('#confirm-go').onclick=()=>done(true);
-    mask.querySelector('#confirm-print-first').onclick=async()=>{
+    mask.querySelector('#confirm-pay-cash').onclick=()=>done('cash');
+    mask.querySelector('#confirm-pay-qr').onclick=()=>done('duitnow');
+    /* deploy198 (hang): no secondary confirmation. Print stays in
+       this same dialog; then one tap on Cash or QR finishes. */
+    mask.querySelector('#confirm-print-first').onclick=e=>{
       try{
-        if(entry) entry.detach();
-        if(printFn && !printFn()){ toast('打印被浏览器拦截，请再点一次',true); resolve(false); return; }
-        resolve(await confirmMerchantAction(o,'Confirm payment received?','确认已收款？','Paid','已付款',false,'Cancel','取消'));
-      }catch(e){ toast('Print failed 打印失败：'+(e&&e.message||e));
-        resolve(false);
+        if(printFn && !printFn()){ toast('打印被浏览器拦截，请再点一次',true); return; }
+        e.currentTarget.textContent='Printed 已打印账单 · Print again 再打一次';
+      }catch(err){ toast('Print failed 打印失败：'+(err&&err.message||err));
         if(typeof __flushKitchenNotices==='function') __flushKitchenNotices(); }
     };
   });
 }
-
 function confirmDialog(title,body,goLabel,danger,keepBody168){
   return new Promise(resolve=>{
     const mask=document.createElement('div');
@@ -8807,7 +8846,7 @@ function showUndoToast(label,action){
           const o=list.find(x=>String(x.id)===String(action.id));
           if(!o) return;
           if(action.kind==='paid'){ o.paid=action.restorePaid;
-            o.paid_method=action.restorePaid?'cash':''; }
+            o.paid_method=action.restorePaid?normPaidMethod198(action.restoreMethod):''; }
           else { o.status=action.restoreStatus;
             if(action.restoreStatus==='pending') o.accepted_at=null;
             if(action.autoCheckedIds168){
@@ -10024,7 +10063,7 @@ function takeawayStateLabelPure(o){
  if(o.status==='done') return langPick('🔔 可取餐','🔔 READY');
  if(o.status==='delivered') return langPick('已交付','Delivered');
  return statusLabelPure(o.status); }
-function paidLabelPure(o){ return isPaid(o)?langPick('已付款','Paid'):langPick('未付款','Unpaid'); }
+function paidLabelPure(o){ return isPaid(o)?langPick('已付款','Paid')+' · '+paidMethodLabel198(o):langPick('未付款','Unpaid'); }
 function takeawayStateLabel(o){
   if(o.status==='pending') return '待确认 Pending';
   if(o.status==='confirmed') return isPaid(o)
@@ -10846,7 +10885,7 @@ function unitMatchesFilter(unit){
 function finishedOrderRowHTML(o){
   const open=expandedFinished.has(String(o.id));
   const state=o.status==='cancelled' ? langPick('已取消','Cancelled')
-    : isPaid(o) ? langPick('已付款','Paid') : langPick('已完成','Done');
+    : isPaid(o) ? langPick('已付款','Paid')+' · '+paidMethodLabel198(o) : langPick('已完成','Done');
   const badge=o.status==='cancelled'?'b-cancelled':isPaid(o)?'b-served':'b-done';
   return '<div class="finished-row'+(open?' open':'')+'" data-finished-row="'+esc(o.id)+'">'+
     '<button type="button" class="finished-head" data-finished-toggle="'+esc(o.id)+'" '+
@@ -11833,7 +11872,7 @@ function reconPanelHTML(st,orders){
     +'<span>应收 Due <b class="closing-main-num" style="color:#C9A227">'+money(_due191)+'</b></span>'
     +'<span>实收 Received <b class="closing-main-num" style="color:#C9A227">'+money(_got191)+'</b></span>'
     +'<span>差额 Diff <b class="closing-main-num" style="color:'+_col191+'">'+money(_diff191)+'</b></span></div>'
-    +'<div style="color:var(--mut);font-size:13px">现金 Cash '+money(st.cashAmount||0)+' · 刷卡/转账 Card/Transfer '+money(st.cardAmount||0)+'</div>'
+    +'<div style="color:var(--mut);font-size:13px">现金 Cash '+money(st.cashAmount||0)+' · QR/转账 QR/Transfer '+money(st.cardAmount||0)+'</div>'
     +'<div style="color:var(--mut);font-size:13px">取消 Cancelled '+(st.cancelledAll!=null?st.cancelledAll:st.cancelled)+'单 '+money(st.cancelledAmountAll!=null?st.cancelledAmountAll:st.cancelledAmount)+'</div>'+
     '<p class="hint">Difference 差额 = (Cash counted 现金实点 − Float 备用金 '+
     '+ Cash expense 现金支出) + Transfer net 转账净到账 − Paid 已付（已扣退款，不重复扣）'+
@@ -11949,7 +11988,7 @@ function exportReconResult189(){
     row(['Received 实收/已付 (RM)',got.toFixed(2),'Paid orders 已付单',st.paidOrders]),
     row(['Diff 差额 实收-应收 (RM)',diff.toFixed(2)]),
     row(['Cash recorded 现金记录 (RM)',r2(st.cashAmount||0).toFixed(2),
-      'Card/Transfer recorded 刷卡/转账记录 (RM)',r2(st.cardAmount||0).toFixed(2)]),
+      'QR/Transfer recorded QR/转账记录 (RM)',r2(st.cardAmount||0).toFixed(2)]),
     row(['Cash counted 现金实点 (RM)',reconNum(d.cash).toFixed(2)]),
     row(['Float 备用金 (RM)',reconNum(d.float).toFixed(2)]),
     row(['Cash expense 现金支出 (RM)',reconNum(d.expense).toFixed(2)]),
@@ -12192,8 +12231,8 @@ function closingOptional186HTML(orders){
       g[k]=r2(g[k]+Number(o.total||0)); n[k]++; });
     const row=(label,k)=>'<div class="rank-row"><span>'+label+' '+n[k]+langPick('单',' orders')+'</span><b>'+
       money(g[k])+' · '+pct(g[k],st.revenue)+'%</b></div>';
-    h+=card(langPick('现金 / 刷卡 / 转账','Cash / Card / Transfer'),paid.length?row(langPick('现金','Cash'),'cash')+row(langPick('刷卡','Card'),'card')+row(langPick('转账','Transfer'),'transfer')+
-      '<p class="dash-note">'+langPick('注：付款目前统一记现金，刷卡/转账可能为 RM0.00','Note: payments are recorded as cash, card/transfer may be RM0.00')+'</p>':empty);
+    h+=card(langPick('现金 / QR / 转账','Cash / QR / Transfer'),paid.length?row(langPick('现金','Cash'),'cash')+row(langPick('QR','QR'),'transfer')+row(langPick('其他','Other'),'card')+
+      '<p class="dash-note">'+langPick('注：新版起现金与 QR 分开记录，历史订单仍记现金','Note: cash and QR are split from this version; older orders remain cash')+'</p>':empty);
   }
   if(closingOptOn('optHourly')){
     /* deploy190: hourly is important — column chart WITH RM Y-axis
@@ -13372,7 +13411,7 @@ function bindAdminTab(){
     const paidIds=[];
     let locked=false, freshIds=[];
     try{
-      if(!await confirmPrintedBill({table_no:rounds[0].table_no,total},unpaid,()=>printTableBill(rounds,'customer'),tableBillReceiptHTML(rounds,'customer'))) return;
+      const payMethod198=await confirmPrintedBill({table_no:rounds[0].table_no,total},unpaid,()=>printTableBill(rounds,'customer'),tableBillReceiptHTML(rounds,'customer')); if(!payMethod198) return;
       if(ids.some(id=>orderActionBusy.has(id))){ toast('处理中，请稍等 Processing…'); return; }
       const freshRounds=unitRounds(b.dataset.tablePaid);
       /* Another device may have paid some rounds while the confirm
@@ -13394,19 +13433,20 @@ function bindAdminTab(){
          only the pre-SQL fallback when the RPC is missing. */
       const groupId=String(b.dataset.tablePaid).startsWith('bg:')
         ? String(b.dataset.tablePaid).slice(3) : null;
-      const atomic=groupId ? await DB.payBillGroup(groupId,freshIds) : null;
+      const atomic=groupId ? await DB.payBillGroup(groupId,freshIds,payMethod198) : null;
       if(atomic!==null){
         paidIds.push(...atomic);
         if(atomic.length!==freshIds.length)
           throw new Error('GROUP_PAY_CHANGED');
       }else{
         for(const o of freshUnpaid){
-          await DB.setPaid(o.id,true,false); paidIds.push(String(o.id));
+          await DB.setPaid(o.id,true,false,payMethod198); paidIds.push(String(o.id));
         }
       }
       [adminOrders,closingOrders||[]].forEach(list=>list.forEach(o=>{
-        if(freshIds.includes(String(o.id))){ o.paid=true; o.paid_method='cash'; }
+        if(freshIds.includes(String(o.id))){ o.paid=true; o.paid_method=payMethod198; }
       }));
+      logOperation('set_paid',{ids:paidIds,paid:true,paid_method:payMethod198});
       drawAdmin();
       showUndoToast((String(b.dataset.tablePaid).startsWith('bg:')?'Group paid 拼桌整组已付款':'Table paid 本桌已付款')+' · Table '+[...new Set(rounds.map(o=>o.table_no))].join('+')+' 号桌',
         {kind:'table-paid',ids:paidIds});
@@ -13458,23 +13498,25 @@ function bindAdminTab(){
     if(paid && drinkBlockGuard158(
       o.bill_group_id?billGroupOrders(o.bill_group_id).filter(x=>!isPaid(x)):[o],
       '付款','Pay')) return;
-    let locked=false;
+    let locked=false, payMethod198=null; const prevMethod198=o.paid_method||'';
     try{
       if(paid && o.bill_group_id){
         const group=billGroupOrders(o.bill_group_id);
         const gUnpaid=group.filter(x=>!isPaid(x));
         const gTotal=gUnpaid.reduce((sum,x)=>sum+Number(x.total||0),0);
-        if(!await confirmPrintedBill(
+        payMethod198=await confirmPrintedBill(
           {table_no:[...new Set(group.map(x=>x.table_no))].join('+'),total:gTotal},
-          gUnpaid,()=>printTableBill(group,'customer'),tableBillReceiptHTML(group,'customer'))) return;
+          gUnpaid,()=>printTableBill(group,'customer'),tableBillReceiptHTML(group,'customer'));
+        if(!payMethod198) return;
       }else if(paid){
         /* deploy197: print-first prints the whole sitting merged,
            not just this round (分单 fix); payment scope unchanged. */
         const _rounds197=billRoundsForOrder197(o);
-        if(!await confirmPrintedBill(o,_rounds197.filter(x=>!isPaid(x)).length?_rounds197.filter(x=>!isPaid(x)):[o],
+        payMethod198=await confirmPrintedBill(o,_rounds197.filter(x=>!isPaid(x)).length?_rounds197.filter(x=>!isPaid(x)):[o],
           ()=>printCustomerBill166(o),
           _rounds197.length>1?tableBillReceiptHTML(_rounds197,'customer')
-            :customerReceiptHTML(o))) return;
+            :customerReceiptHTML(o));
+        if(!payMethod198) return;
       }
       if(orderActionBusy.has(String(id))){ toast('处理中，请稍等 Processing…'); return; }
       const cur=findAdminOrder(id);
@@ -13499,10 +13541,10 @@ function bindAdminTab(){
              fall back to the loop, and then roll back every
              round already marked paid if a later one fails
              (Gemini P0-1: half-paid group on network drop). */
-          const atomic=await DB.payBillGroup(cur.bill_group_id,gIds);
+          const atomic=await DB.payBillGroup(cur.bill_group_id,gIds,payMethod198);
           if(atomic===null){
             for(const go of gUnpaid){
-              await DB.setPaid(go.id,true,false);
+              await DB.setPaid(go.id,true,false,payMethod198);
               paidIds.push(String(go.id));
             }
           }else{
@@ -13511,7 +13553,8 @@ function bindAdminTab(){
             paidIds.push(...atomic);
           }
           [adminOrders,closingOrders||[]].forEach(list=>list.forEach(o=>{
-            if(gIds.includes(String(o.id))){ o.paid=true; o.paid_method='cash'; } }));
+            if(gIds.includes(String(o.id))){ o.paid=true; o.paid_method=payMethod198; } }));
+          logOperation('set_paid',{ids:gIds,paid:true,paid_method:payMethod198});
           drawAdmin();
           showUndoToast('Group paid 拼桌整组已付款 · Table '+
             [...new Set(group.map(o=>o.table_no))].join('+')+' 号桌',
@@ -13535,19 +13578,19 @@ function bindAdminTab(){
       }
       orderActionBusy.add(String(id)); locked=true;
       setOrderButtonsDisabled(id,true);
-      await DB.setPaid(id,paid,!paid);
-      logOperation('set_paid',{id,paid});
+      await DB.setPaid(id,paid,!paid,paid?payMethod198:undefined);
+      logOperation('set_paid',{id,paid,paid_method:paid?payMethod198:'',prev_paid_method:prevMethod198});
       [adminOrders,closingOrders||[]].forEach(list=>{
         const x=list.find(y=>String(y.id)===String(id));
-        if(x){ x.paid=paid; x.paid_method=paid?'cash':''; }
+        if(x){ x.paid=paid; x.paid_method=paid?payMethod198:''; }
       });
       drawAdmin();
       showUndoToast((paid?'Paid 已付款':'Unpaid 未付款')+' · '+(isTakeawayOrder(o)?'Takeaway 外带 '+(takeawayNo(o)||''):'Table '+o.table_no+' 号桌'),
-        {kind:'paid',id,expectedPaid:paid,restorePaid:!paid});
+        {kind:'paid',id,expectedPaid:paid,restorePaid:!paid,restoreMethod:paid?null:prevMethod198});
     }catch(e){
       if(isNetworkError(e)){
-        queueOffline({kind:'paid',id,paid});
-        o.paid=paid; o.paid_method=paid?'cash':''; drawAdmin();
+        queueOffline({kind:'paid',id,paid,paid_method:paid?payMethod198:prevMethod198});
+        o.paid=paid; o.paid_method=paid?payMethod198:''; drawAdmin();
         toast('Offline — queued 离线已排队，恢复网络自动同步');
       }else toast('Paid mark failed 付款标记失败：'+e.message+
         (LIVE?'（请先运行结账 SQL 加 paid 列）':''));
@@ -13832,7 +13875,7 @@ function bindAdminTab(){
       deliver:o.status==='delivered'&&'Already delivered 已交付，无需重复',
       cancel:o.status==='cancelled'&&'Already cancelled 已取消，无需重复'}[action];
     if(already){ toast(already+' · '+takeawayNo(o)); refreshAdmin(false); return; }
-    let locked=false;
+    let locked=false, payMethod198=null;
     try{
       if(action==='pay' && drinkBlockGuard158([o],'收款','Collect payment')) return;
       if(action==='deliver' && drinkBlockGuard158([o],'交付','Deliver')) return;
@@ -13847,7 +13890,10 @@ function bindAdminTab(){
         start:'Start cooking? 开始制作？',ready:'Ready for pickup? 完成可取餐？',
         deliver:'Confirm delivered to customer? 确认已交付客户？',
         cancel:isPaid(o)?'Refund and cancel? 退款并取消？':'Cancel order? 取消订单？'};
-      if(action!=='ready' &&
+      if(action==='pay'){
+        payMethod198=await confirmPaymentMethod198(o,'Collect payment?','确认收款？',false);
+        if(!payMethod198) return;
+      }else if(action!=='ready' &&
          !await confirmMerchantAction(o,labels[action]||action,'','Confirm','确认',
         action==='cancel')) return;
       if(orderActionBusy.has(String(id))) return;
@@ -13860,11 +13906,11 @@ function bindAdminTab(){
       setOrderButtonsDisabled(id,true);
       let done168=null;
       if(action==='ready') done168=await DB.completeOrder168(cur);
-      else await DB.takeawayTransition(id,action);
+      else await DB.takeawayTransition(id,action,payMethod198);
       /* optimistic local state: repeat click pre-check hits instantly,
          not after next poll */
       if(action==='confirm') o.status='confirmed';
-      if(action==='pay'){ o.paid=true; o.paid_method=o.paid_method||'cash'; }
+      if(action==='pay'){ o.paid=true; o.paid_method=payMethod198; }
       if(action==='start') o.status='cooking';
       if(action==='ready'){
         [adminOrders,closingOrders||[]].forEach(list=>{
@@ -13878,7 +13924,7 @@ function bindAdminTab(){
         o.status='done'; }
       if(action==='deliver'){o.status='delivered';}
       if(action==='cancel'){ o.status='cancelled'; o.paid=false; o.paid_method=''; }
-      logOperation('takeaway_transition',{id,action});
+      logOperation('takeaway_transition',{id,action,paid_method:action==='pay'?payMethod198:undefined});
       toast('Updated 已更新 · '+takeawayNo(o));
       /* deploy172: redraw now so a Ready takeaway leaves the KDS
          immediately instead of waiting for the refresh fetch. */
@@ -13888,7 +13934,7 @@ function bindAdminTab(){
       const cur=findAdminOrder(id)||o;
       if(action==='ready' && isNetworkError(e)){
         queueOffline({kind:'complete168',id,
-          order_type:cur.order_type,paid:isPaid(cur),
+          order_type:cur.order_type,paid:isPaid(cur),paid_method:cur.paid_method||'',
           itemIds:(cur.items||[]).filter(it=>!it.checked_at)
             .map(it=>it.id||it.order_item_id).filter(Boolean)});
         [adminOrders,closingOrders||[]].forEach(list=>{
@@ -13978,7 +14024,7 @@ function bindAdminTab(){
     }catch(e){
       if(isNetworkError(e)){
         if(next==='done') queueOffline({kind:'complete168',id,
-          order_type:o.order_type,paid:isPaid(o),
+          order_type:o.order_type,paid:isPaid(o),paid_method:o.paid_method||'',
           itemIds:(o.items||[]).filter(it=>!it.checked_at)
             .map(it=>it.id||it.order_item_id).filter(Boolean)});
         else queueOffline({kind:'status',id,status:next});
