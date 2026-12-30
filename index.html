@@ -1946,11 +1946,15 @@ function langTransformText(orig){
     if(hasCJK){
       const pickupNos=[];
       t=t.replace(/7PM BBQ/g,'\u0006').replace(/\bRM\b/g,'\u0001')
+         .replace(/\bQR\b/g,(m,off,str)=>{const b=str.slice(0,off),a=str.slice(off+2);
+           return ((/^\s*[\u3400-\u9fff]/.test(a)&&!/[A-Za-z]+\s$/.test(b))||
+             /^\/[\u3400-\u9fff]/.test(a)||/^\s*\/\s*[\u3400-\u9fff]/.test(a)||
+             /·\s$/.test(b))?'\u0007':m;})
          .replace(/\b[A-Z]\d{3,}\b/g,m=>{
            pickupNos.push(m); return '\u0004'+(pickupNos.length-1)+'\u0005'; })
          .replace(/[A-Za-z]+/g,' ')
          .replace(/\u0004(\d+)\u0005/g,(m,i)=>pickupNos[Number(i)]||m)
-         .replace(/\u0001/g,'RM').replace(/\u0006/g,'7PM BBQ');
+         .replace(/\u0001/g,'RM').replace(/\u0006/g,'7PM BBQ').replace(/\u0007/g,'QR');
     }else{
       const trimmed=orig.trim();
       if(LANG_EN2ZH[trimmed]) return orig.replace(trimmed,LANG_EN2ZH[trimmed]);
@@ -7866,7 +7870,7 @@ function isPaid(o){ return !!o && (o.paid===true || !!o.paid_method); } function
 function normPaidMethod198(m){ m=String(m||'').toLowerCase(); return (m==='duitnow'||m==='tng'||m==='qr')?'duitnow':'cash'; }
 function paidMethodLabel198(o){ if(!isPaid(o)) return ''; return normPaidMethod198(o.paid_method)==='duitnow'?'QR':langPick('现金','Cash'); }
 function paidLabel(o){ return o && isPaid(o)
-  ? 'Paid 已付款' : 'Unpaid 未付款'; }
+  ? 'Paid 已付款 · '+(normPaidMethod198(o.paid_method)==='duitnow'?'QR':'Cash 现金') : 'Unpaid 未付款'; }
 function mytDateStr(d){
   d = d ? new Date(d) : new Date();
   const parts = new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kuala_Lumpur',
@@ -8721,9 +8725,9 @@ function confirmPaymentMethod198(o,titleEn,titleZh,printed){
       '<br><b>'+money(total)+'</b></div>'+
       '<div class="confirm-actions" style="flex-direction:column;align-items:stretch">'+
       '<button type="button" id="confirm-pay-cash" style="width:100%;padding:15px;background:#1e7d46;color:#fff;border:0;border-radius:12px;font-weight:900">'+
-      (printed?'Already printed, cash 已打印，现金收款 ':'Cash 现金收款 ')+money(cashRound(total))+'</button>'+
+      'Cash 现金收款 '+money(cashRound(total))+'</button>'+
       '<button type="button" id="confirm-pay-qr" style="width:100%;padding:15px;background:#1565c0;color:#fff;border:0;border-radius:12px;font-weight:900">'+
-      (printed?'Already printed, QR 已打印，QR 收款 ':'QR 收款 ')+money(total)+'</button>'+
+      'QR 收款 '+money(total)+'</button>'+
       '<button type="button" class="confirm-back" id="confirm-back" style="width:100%;padding:15px">Cancel 取消</button></div></div>';
     let entry=null;
     const done=v=>{ if(entry) entry.close(v); else resolve(v); };
@@ -8746,15 +8750,15 @@ function confirmPrintedBill(o,orders,printFn,previewHTML174){
     return confirmPaymentMethod198(o,'Confirm payment received?','确认已收款？',false);
   return new Promise(resolve=>{
     const mask=document.createElement('div'); mask.className='confirm-mask'; mask.id='merchant-confirm';
-    mask.innerHTML='<div class="confirm-box"><h3>Bill printed? 已打印账单？</h3>'+
+    mask.innerHTML='<div class="confirm-box"><h3>Choose payment 选择收款方式</h3>'+
       '<div class="confirm-meta">'+(isTakeawayOrder(o)
         ? '🥡 Takeaway 外带 · Pickup 取餐号 <b>'+takeawayNoHTML171(o)+'</b>'
         : 'Table '+esc(o.table_no)+' · '+esc(o.table_no)+' 号桌')+
       '<br><b>'+money(o.total)+'</b></div>'+
       '<div class="confirm-actions" style="flex-direction:column;align-items:stretch">'+
       '<button type="button" class="confirm-back" id="confirm-print-first" style="width:100%;padding:15px">Print first 先打印账单</button>'+
-      '<button type="button" id="confirm-pay-cash" style="width:100%;padding:15px;background:#1e7d46;color:#fff;border:0;border-radius:12px;font-weight:900">Already printed, cash 已打印，现金收款 '+money(cashRound(Number(o.total||0)))+'</button>'+
-      '<button type="button" id="confirm-pay-qr" style="width:100%;padding:15px;background:#1565c0;color:#fff;border:0;border-radius:12px;font-weight:900">Already printed, QR 已打印，QR 收款 '+money(Number(o.total||0))+'</button>'+
+      '<button type="button" id="confirm-pay-cash" style="width:100%;padding:15px;background:#1e7d46;color:#fff;border:0;border-radius:12px;font-weight:900">Cash 现金收款 '+money(cashRound(Number(o.total||0)))+'</button>'+
+      '<button type="button" id="confirm-pay-qr" style="width:100%;padding:15px;background:#1565c0;color:#fff;border:0;border-radius:12px;font-weight:900">QR 收款 '+money(Number(o.total||0))+'</button>'+
       '<button type="button" class="confirm-back" id="confirm-back" style="width:100%;padding:15px">Cancel 取消</button></div></div>';
     let entry=null;
     const done=v=>{ if(entry) entry.close(v); else resolve(v); };
